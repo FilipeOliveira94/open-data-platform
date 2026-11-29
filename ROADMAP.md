@@ -6,14 +6,14 @@ Issue-level plan for the Open Data Platform. This file is the source of truth fo
 
 **Status values:** `not started` · `in progress` · `delivered` · `verified` · `blocked` · `withdrawn`
 
-**Expected/Seen Risk and Size:** each cell is `expected/seen`. Risk is `Lo`, `Med` or `Hi`; Size is `Sm`, `Md` or `Lg` (scale in `~/.agents/claude/workflow.md`, repo `FilipeOliveira94/agent-config`; Hi risk here is listed in `AGENTS.md` §3). An open issue has only the expected half (`Med/-`, `Md/-`); the seen half is filled when it closes. Issues closed before 2026-11-24 have only the seen half (`-/Hi`, `-/Lg`), rated afterwards from the hand-written lines of the commits that cite the issue (docs and lockfiles excluded), or from the scope when no commit cites it. A withdrawn issue has `-/-`.
+**Expected/Seen Risk and Size:** each cell is `expected/seen`. Risk is `Lo`, `Med` or `Hi`; Size is `Sm`, `Md` or `Lg` (scale in `~/.agents/claude/workflow.md`, repo `FilipeOliveira94/agent-config`; Hi risk here is listed in `AGENTS.md` §3). An open issue has only the expected half (`Med/-`, `Md/-`). The roadmap changes twice per phase (`AGENTS.md` §3 "Size and risk"): the phase's first issue writes the expected halves, and its last open issue fills the seen halves from the change ledger (`change-ledger roadmap --write`), sets each issue's Status, and adds the phase's Changelog lines. Until then an issue's seen rating and its evidence are in the ledger, its PR and `docs/status-log.md`. Issues closed before 2026-11-24 have only the seen half (`-/Hi`, `-/Lg`), rated afterwards from the hand-written lines of the commits that cite the issue (docs and lockfiles excluded), or from the scope when no commit cites it. A withdrawn issue has `-/-`.
 
 - Mark an issue **delivered** only when the change exists in the repository.
 - Mark an issue **verified** only when its acceptance checks have been run and the result is recorded in the architecture doc or ADR and in `docs/status-log.md`; `PROJECT_STATUS.md` summarizes it.
 - Do not start a phase until its listed dependencies are satisfied (or an explicit waiver is recorded in `DECISIONS.md`).
 - Do not create empty directories for later phases until that phase starts.
 - From **Phase 2** on, keep **feature / source issues before the phase close**. The last two issues are always, in this order:
-  1. **Live run, result, and consistency check** — run the phase path on the real local stack, and on an external source only when that phase's contract requires it. Record the result. Compare it to the phase contracts and to the last verified baseline. Record mismatches. Unit tests alone do not close this issue.
+  1. **Live run, result, and consistency check** — run the phase path on the real local stack, and on an external source only when that phase's contract requires it. Record the result. Compare it to the phase contracts and to the last verified baseline. Record mismatches. A check compares each window to its source rows, not to the growth of a count by the planted rows: a window that was never extracted breaks a growth check. Unit tests alone do not close this issue.
   2. **Phase N documentation and status** — depends on that live-run issue. Docs and `PROJECT_STATUS.md` cite the recorded result. Rated at least Med risk: it checks the phase acceptance and changes what the project claims, so `po-reviewer` runs on it.
 - New work must not be appended after those two closing IDs.
 - From Phase 2 on, a phase is not verified, and the next phase does not start, until both closing issues are verified.
@@ -102,6 +102,8 @@ Public-facing **platform report** (not a separate product): a small static hub o
 | 9 | Pipeline | Does the olist-synth sample keep the same promise? | `mart_olist_synth_delivery_performance` | On-time rate, labeled as a different population from Olist | Superset | P8-08 |
 | 10 | Architecture | Does the notebook reach the same rate? | `mart_delivery_performance` | The on-time query, same value as figure 1 | JupyterLab | P8-08 |
 | 11 | Operations | Where does refresh time go? | P3-08 refresh records | Refresh duration and rows read per layer over time | Grafana | P5-10 |
+
+**Diagrams.** A site issue that adds a diagram names its format in the acceptance: a branded diagram-design image, light and dark, generated under `docs/assets/diagrams/` (see `site/README.md` → Diagrams), not a text or Mermaid block.
 
 **Content rule:** every site change uses only facts from verified issues. The site summarizes the platform; `PROJECT_STATUS.md`, the phase docs, and the ADRs stay the source of truth.
 
@@ -641,7 +643,7 @@ Not scheduled. None of these belong to a phase objective. Do not assign an ID un
 1. Pick the next issue from the current phase (see `PROJECT_STATUS.md` → Next work).
 2. Plan with the issue ID (see `docs/agent-workflow.md`); wait for approval on non-trivial changes.
 3. Implement one coherent issue; run its acceptance checks.
-4. Update `PROJECT_STATUS.md` (current-phase row + latest validation); mark the issue verified only with evidence; append older narrative to `docs/status-log.md` when trimming.
+4. Update `PROJECT_STATUS.md` (current-phase row + latest validation) and add the issue's `docs/status-log.md` entry. The issue's Status, seen rating and Changelog line in this file wait for the phase's last open issue (`AGENTS.md` §12); mark an issue verified only with evidence.
 5. Record architecture choices as ADRs in `docs/decisions/` and update the one-line row in `DECISIONS.md` when a proposed item is approved or replaced.
 
 ---
@@ -684,7 +686,7 @@ Not scheduled. None of these belong to a phase objective. Do not assign an ID un
 - 2026-11-24: P3-09 verified. `scripts/p3_09_orchestration_check.sh` runs eight success and failure scenarios on the local Airflow (catch-up after a pause, happy path, retries, failed runs, failed Silver write, no-new-raw refresh, coalesced refresh, quality gate); all checks passed.
 - 2026-11-23: P3-08 verified. ADR-0026 approved: Bronze partitioned by `dt`, `MERGE` limited to the staged partitions, run log in `lakehouse_state` (`step_runs`, `dataset_runs`, `table_io`). Scan counts come from the Spark event log instead of the planned Iceberg scan report. At Filipe's request the Silver `quality_counts` `MERGE` was reviewed and no longer rewrites the table; `bronze_refreshes` kept.
 - 2026-11-23: P3-07 verified. `on_invalid` splits into `quarantine_exclude` (PostgreSQL, clickstream) and `quarantine_flag` (Olist, funnel, DummyJSON, IBGE), approved by Filipe; `snapshot` and `full_refresh` contracts declare `volume_guard.min_row_ratio`; the refresh takes `--allow-volume-drop`. The invalid-records Phase 3 acceptance item is checked
-One line per roadmap change, newest first. Detail and evidence are in [`docs/status-log.md`](docs/status-log.md) under the same date; do not repeat them here.
+One line per roadmap change, newest first. Issue lines are added by the phase's last open issue, one per issue of the phase (`AGENTS.md` §12). Detail and evidence are in [`docs/status-log.md`](docs/status-log.md) under the same date; do not repeat them here.
 
 Renumbering: lines before 2026-11-14 that say P3-10/P3-11, and lines before 2026-11-20 that say P3-11/P3-12, mean the Phase 3 close pair, now P3-14/P3-15. Lines before 2026-11-11 that say Phase 8 or P8-06/P8-07 mean the platform report site, now Phase 9.
 

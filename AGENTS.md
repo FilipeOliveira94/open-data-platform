@@ -36,6 +36,7 @@ For each task:
 ### Size and risk (in force since 2026-11-24)
 
 - Every issue carries a Size (Sm, Md, Lg) and a Risk (Lo, Med, Hi) on the scale in `~/.agents/claude/workflow.md`. Ratings go in the roadmap's "Expected/Seen Risk" and "Expected/Seen Size" columns (format in the same file); until an issue has one, Claude rates it in the plan.
+- The roadmap changes twice per phase ("Size and risk" in `workflow.md`). The phase's first issue writes the expected ratings of the phase. Its last open issue runs `change-ledger roadmap --write`, sets the Status of the phase's issues, adds their Changelog lines and sets Last updated. Other issue PRs leave `ROADMAP.md` alone; their ratings go to the ledger through `change-ledger finish`. Exception: when Filipe changes an issue's scope, or the issue itself is a roadmap change (an R issue), its PR edits the rows it changes.
 - **Sm + Lo:** Claude plans and implements straight through to the PR (§13).
 - **Anything else:** Claude plans and STOPS: it runs `po-reviewer` on the plan, presents the plan with its verdict in the thread and waits for Filipe's approval before touching code. Approval arrives in the same thread, sometimes with adjustments.
 - **Hi risk or Lg size:** the thread runs at Opus high effort, set when it starts; Claude never switches its model or effort by itself; a switch happens only when Filipe decides it. A Hi-risk plan names what could go silently wrong and the tests written first; an Lg plan says whether to split the issue.
@@ -51,6 +52,7 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Extra reviewers:** none
 - **Skip review:** none
 - **Model exceptions:** none
+- **Shared resources:** the Docker Compose stack. Its containers have fixed names (`odp-postgres`, `odp-minio`, `odp-kafka`) and fixed host ports from `.env` (PostgreSQL 5432, MinIO 9000/9001, Trino 8080, Airflow 8081, Kafka 9094), so only one checkout runs it at a time; a second `docker compose up` fails on the names. Its volumes (warehouse bucket, PostgreSQL, Airflow logs, Kafka) are named after the Compose project, which defaults to the checkout folder, so a worktree that starts the stack gets empty volumes of its own and never touches another checkout's data. Unit tests, `make lint` and the site build need no stack and run in any number of worktrees. Before a live check in a worktree, stop any stack another thread started (ask Filipe if one is running) and seed the worktree's own volumes.
 
 Do not mark a task complete unless its acceptance criteria have been verified.
 
@@ -95,6 +97,7 @@ Do **not** treat `PROJECT_STATUS.md` as durable evidence storage. Architecture d
 - Validate business metrics against source data.
 - Document partitioning, file sizing and incremental processing strategies.
 - Treat exactly-once end-to-end processing as a claim requiring explicit proof; do not assume it from Kafka or Spark alone.
+- A source or table rename that must keep its counts copies the raw history (landing and Bronze) to the new name first. Re-extracting from the source loses the keys that were deleted there, which the batch path never saw deleted.
 - Every plan for a pipeline step (ingestion, Bronze, Silver, Gold, schedule, trigger, backfill, stream) answers each row of the pipeline design checklist in `ROADMAP.md`: change type, window and missed windows, re-run, deletes, what a run reads as history grows, what readers see during and after a failed write, table ownership and concurrency, triggers, failure state, and the evidence that exercises those paths.
 
 ## 7. Environment and Tooling
@@ -163,9 +166,9 @@ The user makes final architectural decisions and approves significant changes.
 
 Before the closing commit of an issue, check each item and update only what the verified evidence supports:
 
-- `ROADMAP.md`: the issue status, the seen half of its Risk and Size, one line in the Changelog section (what changed, no evidence; the evidence goes in `docs/status-log.md`), and Last updated.
+- `ROADMAP.md`: nothing, unless this is the phase's first issue (the expected ratings of the phase) or its last open issue (§3 "Size and risk": `change-ledger set --seen-risk … --seen-size …`, then `change-ledger roadmap --write`, the Status of each issue of the phase, one Changelog line per issue from its `docs/status-log.md` entry, and Last updated). A Changelog line says what changed, no evidence. An issue PR's rating goes to the ledger with `change-ledger finish --seen-risk … --seen-size …`, and the PR text states it.
 - `PROJECT_STATUS.md`: the phase table, Current objective (the next issue and the latest result, not a history), Next work consistent with the current acceptance criteria, and Last updated. Do not copy log entries into it.
-- `docs/status-log.md`: a new entry.
+- `docs/status-log.md`: a new entry, in every issue PR. Write it, or regenerate its check rows, after the last review round, so its counts match the final run.
 - An ADR or `DECISIONS.md` entry changes to `approved` only with evidence from a verified issue.
 - `README.md` changes only at phase close.
 
@@ -184,6 +187,7 @@ No agent merges, deletes a branch or pushes `main`.
 Branch and PR flow (in force since 2026-11-20, same as Filipe's other repositories):
 
 - Start each issue on a new branch from an updated `origin/main`, named `<type>/<issue-or-topic>` (for example `feat/p3-11-atomic-replace`).
+- Each issue thread works in its own git worktree on that branch, never in the main checkout, and never switches the branch of a checkout it did not create ("T3 threads" in `workflow.md`). Parallel worktrees share the Docker stack: see **Shared resources** in §3.
 - Use Conventional Commits on that branch. Filipe's order to implement authorizes the agent to commit, push the branch, and open the PR.
 - Open one PR to `main` per issue. Its body gives the summary, the checks and their results, and what was not verified.
 - Filipe reviews and merges; GitHub deletes the merged branch automatically. The agent never merges, never deletes a branch, never pushes `main`, and never force-pushes unless Filipe asks.

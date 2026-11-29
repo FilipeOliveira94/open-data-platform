@@ -4,6 +4,14 @@ Chronological history of program status updates. The operational ledger is [`PRO
 
 ---
 
+### 2026-11-29 — Agent docs follow the agent-config workflow of 2026-11-29 (delivered)
+
+Docs only, no roadmap issue. `AGENTS.md`, `ROADMAP.md` prose and `docs/agent-workflow.md` now follow the agent-config changes merged on 2026-11-29: issue PRs leave `ROADMAP.md` alone and the phase's first and last open issues change it (the last one runs `change-ledger roadmap --write` and adds the phase's Changelog lines); every PR still adds its entry here; one git worktree per issue thread, with a **Shared resources** line for the Docker stack; the issue-cycle plan checklist in the plan prompt. Ledger lessons L30, L43, L49 and L50 are written into `ROADMAP.md` and `AGENTS.md`.
+
+| Check | Result |
+| --- | --- |
+| `make lint` | PASS; markdown tables: 71 files, 0 with an empty header row |
+
 ### 2026-11-28 — P11-04 Spark Structured Streaming on Kafka: compatibility proof (verified)
 
 Spark 3.5.8 in the runtime image reads the Kafka 4.3.2 broker through `spark-sql-kafka-0-10_2.12:3.5.8`, pinned in `docker/spark/warm_ivy.sh` and cached in `.local/spark-ivy`. Ivy resolved `kafka-clients` 3.4.1. `docker/spark/kafka_probe.py` (through `run_kafka_probe.sh`, the same secrets file as the batch runners) streamed `bioguardia.telemetry.health.v1` into `local.scratch_p11_04.telemetry_probe` through the JDBC catalog. Seen Risk Med, seen Size Md (about 830 hand-written lines against the Sm ceiling of about 400). Versions and result: [ADR-0028](decisions/0028-telemetry-message-broker.md#evidence--validation).
