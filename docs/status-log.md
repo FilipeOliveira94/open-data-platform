@@ -4,6 +4,19 @@ Chronological history of program status updates. The operational ledger is [`PRO
 
 ---
 
+### 2026-12-01 — P6-11 CI skips heavy jobs on docs-only PRs (delivered)
+
+`.github/workflows/ci.yml` adopts agent-config's `ci-docs-skip.yml` template. A `changes` job diffs the PR against its base (`git diff --no-renames --name-only HEAD^1 HEAD`); on a PR that only touches `*.md`, `docs/`, `.claude/`, `AGENTS.md`, `CLAUDE.md` or `LICENSE`, `lint-and-test` (Ruff, unit tests) is skipped. Pushes run every job. Six unit test files read Markdown, so they carry a new `docs` pytest marker and run, with the Markdown table check, in a `docs-checks` job that runs on every PR with the default dependency groups only; `lint-and-test` runs `-m "not docs"`, so each test still runs once on a code PR. `test_ci_docs_skip.py` runs the `changes` script in a scratch git repo and fails when a test that reads Markdown has no marker. `main` has no branch protection, so no check is required. Expected Risk Med, expected Size Sm.
+
+| Check | Result |
+| --- | --- |
+| `make lint` (Ruff and Markdown tables) | PASS |
+| `pytest tests/unit` (airflow group) | 762 passed; `-m docs` 50 passed, `-m "not docs"` 712 passed |
+| `pytest tests/unit -m docs`, default groups only | 50 passed, 2 skipped (DAG modules without Airflow) |
+| Docs-only PR on GitHub | PASS: probe #110 (one `.md` edit), run 46705782417: `docs_only=true`; Classify changed files and Docs checks pass, Lint and unit tests skipped; mergeable |
+| Code PR on GitHub | PASS: #111 (edits `ci.yml`), run 46705843003: `docs_only=false`; every job passed |
+| Push to `main` runs every job | not verified here: checked on the merge commit's CI run (P6-07) |
+
 ### 2026-11-29 — Agent docs follow the agent-config workflow of 2026-11-29 (delivered)
 
 Docs only, no roadmap issue. `AGENTS.md`, `ROADMAP.md` prose and `docs/agent-workflow.md` now follow the agent-config changes merged on 2026-11-29: issue PRs leave `ROADMAP.md` alone and the phase's first and last open issues change it (the last one runs `change-ledger roadmap --write` and adds the phase's Changelog lines); every PR still adds its entry here; one git worktree per issue thread, with a **Shared resources** line for the Docker stack; the issue-cycle plan checklist in the plan prompt. Ledger lessons L30, L43, L49 and L50 are written into `ROADMAP.md` and `AGENTS.md`.

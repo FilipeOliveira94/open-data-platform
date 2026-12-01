@@ -62,5 +62,6 @@ select = ["E", "F", "I", "UP", "B"]
 testpaths = ["tests"]
 markers = [
     "integration: tests that require local Compose services",
+    "docs: unit tests that read Markdown; CI runs them on every pull request (P6-11)",
 ]
 addopts = "-q"

@@ -6,7 +6,7 @@ Operational ledger for the **current phase**. Issue backlog and acceptance text 
 | --- | --- |
 | Repository | [FilipeOliveira94/open-data-platform](https://github.com/FilipeOliveira94/open-data-platform) |
 | Started | 2026-10-14 |
-| Last updated | 2026-11-28 (P11-04 verified; P4-01 next) |
+| Last updated | 2026-12-01 (P6-11 delivered: CI skips heavy jobs on docs-only PRs; P4-01 next) |
 | Current phase | Phase 4 — Streaming CDC |
 | Phase status | Not started |
 

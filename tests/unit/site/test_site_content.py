@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+pytestmark = pytest.mark.docs  # reads Markdown; runs in the docs-checks CI job
+
 ROOT = Path(__file__).resolve().parents[3]
 DOCS_PAGES = ROOT / "site" / "src" / "content" / "docs"
 HOME = DOCS_PAGES / "index.mdx"
@@ -256,13 +258,24 @@ def test_pipeline_schedules_match_orchestration_doc() -> None:
 
 def test_operations_ci_matches_workflow() -> None:
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    steps = [step for job in workflow["jobs"].values() for step in job["steps"]]
-    expected = [(s["name"], s["run"].strip()) for s in steps if "run" in s]
+    jobs = workflow["jobs"]
+    steps = [step for job in jobs.values() for step in job["steps"]]
+    # The `changes` job's script is described in prose, not in the step table.
+    expected = [
+        (job_id, s["name"], s["run"].strip())
+        for job_id, job in jobs.items()
+        if job_id != "changes"
+        for s in job["steps"]
+        if "run" in s
+    ]
     page = OPERATIONS.read_text(encoding="utf-8")
     shown = [
-        (row[0], row[1].strip("`")) for row in _table_rows(page, "| Step | Command |")
+        (row[0].strip("`"), row[1], row[2].strip("`"))
+        for row in _table_rows(page, "| Job | Step | Command |")
     ]
     assert shown == expected
+    for job_id in jobs:
+        assert f"`{job_id}`" in page, f"CI job {job_id} is not on the page"
 
     setup = next(s for s in steps if s.get("uses", "").startswith("astral-sh/setup-uv"))
     assert f"uv `{setup['with']['version']}`" in page

@@ -52,6 +52,7 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Extra reviewers:** none
 - **Skip review:** none
 - **Model exceptions:** none
+- **CI docs list:** default. The `docs-checks` job still runs on every PR: unit tests marked `docs` read Markdown, so a docs-only PR can break them (P6-11). A new test that reads Markdown carries `pytest.mark.docs`; `tests/unit/infrastructure/test_ci_docs_skip.py` fails otherwise.
 - **Shared resources:** the Docker Compose stack. Its containers have fixed names (`odp-postgres`, `odp-minio`, `odp-kafka`) and fixed host ports from `.env` (PostgreSQL 5432, MinIO 9000/9001, Trino 8080, Airflow 8081, Kafka 9094), so only one checkout runs it at a time; a second `docker compose up` fails on the names. Its volumes (warehouse bucket, PostgreSQL, Airflow logs, Kafka) are named after the Compose project, which defaults to the checkout folder, so a worktree that starts the stack gets empty volumes of its own and never touches another checkout's data. Unit tests, `make lint` and the site build need no stack and run in any number of worktrees. Before a live check in a worktree, stop any stack another thread started (ask Filipe if one is running) and seed the worktree's own volumes.
 
 Do not mark a task complete unless its acceptance criteria have been verified.

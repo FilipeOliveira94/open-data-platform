@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.docs  # reads Markdown; runs in the docs-checks CI job
+
 ROOT = Path(__file__).resolve().parents[3]
 SITE = "https://example.test/odp/"
 REPO = "https://github.com/FilipeOliveira94/open-data-platform/blob/main/"

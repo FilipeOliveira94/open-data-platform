@@ -201,6 +201,7 @@ def test_the_world_is_the_same_for_the_same_config() -> None:
     assert utc_midnight(DAY) == local_midnight(DAY) - 3 * 3600
 
 
+@pytest.mark.docs  # reads docs/sources; runs in the docs-checks CI job
 @pytest.mark.parametrize(
     ("source", "note"),
     [

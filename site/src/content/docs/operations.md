@@ -7,14 +7,16 @@ CI and the Phase 3 quality gate are **verified**. Observability, lineage, and th
 
 ## Continuous integration
 
-GitHub Actions runs one job, `lint-and-test`, on every push to `main` or `master` and on every pull request, with uv `0.13.1` and Python 3.12 ([`ci.yml`](https://github.com/FilipeOliveira94/open-data-platform/blob/main/.github/workflows/ci.yml)). It installs the locked dependencies and runs these steps:
+GitHub Actions runs the CI workflow on every push to `main` or `master` and on every pull request, with uv `0.13.1` and Python 3.12 ([`ci.yml`](https://github.com/FilipeOliveira94/open-data-platform/blob/main/.github/workflows/ci.yml)). It has three jobs. `changes` lists the files a pull request changes against its base. `docs-checks` always runs: it checks Markdown tables and runs the unit tests marked `docs`, which compare Markdown with the code. `lint-and-test` runs Ruff and the other unit tests; it is skipped on a pull request that only changes Markdown, `docs/`, `.claude/`, `AGENTS.md`, `CLAUDE.md` or `LICENSE`, and runs on every other pull request and every push. Each job installs the locked dependencies and runs these steps:
 
-| Step | Command |
-| --- | --- |
-| Sync dependencies | `uv sync --frozen --group airflow` |
-| Ruff | `uv run ruff check src tests airflow docker/airflow` |
-| Markdown tables | `python scripts/check_markdown_tables.py` |
-| Pytest (unit) | `uv run --frozen --group airflow pytest tests/unit` |
+| Job | Step | Command |
+| --- | --- | --- |
+| `docs-checks` | Sync default dependencies | `uv sync --frozen` |
+| `docs-checks` | Markdown tables | `python scripts/check_markdown_tables.py` |
+| `docs-checks` | Pytest (docs) | `uv run --frozen pytest tests/unit -m docs` |
+| `lint-and-test` | Sync dependencies | `uv sync --frozen --group airflow` |
+| `lint-and-test` | Ruff | `uv run ruff check src tests airflow docker/airflow` |
+| `lint-and-test` | Pytest (unit) | `uv run --frozen --group airflow pytest tests/unit -m "not docs"` |
 
 The unit tests use fixtures and fakes, not public APIs. They include the DAG import checks and the [site consistency tests](https://github.com/FilipeOliveira94/open-data-platform/blob/main/tests/unit/site/test_site_content.py), which compare these pages with the repository docs. CI starts no Compose service, needs no cloud credentials, and deploys nothing. A separate workflow, [`pages.yml`](https://github.com/FilipeOliveira94/open-data-platform/blob/main/.github/workflows/pages.yml), builds this site on every pull request and push to `main`, checks its links under the GitHub Pages base, and deploys it to GitHub Pages only from `main`.
 

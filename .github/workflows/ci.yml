@@ -5,13 +5,79 @@ on:
     branches: [main, master]
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Docs-only skip (P6-11; template ci-docs-skip.yml from agent-config). On a
+  # pull request that only touches the docs list, lint-and-test reports
+  # "skipped". docs-checks always runs: unit tests marked `docs` read Markdown.
+  # Do not gate `changes` with an `if:` or give it `continue-on-error`.
+  changes:
+    name: Classify changed files
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      # The default pull_request checkout is the merge commit, so HEAD^1 is
+      # the base. Do not check out the PR head here.
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: List changed files
+        id: diff
+        # File names are only matched by `case`, never run. `*` also matches
+        # `/`, so `*.md` covers nested files. An error or an empty list runs
+        # everything; git quotes odd names, which match no pattern.
+        # --no-renames: moving code into docs/ still runs everything.
+        run: |
+          docs_only=false
+          if files=$(git diff --no-renames --name-only HEAD^1 HEAD) && [ -n "$files" ]; then
+            docs_only=true
+            while IFS= read -r f; do
+              case "$f" in
+                *.md | docs/* | .claude/* | AGENTS.md | CLAUDE.md | LICENSE) ;;
+                *) docs_only=false; break ;;
+              esac
+            done <<< "$files"
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only"
+
+  docs-checks:
+    name: Docs checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.1"
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync default dependencies
+        run: uv sync --frozen
+
+      - name: Markdown tables
+        run: python scripts/check_markdown_tables.py
+
+      - name: Pytest (docs)
+        run: uv run --frozen pytest tests/unit -m docs
+
   lint-and-test:
     name: Lint and unit tests
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -31,8 +97,5 @@ jobs:
       - name: Ruff
         run: uv run ruff check src tests airflow docker/airflow
 
-      - name: Markdown tables
-        run: python scripts/check_markdown_tables.py
-
       - name: Pytest (unit)
-        run: uv run --frozen --group airflow pytest tests/unit
+        run: uv run --frozen --group airflow pytest tests/unit -m "not docs"

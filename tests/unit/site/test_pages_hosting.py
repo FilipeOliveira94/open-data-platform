@@ -11,7 +11,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
+
+pytestmark = pytest.mark.docs  # reads Markdown; runs in the docs-checks CI job
 
 ROOT = Path(__file__).resolve().parents[3]
 ASTRO_CONFIG = ROOT / "site" / "astro.config.mjs"
