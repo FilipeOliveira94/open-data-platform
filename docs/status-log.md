@@ -13,7 +13,8 @@ Chronological history of program status updates. The operational ledger is [`PRO
 | `make lint` (Ruff and Markdown tables) | PASS |
 | `pytest tests/unit` (airflow group) | 762 passed; `-m docs` 50 passed, `-m "not docs"` 712 passed |
 | `pytest tests/unit -m docs`, default groups only | 50 passed, 2 skipped (DAG modules without Airflow) |
-| Docs-only PR on GitHub | pending: probe PR, recorded in the PR |
+| Docs-only PR on GitHub | PASS: probe #110 (one `.md` edit), run 46705782417: `docs_only=true`; Classify changed files and Docs checks pass, Lint and unit tests skipped; mergeable |
+| Code PR on GitHub | PASS: #111 (edits `ci.yml`), run 46705843003: `docs_only=false`; every job passed |
 | Push to `main` runs every job | not verified here: checked on the merge commit's CI run (P6-07) |
 
 ### 2026-11-29 — Agent docs follow the agent-config workflow of 2026-11-29 (delivered)
