@@ -87,6 +87,7 @@ def test_a_restart_skips_events_older_than_the_buffer_and_records_them() -> None
     assert sum(sum(d["devices"].values()) for d in details) == skipped
 
 
+@pytest.mark.docs  # reads docs/sources; runs in the docs-checks CI job
 def test_payload_fields_match_the_source_note() -> None:
     world = build_world(WorldConfig(seed=13, scale=0.01))
     schedule = Schedule(fleet_for(world))

@@ -13,6 +13,10 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.docs  # reads Markdown; runs in the docs-checks CI job
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "r1_03_rename_check.sh"
 
