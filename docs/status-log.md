@@ -847,3 +847,5 @@ Initialized the public repository and the operating model for the program.
 | `71e96c6` | Engineering rules by concern |
 
 Also delivered: status ledger and program context under `docs/`.
+
+<!-- P6-11 docs-only probe: delete this branch after the check. -->
