@@ -1,9 +1,9 @@
 ---
 title: Operations
-description: CI since Phase 0, secrets handling, and the verified Phase 3 quality gate; observability, lineage, and the resource footprint are planned for Phase 5.
+description: CI since Phase 0, secrets handling, and the verified Phase 3 quality gate; observability, lineage, and the resource footprint are planned for v0.3.0.
 ---
 
-CI and the Phase 3 quality gate are **verified**. Observability, lineage, and the resource footprint are **planned (Phase 5)**. The pipeline steps these checks guard are on the [Pipeline](../pipeline/) page.
+CI and the Phase 3 quality gate are **verified**. Observability, lineage, and the resource footprint are **planned (v0.3.0)**. The pipeline steps these checks guard are on the [Pipeline](../pipeline/) page.
 
 ## Continuous integration
 
@@ -34,7 +34,7 @@ The Phase 3 gate keeps a failed check from reaching the next layer ([Phase 3 orc
 
 - **Check state.** `lakehouse_state.layer_checks` holds one row per layer and dataset: `pending`, `failed`, or `passed`. A write opens the check; the next check step runs every open check of its layer and fails if any fails. The check tasks have `retries=0`.
 - **Blocking.** Silver will not build a dataset with an open Bronze check. Quarantine staging and the dbt build will not run while any check is open. Each names what is open and fails before writing.
-- **Visibility.** Silver and Gold tables are visible to readers before their checks run; write-audit-publish is planned (P6-09).
+- **Visibility.** Silver and Gold tables are visible to readers before their checks run; write-audit-publish is planned (ODP-69).
 
 ## Quarantine and quality counts
 
@@ -64,11 +64,11 @@ Detail: [catchup, gaps, and backfill](https://github.com/FilipeOliveira94/open-d
 
 | Item | Status |
 | --- | --- |
-| Structured logging, Prometheus and Grafana, pipeline dashboards, alerts and runbooks | Planned (Phase 5: P5-01 to P5-03, P5-06) |
-| Lineage through OpenLineage | Planned (Phase 5: P5-04) |
-| Resource footprint and cost to run, measured on a stated machine | Planned (Phase 5: P5-05) |
-| Iceberg snapshot expiry and orphan file cleanup | Planned (Phase 5: P5-07) |
-| The Grafana dashboard image on this page | Planned (Phase 5: P5-10) |
-| CI hardening, dbt checks in CI, an isolated integration job, resilience evidence, security checks | Planned (Phase 6: P6-01, P6-02, P6-04 to P6-06) |
-| Write-audit-publish for Silver and Gold | Planned (Phase 6: P6-09) |
-| Table contracts in ODCS, a check results table, and contract alerts | Planned (Phase 10: P10-06 to P10-09) |
+| Structured logging, Prometheus and Grafana, pipeline dashboards, alerts and runbooks | Planned (v0.3.0: ODP-54 to ODP-56, ODP-59) |
+| Lineage through OpenLineage | Planned (v0.3.0: ODP-57) |
+| Resource footprint and cost to run, measured on a stated machine | Planned (v0.3.0: ODP-58) |
+| Iceberg snapshot expiry and orphan file cleanup | Planned (v0.3.0: ODP-60) |
+| The Grafana dashboard image on this page | Planned (v0.3.0: ODP-61) |
+| CI hardening, dbt checks in CI, an isolated integration job, resilience evidence, security checks | Planned (ODP-64 to ODP-68) |
+| Write-audit-publish for Silver and Gold | Planned (ODP-69) |
+| Table contracts in ODCS, a check results table, and contract alerts | Planned (ODP-86 to ODP-89) |

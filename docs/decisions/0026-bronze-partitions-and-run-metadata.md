@@ -67,7 +67,7 @@ The run log is best effort: a write failure prints one line to stderr and does n
 
 ## Evidence / validation
 
-Unit tests: `tests/unit/lakehouse/test_run_metadata.py`, `tests/unit/lakehouse/test_medallion_build.py` (Trino error fields and total timeout). Live evidence (2026-11-23, [`docs/status-log.md`](../status-log.md)): a pre-P3-08 table failed the guard; after `make live-rebuild`, a `MERGE` into an existing `dt` partition scanned 1 of the table's 3 files; a refresh with nothing new recorded six skipped steps; an Airflow run recorded its steps under its run id.
+Unit tests: `tests/unit/lakehouse/test_run_metadata.py`, `tests/unit/lakehouse/test_medallion_build.py` (Trino error fields and total timeout). Live evidence (2026-11-23, [`docs/history/status-log.md`](../history/status-log.md)): a pre-P3-08 table failed the guard; after `make live-rebuild`, a `MERGE` into an existing `dt` partition scanned 1 of the table's 3 files; a refresh with nothing new recorded six skipped steps; an Airflow run recorded its steps under its run id.
 
 ## Revisit when
 

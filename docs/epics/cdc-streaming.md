@@ -1,0 +1,39 @@
+# Streaming CDC
+
+Epic issue: [ODP-113](https://github.com/FilipeOliveira94/open-data-platform/issues/113) · Slug: `cdc-streaming`
+Its issues are the epic issue's sub-issues on GitHub; this doc does not list them.
+
+## Definition
+
+PostgreSQL row changes reach the lakehouse continuously through logical replication, Debezium, Kafka and Spark Structured Streaming with explicit delete, duplicate, ordering and replay semantics.
+
+## Decisions
+
+- 2026-12-02: epic created at the epics migration ([proposal](../history/epics-migration.md)); scope and acceptance moved from the phase-era roadmap into each issue body. Phase 4 of [`ROADMAP-phases.md`](../history/ROADMAP-phases.md) had the goal, the out-of-scope list and the acceptance this epic keeps.
+- CDC complements the daily and weekly batch; it never replaces them ([ADR-0014](../decisions/0014-batch-vs-streaming-coexistence.md), `proposed`). Batch uses windowed extracts and Airflow; CDC uses logical replication.
+- The stack is logical replication, Debezium, Kafka and Spark Structured Streaming ([ADR-0008](../decisions/0008-streaming-cdc.md), `proposed`). The Kafka 4.3.2 broker is shared with the BioGuardia telemetry ([ADR-0028](../decisions/0028-telemetry-message-broker.md), approved).
+- Never claim end-to-end exactly-once without a written proof for the specific path.
+- 2026-12-02: the live run fixes and redeploys any site page that disagrees with its result (Filipe; it absorbs the retired "Phase 4 documentation and status" issue #53).
+
+## Reports
+
+- 2026-11-28, P11-04: Spark 3.5.8 with `spark-sql-kafka-0-10_2.12:3.5.8` reads Kafka 4.3.2 into an Iceberg table and resumes from its checkpoint after a clean stop, a replayed commit and a SIGKILL ([ADR-0028](../decisions/0028-telemetry-message-broker.md#evidence--validation)).
+
+## User feedback
+
+None recorded yet.
+
+## Contributing factors
+
+- The batch path in `lakehouse` must keep working; the CDC milestone includes a batch regression check.
+- The replicated source must stay separate from platform state (Airflow metadata, the Iceberg catalog, the promotion registry, the coverage ledger), with least-privilege roles for the batch extract and Debezium ([review R12](../history/reviews/2026-11-21-verified-issues-review.md)).
+
+## Limitations
+
+- On the batch path a hard delete in the source is invisible: a windowed extract filters on `updated_at`. Until this epic delivers, deleted rows stay in Silver and Gold.
+- Out of scope: using CDC instead of the scheduled batch loads; breaking the validated batch path.
+
+## Risks
+
+- Duplicates, out-of-order events and replays corrupting the sink (`hi:cdc-semantics`).
+- SCD Type 2 history written wrong or lost on replay (`hi:table-data`).

@@ -9,9 +9,9 @@ Three prompts drive one issue: plan, implement, close. The rules live in [`AGENT
 ```text
 Follow AGENTS.md.
 
-I want to work on issue: <ISSUE-ID> — <title>.
+I want to work on issue: ODP-<N> — <title>.
 
-First inspect the relevant code, documentation, roadmap, acceptance criteria and current project status. Do not edit files yet.
+First inspect the GitHub issue (scope and acceptance), its epic doc in docs/epics/, its milestone and dependencies, the relevant code and documentation, and PROJECT_STATUS.md. Do not edit files yet.
 
 Return:
 1. Current state and relevant files.
@@ -22,9 +22,9 @@ Return:
 6. Exact commands to run.
 7. Expected files to create or modify.
 8. Which items of the AGENTS.md §12 "Issue Close Checklist" this issue will touch, and which §8 "Runtime data exposure" rules it touches.
-9. For a pipeline step, one answer per row of the ROADMAP.md "Pipeline design checklist", each with the test or live check that proves it. "Not applicable" needs a reason.
+9. For a pipeline step, one answer per row of docs/pipeline-design-checklist.md, each with the test or live check that proves it. "Not applicable" needs a reason.
 
-Rating: <Sm|Md|Lg> / <Lo|Med|Hi> (the expected half of the roadmap's Risk and Size columns; estimate it in the plan if missing). Answer the plan checklist in the issue-cycle skill, step 1, where an item applies (delivered vs verified, edge inputs, failure paths, secrets, access, size). Say whether this is the phase's first or last open issue: only those edit ROADMAP.md (AGENTS.md §12). Keep the scope limited to this issue. Do not implement future phases or silently change architecture. Above Sm + Lo: run po-reviewer on the plan, show its verdict with the plan, and wait for my approval before editing. Sm + Lo: implement after planning. If planning shows more work or risk than the rating, raise it, say why, and follow the new rating.
+Rating: <Sm|Md|Lg> / <Lo|Med|Hi> (the expected half of the roadmap's Risk and Size columns; estimate it in the plan if missing). Answer the plan checklist in the issue-cycle skill, step 1, where an item applies (delivered vs verified, edge inputs, failure paths, secrets, access, size). Say whether this is the milestone's first or last open issue: only those (and a new issue's row) edit ROADMAP.md (AGENTS.md §12). Keep the scope limited to this issue. Do not implement other issues or silently change architecture. Above Sm + Lo: run po-reviewer on the plan, show its verdict with the plan, and wait for my approval before editing. Sm + Lo: implement after planning. If planning shows more work or risk than the rating, raise it, say why, and follow the new rating.
 ```
 
 ## 2. Implement (straight away for Sm + Lo; after the plan is approved otherwise)
@@ -35,7 +35,7 @@ Follow AGENTS.md.
 Implement only the plan we just agreed on.
 - Keep the diff focused. Explain any necessary deviation before making it.
 - Add or update tests for the behavior changed.
-- Do not implement tasks from future phases.
+- Do not implement tasks from other issues or milestones.
 - Do not add dependencies or services outside the approved plan.
 - Do not run destructive commands without my explicit approval.
 - Run the relevant checks and report the actual output.
@@ -56,7 +56,7 @@ Review the current diff against the agreed plan and acceptance criteria. Do not 
 - Identify acceptance criteria that are not met or not verified.
 - Run the review gates in AGENTS.md §3 "Agent workflow": code-reviewer for any code or config change; for an issue rated above Sm + Lo, then po-reviewer in acceptance mode. Fix blocking findings and put each final verdict in the PR.
 - Apply the AGENTS.md §12 "Issue Close Checklist".
-- Commit with Conventional Commits on the issue branch, push the branch, and open a PR to main. Never push or merge main (AGENTS.md §13 Git).
+- Commit with Conventional Commits on the issue branch, push the branch, and open a PR to main with `Closes #<issue>` and `Part of #<epic>`. Never push or merge main (AGENTS.md §13 Git).
 
 Return a concise completion report, the PR link, the last commit SHA, and the next smallest useful task.
 ```

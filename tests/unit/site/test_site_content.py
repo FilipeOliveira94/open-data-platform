@@ -59,15 +59,12 @@ def _plain(cell: str) -> str:
     return cell.replace("**", "").strip()
 
 
-def test_home_status_matches_phase_overview() -> None:
-    roadmap = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
-    overview = _table_rows(_section(roadmap, "## Phase overview"), "| Phase |")
-    expected = {row[0]: _plain(row[-1]) for row in overview}
-
-    home = _table_rows(HOME.read_text(encoding="utf-8"), "| Phase |")
+def test_home_status_matches_roadmap_milestones() -> None:
+    milestones, _issues = _roadmap_status()
+    home = _table_rows(HOME.read_text(encoding="utf-8"), "| Milestone |")
     shown = {row[0]: _plain(row[-1]) for row in home}
 
-    assert shown == expected
+    assert shown == milestones
 
 
 def test_architecture_adr_status_matches_decisions() -> None:
@@ -143,10 +140,10 @@ def test_reference_links_repo_adrs_roadmap_and_setup() -> None:
         assert f"]({REPO_URL}{rel})" in text, f"Reference does not link {rel}"
 
 
-def test_reference_figure_manifest_is_planned_until_p8_08() -> None:
-    _phases, issues = _roadmap_status()
-    assert not issues["P8-08"].startswith("Verified"), (
-        "P8-08 is verified: link the figure manifest on Reference and update this test"
+def test_reference_figure_manifest_is_planned_until_odp_78() -> None:
+    _milestones, issues = _roadmap_status()
+    assert issues["ODP-78"] not in DONE, (
+        "ODP-78 is done: link the figure manifest on Reference and update this test"
     )
     lines = [
         line
@@ -154,7 +151,7 @@ def test_reference_figure_manifest_is_planned_until_p8_08() -> None:
         if "figure manifest" in line.lower()
     ]
     assert lines, "Reference no longer mentions the figure manifest"
-    assert all("planned" in line and "P8-08" in line for line in lines), lines
+    assert all("planned" in line and "ODP-78" in line for line in lines), lines
 
 
 def test_readme_report_site_links_pages_url() -> None:
@@ -287,30 +284,64 @@ def test_operations_ci_matches_workflow() -> None:
         assert f"`{branch}`" in page, f"CI push branch {branch} is not on the page"
 
 
+DONE = {"Delivered", "Verified"}
+_MILESTONE = re.compile(r"#{2,3} (v\d+\.\d+\.\d+) ")
+_ISSUE_ROW = re.compile(r"\| \[(ODP-\d+)\]\(")
+
+
 def _roadmap_status() -> tuple[dict[str, str], dict[str, str]]:
+    """Milestone and issue status from ROADMAP.md.
+
+    A milestone under "## Delivered" is Delivered. An open milestone is
+    Planned while every row is Planned, Delivered once every row is done, and
+    In progress otherwise.
+    """
     roadmap = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
-    phases = {
-        row[0]: _plain(row[-1])
-        for row in _table_rows(_section(roadmap, "## Phase overview"), "| Phase |")
-    }
-    issues = {}
+    milestones: dict[str, str] = {}
+    rows: dict[str, list[str]] = {}
+    issues: dict[str, str] = {}
+    current = None
+    delivered = False
     for line in roadmap.splitlines():
-        m = re.match(r"\| ((?:P|R)\d+-\d{2}) \|", line)
+        if line.startswith("## "):
+            delivered = line == "## Delivered"
+            current = None
+        m = _MILESTONE.match(line)
         if m:
-            issues[m.group(1)] = line.strip().strip("|").split("|")[5].strip()
-    return phases, issues
+            current = m.group(1)
+            rows[current] = []
+            if delivered:
+                milestones[current] = "Delivered"
+            continue
+        m = _ISSUE_ROW.match(line)
+        if m:
+            status = _plain(line.strip().strip("|").split("|")[7])
+            issues[m.group(1)] = status
+            if current is not None:
+                rows[current].append(status)
+    for name, statuses in rows.items():
+        if name in milestones:
+            continue
+        assert statuses, f"ROADMAP.md milestone {name} has no rows"
+        if all(s == "Planned" for s in statuses):
+            milestones[name] = "Planned"
+        elif all(s in DONE for s in statuses):
+            milestones[name] = "Delivered"
+        else:
+            milestones[name] = "In progress"
+    return milestones, issues
 
 
 @pytest.mark.parametrize(
     "page_path", (PIPELINE, OPERATIONS, REFERENCE), ids=lambda p: p.name
 )
 def test_planned_items_are_not_verified(page_path: Path) -> None:
-    """A sentence that says planned names its phase or issue, which is not verified.
+    """A sentence that says planned names its milestone or issue, which is not done.
 
-    The status comes from ROADMAP.md, so when a later issue verifies an item
-    this test fails until that phase's site update relabels the page.
+    The status comes from ROADMAP.md, so when a later issue delivers an item
+    this test fails until that area's site update relabels the page.
     """
-    phases, issues = _roadmap_status()
+    milestones, issues = _roadmap_status()
     seen = 0
     lines = [
         line
@@ -321,18 +352,18 @@ def test_planned_items_are_not_verified(page_path: Path) -> None:
     for line in sentences:
         if not re.search(r"\bplanned\b|not started", line, re.IGNORECASE):
             continue
-        named = re.findall(r"\bPhase (\d+)\b", line)
-        ids = re.findall(r"\b(P\d+-\d{2})\b", line)
+        named = re.findall(r"\b(v\d+\.\d+\.\d+)\b", line)
+        ids = re.findall(r"\b(ODP-\d+)\b", line)
         assert named or ids, (
-            f"{page_path.name}: planned line names no phase or issue: {line}"
+            f"{page_path.name}: planned line names no milestone or issue: {line}"
         )
-        for phase in named:
-            assert not phases[phase].startswith("Verified"), (
-                f"{page_path.name}: Phase {phase} is verified but labeled planned"
+        for milestone in named:
+            assert milestones[milestone] not in DONE, (
+                f"{page_path.name}: {milestone} is done but labeled planned"
             )
         for issue in ids:
-            assert not issues[issue].startswith("Verified"), (
-                f"{page_path.name}: {issue} is verified but labeled planned"
+            assert issues[issue] not in DONE, (
+                f"{page_path.name}: {issue} is done but labeled planned"
             )
         seen += 1
     assert seen > 0

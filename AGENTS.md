@@ -22,21 +22,21 @@ The platform demonstrates:
 For each task:
 
 1. Inspect the existing codebase and current project documentation.
-2. Read `PROJECT_STATUS.md`, `ROADMAP.md` and relevant ADRs when they exist.
-3. Check the relevant roadmap item. Identify dependencies, assumptions, risks and acceptance criteria.
+2. Read the GitHub issue (scope and acceptance), its epic doc in `docs/epics/`, `PROJECT_STATUS.md`, `ROADMAP.md` and relevant ADRs.
+3. Check the issue's milestone and dependencies. Identify dependencies, assumptions, risks and acceptance criteria.
 4. Check the issue's Size and Risk (see "Size and risk" below) and plan it. Sm + Lo: implement directly. Anything else: present the plan in the thread and stop until Filipe approves it.
 5. Implement the smallest coherent increment. When extracting repeated logic or choosing module boundaries (ingestion sources, Spark jobs, statement builders), use the `module-boundaries` skill; the principles in §4 take precedence.
 6. Run relevant tests, linting and validation commands.
 7. Inspect the results and fix regressions caused by the changes.
 8. Run the review gates in "Agent workflow" below and fix blocking findings.
-9. Update documentation and `PROJECT_STATUS.md` (current-phase ledger only; append older narrative to `docs/status-log.md` when trimming).
+9. Update documentation, the epic doc when a decision or limitation outlives the PR, and `PROJECT_STATUS.md` when the current state changes (§12).
 10. Commit on the issue branch, push it and open a PR to `main` (see §13), then report to Filipe: the PR link, the last commit hash, changed files, commands executed, test results, reviewer verdicts, limitations and the next step.
 11. Filipe reviews the PR and merges it. GitHub deletes the merged branch automatically.
 
 ### Size and risk (in force since 2026-11-24)
 
-- Every issue carries a Size (Sm, Md, Lg) and a Risk (Lo, Med, Hi) on the scale in `~/.agents/claude/workflow.md`. Ratings go in the roadmap's "Expected/Seen Risk" and "Expected/Seen Size" columns (format in the same file); until an issue has one, Claude rates it in the plan.
-- The roadmap changes twice per phase ("Size and risk" in `workflow.md`). The phase's first issue writes the expected ratings of the phase. Its last open issue runs `change-ledger roadmap --write`, sets the Status of the phase's issues, adds their Changelog lines and sets Last updated. Other issue PRs leave `ROADMAP.md` alone; their ratings go to the ledger through `change-ledger finish`. Exception: when Filipe changes an issue's scope, or the issue itself is a roadmap change (an R issue), its PR edits the rows it changes.
+- Every issue carries a Size (Sm, Md, Lg) and a Risk (Lo, Med, Hi) on the scale in `~/.agents/claude/workflow.md`, as `risk:` and `size:` labels and in the roadmap's "Expected/Seen Risk" and "Expected/Seen Size" columns; until an issue has one, Claude rates it in the plan.
+- The roadmap changes at milestone start and end ("Roadmap and ratings" in `~/.agents/claude/frameworks/epics.md`). Other issue PRs leave `ROADMAP.md` alone, except a new issue's row and a row whose scope Filipe changed; their ratings go to the ledger through `change-ledger finish`.
 - **Sm + Lo:** Claude plans and implements straight through to the PR (§13).
 - **Anything else:** Claude plans and STOPS: it runs `po-reviewer` on the plan, presents the plan with its verdict in the thread and waits for Filipe's approval before touching code. Approval arrives in the same thread, sometimes with adjustments.
 - **Hi risk or Lg size:** the thread runs at Opus high effort, set when it starts; Claude never switches its model or effort by itself; a switch happens only when Filipe decides it. A Hi-risk plan names what could go silently wrong and the tests written first; an Lg plan says whether to split the issue.
@@ -48,11 +48,14 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 
 - **Profile:** reviewed
 - **Language:** English for everything.
-- **Hi risk here:** a write, merge, delete or backfill that can silently lose or corrupt table data; CDC semantics (duplicates, deletes, ordering); secrets or row values reaching query text, argv or logs (§8); anything that changes a published number.
+- **Framework:** epics
+- **ID prefix:** ODP
+- **Hi areas:** table-data, cdc-semantics, personal-data, secrets, published-numbers, source-license, agent-ci
+- **Hi risk here:** `table-data`: a write, merge, delete, expiry or backfill that can silently lose or corrupt table data. `cdc-semantics`: CDC duplicates, deletes, ordering or replay. `personal-data`: data about a person (synthetic or not) reaching Gold, logs, SQL text, artifacts or the site. `secrets`: a secret reaching argv, logs, query text or the repository (§8). `published-numbers`: anything that changes a number on the site or in a Gold mart. `source-license`: redistributing a dataset outside its license (ADR-0018). `agent-ci`: CI, the PR-text check, agent files or review gates that could stop checking silently.
 - **Extra reviewers:** none
 - **Skip review:** none
 - **Model exceptions:** none
-- **CI docs list:** default. The `docs-checks` job still runs on every PR: unit tests marked `docs` read Markdown, so a docs-only PR can break them (P6-11). A new test that reads Markdown carries `pytest.mark.docs`; `tests/unit/infrastructure/test_ci_docs_skip.py` fails otherwise.
+- **CI docs list:** default. The `docs-checks` job still runs on every PR: unit tests marked `docs` read Markdown, so a docs-only PR can break them (ODP-109). A new test that reads Markdown carries `pytest.mark.docs`; `tests/unit/infrastructure/test_ci_docs_skip.py` fails otherwise.
 - **Shared resources:** the Docker Compose stack. Its containers have fixed names (`odp-postgres`, `odp-minio`, `odp-kafka`) and fixed host ports from `.env` (PostgreSQL 5432, MinIO 9000/9001, Trino 8080, Airflow 8081, Kafka 9094), so only one checkout runs it at a time; a second `docker compose up` fails on the names. Its volumes (warehouse bucket, PostgreSQL, Airflow logs, Kafka) are named after the Compose project, which defaults to the checkout folder, so a worktree that starts the stack gets empty volumes of its own and never touches another checkout's data. Unit tests, `make lint` and the site build need no stack and run in any number of worktrees. Before a live check in a worktree, stop any stack another thread started (ask Filipe if one is running) and seed the worktree's own volumes.
 
 Do not mark a task complete unless its acceptance criteria have been verified.
@@ -63,9 +66,9 @@ Record what was implemented and what the checks showed. Do not record pauses, re
 
 An entry point that belongs to the issue and was not run is not verified. Name it and say why before treating the issue as done.
 
-`PROJECT_STATUS.md` tracks the **current phase** (progress, acceptance, latest validation, active decision gates). Do not rebuild cumulative Delivered/Verified tables or the full open-decisions table there. Issue inventory lives in `ROADMAP.md`; full ADRs in `DECISIONS.md`; chronological archive in `docs/status-log.md`.
+`PROJECT_STATUS.md` holds the current state only (open milestones, what is live, health, waiting on Filipe, known limits), no history. Scope and acceptance live in the GitHub issues; attributes in `ROADMAP.md`; epic decisions and limitations in `docs/epics/<slug>.md`; full ADRs in `DECISIONS.md`; release notes in `CHANGELOG.md`. `docs/history/` is the frozen phase-era archive (status log, old roadmap, reviews) and is no longer maintained.
 
-Do **not** treat `PROJECT_STATUS.md` as durable evidence storage. Architecture docs, ADRs, and `docs/status-log.md` must carry the verified facts themselves. Other docs may point at the status log for chronology; they must not rely on `PROJECT_STATUS.md` as the only (or primary) citation, because that ledger is rewritten each phase.
+Do **not** treat `PROJECT_STATUS.md` as durable evidence storage. The PR description, architecture docs, epic docs and ADRs carry the verified facts themselves; they must not rely on `PROJECT_STATUS.md` as the only (or primary) citation, because it is rewritten as the state changes.
 
 ## 4. Architecture Principles
 
@@ -99,7 +102,7 @@ Do **not** treat `PROJECT_STATUS.md` as durable evidence storage. Architecture d
 - Document partitioning, file sizing and incremental processing strategies.
 - Treat exactly-once end-to-end processing as a claim requiring explicit proof; do not assume it from Kafka or Spark alone.
 - A source or table rename that must keep its counts copies the raw history (landing and Bronze) to the new name first. Re-extracting from the source loses the keys that were deleted there, which the batch path never saw deleted.
-- Every plan for a pipeline step (ingestion, Bronze, Silver, Gold, schedule, trigger, backfill, stream) answers each row of the pipeline design checklist in `ROADMAP.md`: change type, window and missed windows, re-run, deletes, what a run reads as history grows, what readers see during and after a failed write, table ownership and concurrency, triggers, failure state, and the evidence that exercises those paths.
+- Every plan for a pipeline step (ingestion, Bronze, Silver, Gold, schedule, trigger, backfill, stream) answers each row of the [pipeline design checklist](docs/pipeline-design-checklist.md): change type, window and missed windows, re-run, deletes, what a run reads as history grows, what readers see during and after a failed write, table ownership and concurrency, triggers, failure state, and the evidence that exercises those paths.
 
 ## 7. Environment and Tooling
 
@@ -134,17 +137,17 @@ Query text, process arguments, and driver logs are logs too.
 ## 9. Testing and Verification
 
 - Run the narrowest relevant tests first.
-- Run broader checks before declaring a phase complete.
+- Run broader checks before declaring a milestone complete.
 - Do not claim tests passed if they were not executed.
 - Distinguish code validation, integration validation and real end-to-end execution.
 - If a dependency or external service is unavailable, report the limitation rather than inventing a successful result.
 - Test failure recovery and idempotency, not only the happy path.
-- Markdown: every table has a header row that names its columns, drawn from context (`Issue P2-08 | Detail`, `Validation | Detail`). Never an empty `| | |` header, which GFM renders as a blank row on top. `make lint` checks it.
+- Markdown: every table has a header row that names its columns, drawn from context (`Issue ODP-43 | Detail`, `Validation | Detail`). Never an empty `| | |` header, which GFM renders as a blank row on top. `make lint` checks it.
 
 ## 10. Scope Control
 
 - Work on one issue or one small, coherent task at a time.
-- Do not implement multiple future phases in a single change.
+- Do not implement work from several issues or milestones in a single change.
 - Do not introduce Kubernetes unless an explicit requirement justifies it.
 - Avoid duplicate tools for the same responsibility.
 - Prefer an explicit TODO or a documented blocker over speculative implementation.
@@ -167,11 +170,12 @@ The user makes final architectural decisions and approves significant changes.
 
 Before the closing commit of an issue, check each item and update only what the verified evidence supports:
 
-- `ROADMAP.md`: nothing, unless this is the phase's first issue (the expected ratings of the phase) or its last open issue (§3 "Size and risk": `change-ledger set --seen-risk … --seen-size …`, then `change-ledger roadmap --write`, the Status of each issue of the phase, one Changelog line per issue from its `docs/status-log.md` entry, and Last updated). A Changelog line says what changed, no evidence. An issue PR's rating goes to the ledger with `change-ledger finish --seen-risk … --seen-size …`, and the PR text states it.
-- `PROJECT_STATUS.md`: the phase table, Current objective (the next issue and the latest result, not a history), Next work consistent with the current acceptance criteria, and Last updated. Do not copy log entries into it.
-- `docs/status-log.md`: a new entry, in every issue PR. Write it, or regenerate its check rows, after the last review round, so its counts match the final run.
+- `ROADMAP.md`: nothing, unless this is the milestone's first issue (the expected halves of its rows, ratings on labels, dependencies set), a new issue found during the work (its row), or the milestone's last open issue (`change-ledger set --seen-risk … --seen-size …`, `change-ledger roadmap --write`, the Status of the milestone's rows, the `CHANGELOG.md` entry and the milestone-close checklist; `change-ledger milestone` prints both). An issue PR's rating goes to the ledger with `change-ledger finish --seen-risk … --seen-size …`, and the PR text states it.
+- The PR description: the checks run and their results (commands, counts, run ids), what was not verified, and the reviewer verdicts. It replaces the phase-era status-log entry; `docs/history/status-log.md` is frozen.
+- The epic doc: a decision, report or limitation that outlives this PR, dated, with the PR or ADR.
+- `PROJECT_STATUS.md`: only what the PR changes in the current state (in progress, live, health, known limits). No history.
 - An ADR or `DECISIONS.md` entry changes to `approved` only with evidence from a verified issue.
-- `README.md` changes only at phase close.
+- `README.md` changes only at milestone close.
 
 Prompts for planning, implementing and closing an issue are in `docs/agent-workflow.md`.
 
@@ -187,10 +191,10 @@ No agent merges, deletes a branch or pushes `main`.
 
 Branch and PR flow (in force since 2026-11-20, same as Filipe's other repositories):
 
-- Start each issue on a new branch from an updated `origin/main`, named `<type>/<issue-or-topic>` (for example `feat/p3-11-atomic-replace`).
+- Start each issue on a new branch from an updated `origin/main`, named `<type>/<issue-or-topic>` (for example `feat/odp-43-logical-replication`).
 - Each issue thread works in its own git worktree on that branch, never in the main checkout, and never switches the branch of a checkout it did not create ("T3 threads" in `workflow.md`). Parallel worktrees share the Docker stack: see **Shared resources** in §3.
 - Use Conventional Commits on that branch. Filipe's order to implement authorizes the agent to commit, push the branch, and open the PR.
-- Open one PR to `main` per issue. Its body gives the summary, the checks and their results, and what was not verified.
+- Open one PR to `main` per issue. Its body gives the summary, `Closes #<issue>` and `Part of #<epic>` (the PR-text check reads them), the checks and their results, and what was not verified.
 - Filipe reviews and merges; GitHub deletes the merged branch automatically. The agent never merges, never deletes a branch, never pushes `main`, and never force-pushes unless Filipe asks.
 - After a merge, update local `main` with `git pull --ff-only` before starting the next branch.
 

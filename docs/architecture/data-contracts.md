@@ -135,9 +135,9 @@ For `snapshot`, `full_refresh`, and `append_only`, a Silver build with no comple
 
 `append_only` keeps `event_time` as the event clock. A late event (ingested after events with a later `event_time`) keeps its own `event_time`, and Gold groups by it (`fct_storefront_events`), not by ingestion time.
 
-Raw objects written before P3-12 have no marker. Their executions are incomplete, so snapshot sources need one new ingestion run before Silver builds again. The 2026-11-20 lake rebuild re-ingested every snapshot source ([status log](../status-log.md)).
+Raw objects written before P3-12 have no marker. Their executions are incomplete, so snapshot sources need one new ingestion run before Silver builds again. The 2026-11-20 lake rebuild re-ingested every snapshot source ([status log](../history/status-log.md)).
 
-Evidence: unit tests in `tests/unit/lakehouse/test_silver.py`, `test_bronze.py`, `test_reconciliation.py`, and the ingestion tests; the live check `scripts/p3_12_refresh_check.sh` (result in the [status log](../status-log.md)).
+Evidence: unit tests in `tests/unit/lakehouse/test_silver.py`, `test_bronze.py`, `test_reconciliation.py`, and the ingestion tests; the live check `scripts/p3_12_refresh_check.sh` (result in the [status log](../history/status-log.md)).
 
 ## Money (P3-18)
 
@@ -173,7 +173,7 @@ Currency rules:
 | Ownership and concurrency | Same writers (Spark Bronze and Silver, dbt Gold). The rebuild ran with the Airflow services stopped, so no `transform_lakehouse` run shared the tables or the Ivy cache |
 | Trigger | No new trigger. A refresh started by an Asset before the rebuild retypes only the Silver datasets it rebuilds, and the `column_types` tests fail `dbt_build` until `make live-rebuild` runs |
 | Failure | A failed rebuild leaves each table at its previous snapshot; the retry is another `make live-rebuild`. A value outside the contract is written exactly to raw, becomes a quarantine finding, and is NULL in Silver |
-| Evidence | Unit tests (`tests/unit/contracts`, the extract, Bronze, Silver, and DummyJSON tests), `make dbt-unit`, `pytest tests/integration`, and the 2026-11-22 rebuild with exact reconciliation ([status log](../status-log.md)) |
+| Evidence | Unit tests (`tests/unit/contracts`, the extract, Bronze, Silver, and DummyJSON tests), `make dbt-unit`, `pytest tests/integration`, and the 2026-11-22 rebuild with exact reconciliation ([status log](../history/status-log.md)) |
 
 ## Evolution
 

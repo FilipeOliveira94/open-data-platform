@@ -51,7 +51,7 @@ raw/{source_id}/{dataset}/dt={YYYY-MM-DD}/execution_id={execution_id}/{object_na
 
 `dt=` is the UTC date of `_ingestion_ts`. It is not an event-time partition. Layout: [raw storage](raw-storage-layout.md).
 
-Bronze tables are `PARTITIONED BY (dt)` since P3-08 ([ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md)). `dt` is the `STRING` column copied from the raw key, an identity partition. The scheduled Bronze `MERGE` adds `target.dt IN (<staged dt values>)` to its `ON` clause, so it scans only the partitions it writes ([review R5](../reviews/2026-11-21-verified-issues-review.md)); `table_io` in `lakehouse_state` records the files and bytes each `MERGE` scanned. A table created before P3-08 fails the next incremental write until `make live-rebuild` recreates it.
+Bronze tables are `PARTITIONED BY (dt)` since P3-08 ([ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md)). `dt` is the `STRING` column copied from the raw key, an identity partition. The scheduled Bronze `MERGE` adds `target.dt IN (<staged dt values>)` to its `ON` clause, so it scans only the partitions it writes ([review R5](../history/reviews/2026-11-21-verified-issues-review.md)); `table_io` in `lakehouse_state` records the files and bytes each `MERGE` scanned. A table created before P3-08 fails the next incremental write until `make live-rebuild` recreates it.
 
 Silver and Gold Iceberg tables have no partition spec. `CREATE TABLE` sets `format-version` 2 and a location. dbt does not set `partitioned_by`.
 
@@ -64,6 +64,8 @@ No target file size is configured. Bronze writes one staging object per changed 
 This page does not record byte sizes or file counts for the medallion tables. The synthetic probes recorded object counts for their own tables only. Expiring snapshots and deleting orphan files is P5-07.
 
 ## Incremental strategy
+
+> **Superseded.** This section records the Phase 2 design. Since P3-13 ([ADR-0024](../decisions/0024-incremental-lakehouse-refresh.md)) Bronze merges only new raw objects into its `dt` partitions (P3-08, [ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md)) and Silver rebuilds only pending datasets; see [bronze layer](bronze-layer.md) and [silver layer](silver-layer.md).
 
 The PostgreSQL extract is the only windowed incremental landing. Bronze and Silver ignore that window and rebuild each table from every object currently under the dataset prefix. Gold replaces each table.
 
@@ -128,14 +130,14 @@ Headline anchors match the 2026-11-05 / 2026-11-06 baseline, including Silver ge
 ## Limitations
 
 - Bronze and Silver implement full overwrite only. The other write modes fail if selected.
-- Silver and Gold tables are unpartitioned; Bronze is partitioned by `dt` (P3-08). File size is the engine default. A per-table partition spec for Silver and Gold is listed under Candidates, not issues, in [`ROADMAP.md`](../../ROADMAP.md). It is not scheduled. `INSERT OVERWRITE` and Gold table replace leave previous Parquet files in the bucket until P5-07.
+- Silver and Gold tables are unpartitioned; Bronze is partitioned by `dt` (P3-08). File size is the engine default. A per-table partition spec for Silver and Gold is a limitation of the [`lakehouse` epic](../epics/lakehouse.md). It is not scheduled. `INSERT OVERWRITE` and Gold table replace leave previous Parquet files in the bucket until ODP-60 (formerly P5-07).
 - Exactly-once end-to-end is not claimed.
 - Spark and Trino are both pinned to JDBC catalog schema `V1`.
 - The Hadoop catalog is a single-writer probe. Bronze, Silver, and Gold do not use it.
 - `chmod` on `.local/spark-ivy` can print `Permission denied` for jars owned by the Spark user. The recipe continues. The 2026-11-11 submits reported 6 jars already retrieved.
 - CI does not start Compose.
 - Olist files are CC BY-NC-SA 4.0 and are not vendored.
-- Airflow schedules and CDC are later work. D-006 was approved in P3-01. D-007 stays `proposed`.
+- Airflow schedules and CDC were later work when this was written. D-006 was approved in P3-01 and D-007 in Phase 3; CDC is the `cdc-streaming` epic.
 
 ## Out of scope
 

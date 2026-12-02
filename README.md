@@ -9,7 +9,7 @@ A number in a report should have a path you can follow, from the source to the p
 
 - **Sources.** Historical files, HTTP APIs, a database window, and an event log share one raw layout.
 - **Idempotency.** The same execution overwrites its own object.
-- **Retention.** A new execution adds another object and leaves the previous one in place. Bronze and Silver replace the current table. They are not append-only.
+- **Retention.** A new execution adds another object and leaves the previous one in place. Bronze merges new raw objects by key; Silver and Gold replace each table in one commit.
 - **Contracts.** Fields, keys, and invalid rows are defined before the load. Invalid rows stay in the file.
 - **Modeling.** Gold is organized by business domain, with an explicit grain and keys.
 - **Reconciliation.** A published figure is checked against the source it claims to represent.
@@ -22,26 +22,26 @@ Local work uses Windows 11, WSL2, and Docker Compose. Every component is open so
 
 | Field | Now |
 | --- | --- |
-| Current phase | Phase 4 — Streaming CDC. Not started; P11-04 (Spark on Kafka) comes first |
+| Current milestone | [v0.2.0 Streaming CDC beside batch](https://github.com/FilipeOliveira94/open-data-platform/milestone/1). Not started |
 | Objective | Change capture from PostgreSQL through Debezium and Kafka, next to the daily and weekly batch |
-| In place | Phases 0–3 and the report site (Phase 9). Orchestration run on [2026-11-27](docs/architecture/phase-3-live-run.md); live site check on [2026-11-28](docs/architecture/phase-9-live-run.md) |
-| Ledger | [`PROJECT_STATUS.md`](PROJECT_STATUS.md) · scope in [`ROADMAP.md`](ROADMAP.md) |
+| In place | v0.1.0: batch lakehouse, orchestration and the report site. Orchestration run on [2026-11-27](docs/architecture/phase-3-live-run.md); live site check on [2026-11-28](docs/architecture/phase-9-live-run.md) |
+| State | [`PROJECT_STATUS.md`](PROJECT_STATUS.md) · issues and epics in [`ROADMAP.md`](ROADMAP.md) · release notes in [`CHANGELOG.md`](CHANGELOG.md) |
 
 ---
 
 ## ⚙️ Core features
 
-| Feature | State | Phase | Core stack |
+| Feature | State | Milestone | Core stack |
 | --- | --- | --- | --- |
-| Ingestion | Implemented | 1 | MinIO |
-| Contracts | Implemented | 1 | YAML |
-| Processing | Implemented | 2 | Spark · Iceberg · Trino · dbt |
-| Orchestration | Implemented | 3 | Airflow |
-| CDC | Proposed | 4 | Debezium · Kafka · Spark |
-| Report site | Implemented | 9 | Astro |
-| Dataviz | Proposed | 8 | Jupyter · Superset |
-| Lineage | Proposed | 5 | OpenLineage · dbt |
-| Resource footprint | Proposed | 5 | — |
+| Ingestion | Implemented | v0.1.0 | MinIO |
+| Contracts | Implemented | v0.1.0 | YAML |
+| Processing | Implemented | v0.1.0 | Spark · Iceberg · Trino · dbt |
+| Orchestration | Implemented | v0.1.0 | Airflow |
+| CDC | Proposed | v0.2.0 | Debezium · Kafka · Spark |
+| Report site | Implemented | v0.1.0 | Astro |
+| Dataviz | Proposed | later | Jupyter · Superset |
+| Lineage | Proposed | v0.3.0 | OpenLineage · dbt |
+| Resource footprint | Proposed | v0.3.0 | — |
 
 ### ✅ Ingestion
 
@@ -97,7 +97,7 @@ Local work uses Windows 11, WSL2, and Docker Compose. Every component is open so
 - **Transport:** Debezium into Kafka.
 - **Consumer:** Spark Structured Streaming.
 - **Boundary:** Complements batch. Does not replace the daily or weekly windows.
-- **History:** SCD Type 2 for the PostgreSQL entities, in the same phase.
+- **History:** SCD Type 2 for the PostgreSQL entities, in the same milestone.
 - **Delivery:** Exactly-once is not claimed.
 - **Docs:** [ADR-0008](docs/decisions/0008-streaming-cdc.md)
 
@@ -135,7 +135,7 @@ Local work uses Windows 11, WSL2, and Docker Compose. Every component is open so
 - **Analysis:** Where time and resources go, and what grows with history.
 - **Maintenance:** Iceberg snapshot expiration uses the retention named in the footprint document.
 - **Stack:** No cost product is selected.
-- **Docs:** [Phase 5](ROADMAP.md)
+- **Docs:** [footprint epic](docs/epics/footprint.md)
 
 ---
 
@@ -169,7 +169,7 @@ make dbt-test-reconciliation
 - Docker Desktop with WSL integration
 - Docker Compose v2
 - GNU Make, optional
-- Node.js 22.22+, only for the report preview
+- Node.js 22.12+, only for the report preview
 
 `uv sync` installs CPython 3.12. Use `uv run`, not system `python3`.
 
@@ -230,7 +230,7 @@ docker compose --profile lakehouse stop
 docker compose down
 ```
 
-GitHub Actions runs the lint and unit tests on Python 3.12.
+GitHub Actions runs Ruff, the Markdown table check and the unit tests on Python 3.12; on a docs-only pull request it runs only the docs checks. `pages.yml` builds the site on every pull request, and `pr-text.yml` checks each pull request's issue and epic links.
 
 - It does not start Compose
 - It does not deploy cloud resources

@@ -6,9 +6,9 @@ Short index of architecture choices for the Open Data Platform. **Rationale, alt
 | --- | --- |
 | Owns | Decision index and status |
 | Detail | [`docs/decisions/`](docs/decisions/) (one ADR per decision) |
-| Related | `PROJECT_STATUS.md`, `ROADMAP.md`, `docs/project-genesis.md` (previously `docs/project-context-for-cursor.md`), `AGENTS.md` |
+| Related | `PROJECT_STATUS.md`, `ROADMAP.md`, `docs/history/project-genesis.md` (previously `docs/project-context-for-cursor.md`), `AGENTS.md` |
 
-**How to use:** skim the table for direction and implementation status; open the ADR for *why*. **Proposed** is the planned stack; **Implemented** is what is verified in the repository (update when evidence is recorded in the architecture doc or ADR and in `docs/status-log.md`; `PROJECT_STATUS.md` summarizes it).
+**How to use:** skim the table for direction and implementation status; open the ADR for *why*. **Proposed** is the planned stack; **Implemented** is what is verified in the repository (update when evidence is recorded in the architecture doc or ADR and in `docs/history/status-log.md`; `PROJECT_STATUS.md` summarizes it).
 
 ## Lifecycle
 
@@ -31,15 +31,15 @@ Short index of architecture choices for the Open Data Platform. **Rationale, alt
 | D-004 | Table catalog / SQL | Iceberg JDBC on Compose PostgreSQL + Trino | JDBC catalog, database `iceberg`, schema V1, name `local`; Trino `trinodb/trino:484`; Spark `3.5.8-java17` writes | `approved` | [ADR-0004](docs/decisions/0004-table-catalog-and-sql-engines.md) |
 | D-005 | Compute / transform | Apache Spark; dbt for Gold | Spark `3.5.8` for Bronze/Silver; dbt-trino `1.11.0` (dbt Core `1.12.6`) for Gold on Trino `484`. Both run only in the runtime image `odp-runtime:airflow3.4.0-spark3.5.8` (P3-03 addendum) | `approved` | [ADR-0005](docs/decisions/0005-compute-and-transform.md) |
 | D-006 | Orchestration | Apache Airflow (OSS) locally | `odp-runtime:airflow3.4.0-spark3.5.8` built on `apache/airflow:3.4.0-python3.12` (same image runs Spark and dbt, P3-03), LocalExecutor, profile `orchestration`, metadata database `airflow`, task logs in MinIO `odp-airflow-logs` | `approved` | [ADR-0006](docs/decisions/0006-orchestration.md) |
-| D-007 | Daily / weekly batch | Windowed PostgreSQL extract; Airflow daily and weekly schedules | — | `approved` | [ADR-0007](docs/decisions/0007-daily-weekly-batch.md) |
+| D-007 | Daily / weekly batch | Windowed PostgreSQL extract; Airflow daily and weekly schedules | DAGs `ingest_olist_synth_cdc_daily` (00:00 UTC, catchup, P3-04) and `ingest_olist_synth_cdc_weekly` (Monday, seven-day window, P3-05) | `approved` | [ADR-0007](docs/decisions/0007-daily-weekly-batch.md) |
 | D-008 | Streaming CDC | PostgreSQL logical replication, Debezium, Kafka, Spark Structured Streaming | — | `proposed` | [ADR-0008](docs/decisions/0008-streaming-cdc.md) |
 | D-009 | Observability | Prometheus + Grafana locally | — | `proposed` | [ADR-0009](docs/decisions/0009-observability.md) |
 | D-010 | Lineage | OpenLineage where verified; dbt lineage | — | `proposed` | [ADR-0010](docs/decisions/0010-lineage.md) |
 | D-011 | IaC / CI | Superseded by D-029: no IaC tree; CI on GitHub Actions without cloud credentials | — | `superseded` | [ADR-0011](docs/decisions/0011-iac-and-ci-credentials.md) |
-| D-012 | Medallion layers | Bronze / Silver / Gold. Source families `olist_analysis` and `product_analysis`. Gold schemas: marketplace operations, customer CRM, seller acquisition, Brazil geography, catalog, storefront, OLTP operations | Bronze + Silver Iceberg namespaces; Gold Iceberg schemas via dbt-trino (55 tables, P2-06) | `approved` | [ADR-0012](docs/decisions/0012-medallion-layers.md) |
+| D-012 | Medallion layers | Bronze / Silver / Gold. Source families `olist_analysis` and `product_analysis`. Gold schemas: marketplace operations, customer CRM, seller acquisition, Brazil geography, catalog, storefront, olist-synth operations | Bronze + Silver Iceberg namespaces; Gold Iceberg schemas via dbt-trino (55 tables, P2-06) | `approved` | [ADR-0012](docs/decisions/0012-medallion-layers.md) |
 | D-013 | Data contracts | Contracts under `config/contracts/`; explicit quarantine/fail (no silent drops) | YAML contracts, structural loader (P1-03), and quarantine sidecar through the shared object writer (P1-10) | `approved` | [ADR-0013](docs/decisions/0013-data-contracts.md) |
 | D-014 | Batch vs streaming | Daily batch, weekly batch, and CDC coexist; CDC does not replace batch | — | `proposed` | [ADR-0014](docs/decisions/0014-batch-vs-streaming-coexistence.md) |
-| D-015 | Monorepo boundaries | Package owns business logic; thin DAGs and IaC | — | `proposed` | [ADR-0015](docs/decisions/0015-monorepo-package-boundaries.md) |
+| D-015 | Monorepo boundaries | Package owns business logic; thin DAGs and Compose configuration | — | `proposed` | [ADR-0015](docs/decisions/0015-monorepo-package-boundaries.md) |
 | D-016 | Discovery / metadata | Deferred; evaluate DataHub / Amundsen / OpenMetadata later | — | `proposed` | [ADR-0016](docs/decisions/0016-data-discovery.md) |
 | D-017 | Dataviz | JupyterLab + Superset, read-only via Trino. Approval waits on the P8-01 PoC | — | `proposed` | [ADR-0017](docs/decisions/0017-dataviz.md) |
 | D-018 | Historical Olist datasets | CC BY-NC-SA 4.0 e-commerce + marketing funnel; no vendor; fetch-from-source | Provenance under `docs/sources/`; no dataset binaries in git (P1-01) | `approved` | [ADR-0018](docs/decisions/0018-historical-dataset-redistribution.md) |
@@ -53,7 +53,7 @@ Short index of architecture choices for the Open Data Platform. **Rationale, alt
 | D-028 | Telemetry message broker | Apache Kafka `4.3.2`, KRaft, one node, 72-hour retention, profile `streaming`; `confluent-kafka` 2.16.1 producer; shared with the Phase 4 CDC path (ADR-0008 addendum) | `apache/kafka:4.3.2` KRaft one node, topics from `kafka-init`, 72-hour retention; `confluent-kafka` 2.16.1 (P11-03) | `approved` | [ADR-0028](docs/decisions/0028-telemetry-message-broker.md) |
 | D-029 | Open-source-only platform | Local Compose stack only; no cloud deployment path; Phase 7 and P6-03 withdrawn; FinOps becomes the measured local resource footprint and cost to run (P5-05); S3 API kept for MinIO | No IaC tree; CI on GitHub Actions without cloud credentials (R1-01) | `approved` | [ADR-0029](docs/decisions/0029-open-source-only-platform.md) |
 
-`—` means not yet implemented or not yet verified in the repository.
+`—` means not yet implemented or not yet verified in the repository. D-022 and D-023 are reserved for the table contract engine ([ODP-81](https://github.com/FilipeOliveira94/open-data-platform/issues/81)) and the BCB SGS source ([ODP-82](https://github.com/FilipeOliveira94/open-data-platform/issues/82)); their ADRs are written by those issues.
 
 ## Recording a new decision
 

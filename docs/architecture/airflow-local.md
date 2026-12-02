@@ -660,7 +660,7 @@ Until this issue, the PostgreSQL DAGs used `params.execution_id or run_id`. Airf
 
 The fix is `POSTGRES_EXECUTION_ID = "{{ params.execution_id or (dag.dag_id ~ '__' ~ run_id) }}"` in `ingest_common.py`, used only by `postgres_extract_task`. The other ingestion DAGs each own one source and keep `run_id`. A DagBag test renders the daily and weekly extract at the same Monday instant and asserts distinct execution ids. The stray prefix from 2026-11-21 stays in raw storage: Bronze ignores it as incomplete, and its daily object was already promoted on 2026-11-21 18:19Z.
 
-Unit checks: `uv run pytest tests/unit` and `make lint` passed (counts in [`docs/status-log.md`](../status-log.md)).
+Unit checks: `uv run pytest tests/unit` and `make lint` passed (counts in [`docs/history/status-log.md`](../history/status-log.md)).
 
 ## Verification (2026-11-22, P3-16)
 

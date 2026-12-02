@@ -24,4 +24,4 @@ make live-bronze      # subsequent runs reuse the host cache
 2. Second `make spark-ivy-warm`: `0 artifacts copied, 6 already retrieved (0kB/6ms)`; resolve ~235 ms.
 3. `run_bronze.sh` for `demo_storefront/clickstream` on a fresh `compose run --rm`: same cache hit (`artifacts dl 8ms`), Spark count `100`.
 
-Pins unchanged. Chronological note: [status log](../status-log.md).
+Pins unchanged. Chronological note: [status log](../history/status-log.md).

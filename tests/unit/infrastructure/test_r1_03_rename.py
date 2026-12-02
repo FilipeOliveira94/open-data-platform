@@ -27,8 +27,6 @@ OLD_NAME = re.compile(
 # Dated records keep the names that were true when they were written.
 HISTORICAL_FILES = {
     "DECISIONS.md",
-    "docs/status-log.md",
-    "docs/project-genesis.md",
     "docs/architecture/phase-2-live-run.md",
     "docs/architecture/phase-3-live-run.md",
     "docs/sources/olist-synth-cdc.md",  # the "formerly" line
@@ -36,7 +34,8 @@ HISTORICAL_FILES = {
     "scripts/r1_03_copy_raw.py",  # copies from the old prefix
     "tests/unit/infrastructure/test_r1_03_rename.py",
 }
-HISTORICAL_PREFIXES = ("docs/reviews/", "docs/decisions/")
+# docs/history/ holds the frozen phase-era files (epics migration, 2026-12-02).
+HISTORICAL_PREFIXES = ("docs/history/", "docs/decisions/")
 # In these files only the history sections, verified rows, and the R1-03
 # entries may keep the old name.
 LINE_CHECKED = {"ROADMAP.md", "PROJECT_STATUS.md"}

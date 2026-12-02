@@ -2,7 +2,7 @@
 
 Astro [Starlight](https://starlight.astro.build/) site themed with the author's brand: the violet and pink palette and the Urbanist font from `filipeoliveira-hub-assets/brand/`.
 
-**Purpose:** multi-page platform report (Home, Architecture, Pipeline, Operations, Reference). Content uses only facts verified in `PROJECT_STATUS.md`. Site v1 (Phase 9, P9-05) hosts it on GitHub Pages; from Phase 4 on, each phase's site update issue adds that phase's verified results (`ROADMAP.md` → growth scheme).
+**Purpose:** multi-page platform report (Home, Architecture, Pipeline, Operations, Reference). Content uses only facts from closed, verified issues (their PRs, the architecture docs and the ADRs). Site v1 (Phase 9, P9-05) hosts it on GitHub Pages; each area's site update issue in the [`report-site` epic](../docs/epics/report-site.md) adds that area's verified results.
 
 ## Prerequisites
 
@@ -81,7 +81,7 @@ The home page opens with a 3D map of the target architecture (not a status view;
 
 ## Content rules
 
-- Only facts recorded as **verified** in `PROJECT_STATUS.md` are stated as delivered.
-- Site v1 content and GitHub Pages hosting are **Phase 9**. Later results arrive through each phase's site update issue (P4-11, P5-10, P6-10, P8-08, P10-13, P11-19).
-- P8-08 exports figures 1–10 and P5-10 adds figure 11; the phase's live run checks them. The site does not invent charts. The figure list is the site figure table in `ROADMAP.md`.
+- Only facts from closed, verified issues are stated as delivered; `ROADMAP.md` gives each issue's status.
+- Site v1 content and GitHub Pages hosting are **Phase 9**. Later results arrive through each area's site update issue (ODP-51, ODP-61, ODP-70, ODP-78, ODP-91, ODP-106).
+- ODP-78 exports figures 1–10 and ODP-61 adds figure 11; the area's live run checks them. The site does not invent charts. The figure list is in the [`report-site` epic doc](../docs/epics/report-site.md) and, in full, in [`docs/history/ROADMAP-phases.md`](../docs/history/ROADMAP-phases.md).
 - This tree does not replace repository docs as the source of truth.
