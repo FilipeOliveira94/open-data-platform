@@ -42,7 +42,7 @@ Each successful PostgreSQL extract writes one row per dataset to `ingestion_stat
 
 ## Evidence / validation
 
-Unit tests: `tests/unit/ingestion/test_coverage.py` (planted gap, planted overlap, re-run, backfill before start, statement builder) and `tests/unit/ingestion/test_postgres_oltp_extract.py` (coverage recorded only after every marker, nothing recorded on failure). Live run on 2026-11-21: [`docs/architecture/airflow-local.md`](../architecture/airflow-local.md#window-coverage-gap-report-and-backfill-p3-06) and [`docs/status-log.md`](../status-log.md).
+Unit tests: `tests/unit/ingestion/test_coverage.py` (planted gap, planted overlap, re-run, backfill before start, statement builder) and `tests/unit/ingestion/test_postgres_oltp_extract.py` (coverage recorded only after every marker, nothing recorded on failure). Live run on 2026-11-21: [`docs/architecture/airflow-local.md`](../architecture/airflow-local.md#window-coverage-gap-report-and-backfill-p3-06) and [`docs/history/status-log.md`](../history/status-log.md).
 
 ## Revisit when
 

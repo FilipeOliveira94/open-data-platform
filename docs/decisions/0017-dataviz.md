@@ -41,7 +41,7 @@ JupyterLab runs as a host `uv` process against the published Trino port, the sam
 
 - Four surfaces stay distinct: JupyterLab explores, Superset saves charts, Grafana (Phase 5) is operations, and the report site publishes the static images from those tools.
 - Superset SQL Lab is not a second notebook product. P8-05 writes that boundary.
-- The site figure table in `ROADMAP.md` is the chart set. P8-08 exports the images and places them on the pages; P8-06 checks every value (amended by R1-02). `.ipynb` files stay free of outputs.
+- The site figure table (phase-era `ROADMAP.md`, now [`docs/history/ROADMAP-phases.md`](../history/ROADMAP-phases.md) and the [`report-site` epic](../epics/report-site.md)) is the chart set. P8-08 (ODP-78) exports the images and places them on the pages; P8-06 checks every value (amended by R1-02). `.ipynb` files stay free of outputs.
 - Charts use metrics already defined for Gold. They do not invent a figure.
 - Notebook outputs and row extracts stay out of git. Olist data is CC BY-NC-SA 4.0: local aggregates only.
 - Operational cost is one Compose app plus one PostgreSQL database, and a host Jupyter process. Redis or a Celery worker is in scope only when P8-01 shows the pinned image requires it.

@@ -58,7 +58,7 @@ Until P3-13 every lakehouse refresh rebuilt every Bronze table from every raw ob
 
 ## Evidence / validation
 
-Measured on the local stack on 2026-11-20. Full table: [Bronze layer, P3-13 result](../architecture/bronze-layer.md#result-2026-11-20-incremental-refresh-p3-13). Chronology: [status log](../status-log.md).
+Measured on the local stack on 2026-11-20. Full table: [Bronze layer, P3-13 result](../architecture/bronze-layer.md#result-2026-11-20-incremental-refresh-p3-13). Chronology: [status log](../history/status-log.md).
 
 | Refresh | Raw objects / rows | Wall |
 | --- | --- | --- |

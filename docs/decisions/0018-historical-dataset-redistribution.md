@@ -47,7 +47,7 @@ Both list **CC BY-NC-SA 4.0**. The repository software is **MIT**. Vendoring the
 - License listings checked on both Kaggle pages on **2026-10-17** (CC BY-NC-SA 4.0).
 - Provenance docs: `docs/sources/olist-brazilian-ecommerce.md`, `docs/sources/olist-marketing-funnel.md`.
 - `.gitignore` already excludes `data/raw/`, `data/private/`, `*.parquet`, `*.csv.gz`.
-- Verification recorded in `PROJECT_STATUS.md` (P1-01) and `docs/status-log.md`.
+- Verification recorded in `PROJECT_STATUS.md` (P1-01) and `docs/history/status-log.md`.
 
 ## Revisit when
 

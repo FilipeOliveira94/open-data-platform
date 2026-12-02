@@ -11,7 +11,7 @@ import orchestrationDark from '../../../../docs/assets/diagrams/orchestration-da
 
 export const repo = 'https://github.com/FilipeOliveira94/open-data-platform/blob/main/';
 
-What the repository has verified through Phase 3, and what is still planned. Every component is open source and runs on the local Docker Compose stack. There is no cloud deployment path ([ADR-0029](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/decisions/0029-open-source-only-platform.md)). Business logic lives in the Python package; DAGs and Compose files only call it.
+What the repository has verified in v0.1.0, and what is still planned. Every component is open source and runs on the local Docker Compose stack. There is no cloud deployment path ([ADR-0029](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/decisions/0029-open-source-only-platform.md)). Business logic lives in the Python package; DAGs and Compose files only call it.
 
 ## Stack
 
@@ -43,7 +43,7 @@ Versions observed on the verified runs and pinned in the repository ([Phase 2 la
 - **Bronze.** One Iceberg table per contract, every value stored as text, duplicate keys kept, partitioned by `dt`. A scheduled refresh appends only raw objects of complete executions it has not promoted yet ([Bronze layer](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/architecture/bronze-layer.md)).
 - **Silver.** Typed and deduplicated, one module per source. A refresh rebuilds only the datasets whose Bronze table changed, and each replace is one Iceberg commit ([Silver layer](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/architecture/silver-layer.md)).
 - **Gold.** dbt-trino builds facts, dimensions and marts in business-domain schemas, each model a full refresh. A weekly DAG runs the Gold reconciliation checks ([Gold layer](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/architecture/gold-layer.md), [Gold model design](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/architecture/gold-model-design.md)).
-- **Read path.** Trino reads Gold today. JupyterLab notebooks and Superset charts over Gold are planned for Phase 8; the site figures arrive with them.
+- **Read path.** Trino reads Gold today. JupyterLab notebooks and Superset charts over Gold are planned (ODP-73 to ODP-75); the site figures arrive with them.
 
 ## Data contracts
 
@@ -54,7 +54,7 @@ Every dataset has a YAML contract under `config/contracts/{source_id}/{dataset}.
 - **A volume guard** fails a snapshot or full refresh that shrinks below the contract's ratio, unless a run is told to accept it.
 - **Update patterns** (`snapshot`, `full_refresh`, `incremental_window`, `append_only`) decide what Silver reads and what a re-run or a deleted source row does.
 
-Table contracts in the ODCS format, checked by the Data Contract CLI, are planned for Phase 10.
+Table contracts in the ODCS format, checked by the Data Contract CLI, are planned (ODP-86).
 
 ## Airflow orchestration
 
@@ -78,7 +78,7 @@ Airflow 3.4 runs locally with the LocalExecutor. The DAGs call package entry poi
 | `reconcile_gold` | Weekly | Gold reconciliation checks |
 
 - **Catch-up and backfill.** The daily and weekly DAGs create one run per missed interval. Each successful extract records its window in a coverage ledger, and a gap report lists gaps and overlaps. A cleared run rewrites its own raw keys, so a backfill does not duplicate rows.
-- **Quality gate.** A failed Bronze or Silver check blocks the next layer, also on a later refresh with no new raw objects. Silver and Gold tables are visible to readers before their checks run; write-audit-publish is planned (P6-09).
+- **Quality gate.** A failed Bronze or Silver check blocks the next layer, also on a later refresh with no new raw objects. Silver and Gold tables are visible to readers before their checks run; write-audit-publish is planned (ODP-69).
 - **One writer at a time.** `transform_lakehouse` runs one at a time and shares a pool with `reconcile_gold`. Manual `make live-*` targets must not run while the DAGs do.
 
 ## Batch and streaming
@@ -89,7 +89,7 @@ The proposed design keeps three update paths apart, so streaming does not replac
 | --- | --- | --- |
 | Daily batch | Windowed PostgreSQL extract of the previous UTC day | Verified (Phase 3) |
 | Weekly batch | Re-extract of the previous week for late commits; Silver keeps one row per key | Verified (Phase 3) |
-| Streaming CDC | PostgreSQL logical replication, Debezium, Kafka, Spark Structured Streaming | **Planned (Phase 4)** |
+| Streaming CDC | PostgreSQL logical replication, Debezium, Kafka, Spark Structured Streaming | **Planned (v0.2.0)** |
 
 The batch path cannot see a hard delete at the source: a deleted row is never extracted, so it stays in Silver and Gold. Capturing deletes is the job of the CDC path. No exactly-once claim is made for any path.
 

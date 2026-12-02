@@ -1,6 +1,6 @@
 # Bronze layer
 
-Near-source Iceberg tables built from the raw objects in [raw storage layout](raw-storage-layout.md). Decision context: [ADR-0012](../decisions/0012-medallion-layers.md) (still `proposed`) and [ADR-0020](../decisions/0020-raw-storage-layout.md). Silver typing, JSON expansion, and deduplication are documented in [silver layer](silver-layer.md). This layer does not replace the raw objects.
+Near-source Iceberg tables built from the raw objects in [raw storage layout](raw-storage-layout.md). Decision context: [ADR-0012](../decisions/0012-medallion-layers.md) (`approved`, P2-06) and [ADR-0020](../decisions/0020-raw-storage-layout.md). Silver typing, JSON expansion, and deduplication are documented in [silver layer](silver-layer.md). This layer does not replace the raw objects.
 
 **Write mode (P3-13, [ADR-0024](../decisions/0024-incremental-lakehouse-refresh.md)):** the scheduled refresh is `WriteMode.INCREMENTAL_APPEND`. Bronze promotes only raw objects of complete executions that the promotion registry has not seen, and appends their rows with one `MERGE INTO` per dataset. `--full-rebuild` and a dataset's first promotion use `WriteMode.FULL_OVERWRITE`: one `CREATE OR REPLACE TABLE … AS SELECT` from every complete object (one Iceberg commit since P3-11; see [atomic table replace](phase-2-lakehouse.md#atomic-table-replace-p3-11)). The upsert and windowed placeholders in `open_data_platform.lakehouse.write_mode` still fail if selected. The phase strategy is [Phase 2 lakehouse](phase-2-lakehouse.md).
 
@@ -122,11 +122,11 @@ Bronze time in an incremental run is mostly one Spark JVM start per changed data
 
 ## Result (2026-11-05 full-data live)
 
-`make live-bronze` against `odp-raw` (`WriteMode.FULL_OVERWRITE`). Spark promoted all 18 contract tables. Trino matched the raw counts recorded for that run (18/18), including geolocation 1_000_163, DummyJSON products 194, Olist customers 99_441, and olist_synth_cdc window stacks 3/3/3/5. Those figures describe the 2026-11-05 snapshot. Chronological note: [status log](../status-log.md).
+`make live-bronze` against `odp-raw` (`WriteMode.FULL_OVERWRITE`). Spark promoted all 18 contract tables. Trino matched the raw counts recorded for that run (18/18), including geolocation 1_000_163, DummyJSON products 194, Olist customers 99_441, and olist_synth_cdc window stacks 3/3/3/5. Those figures describe the 2026-11-05 snapshot. Chronological note: [status log](../history/status-log.md).
 
 ## Earlier fixture-shaped check (2026-10-31 / 2026-11-01)
 
-An earlier verification used synthetic objects only to prove payload-shape handling. That path is retained as **unit fixtures**, not as the layer live run. Historical counts (3 / 100 / 2 / 2) are archived in `docs/status-log.md`.
+An earlier verification used synthetic objects only to prove payload-shape handling. That path is retained as **unit fixtures**, not as the layer live run. Historical counts (3 / 100 / 2 / 2) are archived in `docs/history/status-log.md`.
 
 ## Pins
 

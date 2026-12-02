@@ -1,6 +1,6 @@
 # Silver layer
 
-Typed, deduplicated Iceberg tables built from [Bronze](bronze-layer.md). Decision context: [ADR-0012](../decisions/0012-medallion-layers.md) (still `proposed` until Gold exists). Bronze stays string-typed and keeps duplicate keys. This layer does not replace Bronze or raw objects.
+Typed, deduplicated Iceberg tables built from [Bronze](bronze-layer.md). Decision context: [ADR-0012](../decisions/0012-medallion-layers.md) (`approved`, P2-06). Bronze stays string-typed and keeps duplicate keys. This layer does not replace Bronze or raw objects.
 
 **Write mode (P2-04, P3-13):** `WriteMode.FULL_OVERWRITE` per dataset — a Silver write rebuilds the whole table with one `CREATE OR REPLACE TABLE … AS SELECT` (one Iceberg commit since P3-11; see [atomic table replace](phase-2-lakehouse.md#atomic-table-replace-p3-11)). Since P3-13 ([ADR-0024](../decisions/0024-incremental-lakehouse-refresh.md)) a refresh rebuilds only the datasets pending for Silver: those whose Bronze table received new rows, plus any whose previous Silver write failed. The flag is `lakehouse_state.pending_layers` in the catalog database; it is cleared only after the Spark write succeeds, and that same transaction marks Gold pending. `--full-rebuild` (`make live-rebuild`) rebuilds every Silver table. A pending `incremental_window` or `append_only` dataset re-reads its whole Bronze table, so that rebuild grows with the dataset's Bronze history; Silver `MERGE` is deferred. Placeholders for `INCREMENTAL_MERGE` and `APPEND_ONLY` fail if selected. CDC is Phase 4.
 
@@ -131,11 +131,11 @@ uv run python -m open_data_platform.lakehouse.silver \
 
 ## Result (2026-11-23, P3-07)
 
-`make live-rebuild` wrote 18 Silver tables and passed 43 Silver checks (18 relation, 18 quality-count, 5 exclusion, 2 shape); 101 quality-count rows, all zero. A planted clickstream execution was excluded and counted (`cast_null` 1, `null_key_dropped` 1, `quarantine_excluded` 2), a 30-of-194 DummyJSON execution failed the volume guard with Silver left at 194, and a corrected rerun re-entered Silver. Detail: [status log](../status-log.md).
+`make live-rebuild` wrote 18 Silver tables and passed 43 Silver checks (18 relation, 18 quality-count, 5 exclusion, 2 shape); 101 quality-count rows, all zero. A planted clickstream execution was excluded and counted (`cast_null` 1, `null_key_dropped` 1, `quarantine_excluded` 2), a 30-of-194 DummyJSON execution failed the volume guard with Silver left at 194, and a corrected rerun re-entered Silver. Detail: [status log](../history/status-log.md).
 
 ## Result (2026-11-05 full-data live)
 
-`make live-silver` after the full Bronze live (`WriteMode.FULL_OVERWRITE`). Trino matched 22/22 checks for that run: geolocation 738_332 after identical-row dedup; DummyJSON 194 with expanded `dimensions_width` / `meta_barcode` / `tags`; olist_synth_cdc survivors 2/2/2/3; clickstream null `product_id` 16. Those figures describe the 2026-11-05 snapshot. Chronological note: [status log](../status-log.md).
+`make live-silver` after the full Bronze live (`WriteMode.FULL_OVERWRITE`). Trino matched 22/22 checks for that run: geolocation 738_332 after identical-row dedup; DummyJSON 194 with expanded `dimensions_width` / `meta_barcode` / `tags`; olist_synth_cdc survivors 2/2/2/3; clickstream null `product_id` 16. Those figures describe the 2026-11-05 snapshot. Chronological note: [status log](../history/status-log.md).
 
 ## Pins
 

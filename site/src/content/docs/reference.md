@@ -29,9 +29,9 @@ The repository documents are the source of truth. This site summarizes only fact
 
 | Resource | Purpose |
 | --- | --- |
-| [PROJECT_STATUS.md](https://github.com/FilipeOliveira94/open-data-platform/blob/main/PROJECT_STATUS.md) | Current-phase ledger: progress, acceptance, and the latest validation |
-| [ROADMAP.md](https://github.com/FilipeOliveira94/open-data-platform/blob/main/ROADMAP.md) | Every phase and issue with its acceptance criteria, and the site figure table |
-| [docs/status-log.md](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/status-log.md) | Chronological record of each verified issue and its checks |
+| [PROJECT_STATUS.md](https://github.com/FilipeOliveira94/open-data-platform/blob/main/PROJECT_STATUS.md) | Current state: open milestones, what is live, health, and known limits |
+| [ROADMAP.md](https://github.com/FilipeOliveira94/open-data-platform/blob/main/ROADMAP.md) | Every epic and issue with its milestone, type, and rating; scope and acceptance are in the GitHub issues |
+| [docs/history/status-log.md](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/history/status-log.md) | Chronological record of each verified issue and its checks |
 
 ## Architecture decisions
 
@@ -51,6 +51,6 @@ The repository documents are the source of truth. This site summarizes only fact
 | [Phase 3 orchestration](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/architecture/phase-3-orchestration.md) | Airflow schedules, backfills, the quality gate, and quarantine |
 | [Phase 3 live run](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/architecture/phase-3-live-run.md) | The recorded orchestration run |
 
-The figure manifest (question, value, grain, Gold table, tool, and run id for each site figure) is planned and arrives with P8-08.
+The figure manifest (question, value, grain, Gold table, tool, and run id for each site figure) is planned and arrives with ODP-78.
 
 Theme: the author's brand palette and the Urbanist font on Starlight. Author: [Filipe Oliveira's portfolio](https://filipeoliveira-hub.com.br).
