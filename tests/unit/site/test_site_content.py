@@ -285,6 +285,7 @@ def test_operations_ci_matches_workflow() -> None:
 
 
 DONE = {"Delivered", "Verified"}
+STATUSES = {"Planned", "In progress", "Withdrawn"} | DONE
 _MILESTONE = re.compile(r"#{2,3} (v\d+\.\d+\.\d+) ")
 _ISSUE_ROW = re.compile(r"\| \[(ODP-\d+)\]\(")
 
@@ -304,7 +305,7 @@ def _roadmap_status() -> tuple[dict[str, str], dict[str, str]]:
     delivered = False
     for line in roadmap.splitlines():
         if line.startswith("## "):
-            delivered = line == "## Delivered"
+            delivered = line.strip() == "## Delivered"
             current = None
         m = _MILESTONE.match(line)
         if m:
@@ -315,7 +316,12 @@ def _roadmap_status() -> tuple[dict[str, str], dict[str, str]]:
             continue
         m = _ISSUE_ROW.match(line)
         if m:
-            status = _plain(line.strip().strip("|").split("|")[7])
+            cells = line.strip().strip("|").split("|")
+            assert len(cells) == 8, (
+                f"ROADMAP.md row {m.group(1)} has {len(cells)} cells"
+            )
+            status = _plain(cells[7])
+            assert status in STATUSES, f"ROADMAP.md {m.group(1)} status {status!r}"
             issues[m.group(1)] = status
             if current is not None:
                 rows[current].append(status)
@@ -354,6 +360,9 @@ def test_planned_items_are_not_verified(page_path: Path) -> None:
             continue
         named = re.findall(r"\b(v\d+\.\d+\.\d+)\b", line)
         ids = re.findall(r"\b(ODP-\d+)\b", line)
+        for low, high in re.findall(r"\bODP-(\d+) to ODP-(\d+)\b", line):
+            span = (f"ODP-{n}" for n in range(int(low) + 1, int(high)))
+            ids.extend(i for i in span if i in issues)
         assert named or ids, (
             f"{page_path.name}: planned line names no milestone or issue: {line}"
         )
