@@ -4,6 +4,17 @@ Chronological history of program status updates. The operational ledger is [`PRO
 
 ---
 
+### 2026-12-02 — PR-text check for the epics migration (delivered)
+
+`.github/workflows/pr-text.yml` is agent-config's `claude/templates/pr-text.yml`, copied unchanged: the prerequisite of the epics migration (agent-config `claude/frameworks/epics-migration.md`, step 4). It reads the `Framework` and `ID prefix` lines of `AGENTS.md`. Until the block says `epics`, it checks only that a PR whose title contains a legacy ID (`P4-01`) has a `Closes` or `Refs` line; a body line `No issue link: <why>` passes it.
+
+| Check | Result |
+| --- | --- |
+| Workflow equals the template | PASS (`diff` empty) |
+| `make lint` (Ruff and Markdown tables) | PASS |
+| `pytest tests/unit` (default groups) | 727 passed |
+| The check on GitHub | this PR's own `pr-text` run |
+
 ### 2026-12-01 — P6-11 CI skips heavy jobs on docs-only PRs (delivered)
 
 `.github/workflows/ci.yml` adopts agent-config's `ci-docs-skip.yml` template. A `changes` job diffs the PR against its base (`git diff --no-renames --name-only HEAD^1 HEAD`); on a PR that only touches `*.md`, `docs/`, `.claude/`, `AGENTS.md`, `CLAUDE.md` or `LICENSE`, `lint-and-test` (Ruff, unit tests) is skipped. Pushes run every job. Six unit test files read Markdown, so they carry a new `docs` pytest marker and run, with the Markdown table check, in a `docs-checks` job that runs on every PR with the default dependency groups only; `lint-and-test` runs `-m "not docs"`, so each test still runs once on a code PR. `test_ci_docs_skip.py` runs the `changes` script in a scratch git repo and fails when a test that reads Markdown has no marker. `main` has no branch protection, so no check is required. Expected Risk Med, expected Size Sm.

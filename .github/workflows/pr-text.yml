@@ -1,0 +1,84 @@
+# PR-text check for the epics framework (claude/frameworks/epics.md, "PRs and links").
+# Copy unchanged to .github/workflows/pr-text.yml: it reads the Framework and ID prefix lines
+# from the repo's AGENTS.md. Under `epics`, a PR names its issue (<PREFIX>-N in the title with
+# "Closes #N" or "Refs #N" in the body; without an ID in the title, a Closes or Refs line) and
+# its epic ("Part of #E", or "Closes #E" on the epic's last open sub-issue). Before the repo's
+# block says `epics` (a repo adopts this file in a prerequisite PR, before its migration), a
+# legacy roadmap ID in the title (P1-03, F2-19) needs a Closes or Refs line, and nothing else
+# is checked.
+# Passes without a link: a bot's PR (Dependabot), and a PR whose body has a line
+# "No issue link: <why>" (docs, planning or migration PRs; the PR-text form of
+# `change-ledger finish --no-issue-link`).
+# Its own workflow, so editing the PR body re-runs only this check. Title and body reach the
+# script through the environment, never inline; the token is read-only; it checks out only
+# AGENTS.md, without credentials.
+name: PR text
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+# No concurrency cancel: a push and a body edit seconds apart each run (a few seconds), and a
+# cancelled run would stay in the PR's check list as a failure.
+
+jobs:
+  pr-text:
+    name: pr-text
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: /AGENTS.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Issue and epic links
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        # agent-config's tools/templates/test_pr_text.py runs this script against sample PRs.
+        run: |
+          set +e -u  # GitHub runs this with bash -e; a grep that finds nothing is not a failure here
+          body=$(printf '%s' "${BODY:-}" | tr -d '\r')
+          block_line() { sed -nE "s/^[[:space:]]*[-*][[:space:]]*\*\*$1:?\*\*:?[[:space:]]*(.*)$/\1/Ip" AGENTS.md 2>/dev/null | head -n1 | tr -d '`'; }
+          framework=$(block_line Framework | grep -oE '^[A-Za-z]+' | tr 'A-Z' 'a-z')
+          prefix=$(block_line 'ID prefix' | grep -oE '^[A-Z]{2,4}')
+          link='(^|[^A-Za-z])(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):?[[:space:]]+#'
+          closing='(^|[^A-Za-z])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+#'
+          has() { grep -qiE "$1" <<<"$body"; }
+          case "${AUTHOR:-}" in *'[bot]') echo "A bot's PR ($AUTHOR): nothing to check."; exit 0 ;; esac
+          why=$(grep -iE -m1 '^[[:space:]]*No issue link:[[:space:]]*[^[:space:]]' <<<"$body")
+          if [ -n "$why" ]; then echo "No issue link: ${why#*:}"; exit 0; fi
+          if [ "$framework" != "epics" ]; then
+            id=$(grep -oE '(^|[^A-Za-z0-9])[A-Z][0-9]+-[0-9]+' <<<"$TITLE" | grep -oE '[A-Z][0-9]+-[0-9]+' | head -n1)
+            if [ -z "$id" ]; then echo "The title names no roadmap ID: nothing to check."; exit 0; fi
+            if has "${link}[0-9]+"; then echo "$id: the body links its GitHub issue."; exit 0; fi
+            echo "::error::The title names $id, but the body has neither 'Closes #N' nor 'Refs #N' for its GitHub issue."
+            exit 1
+          fi
+          if [ -z "$prefix" ]; then echo "::error::AGENTS.md says Framework: epics but has no ID prefix line."; exit 1; fi
+          failed=0
+          n=$(grep -oE "(^|[^A-Za-z0-9])$prefix-[0-9]+" <<<"$TITLE" | grep -oE '[0-9]+$' | head -n1)
+          if [ -n "$n" ]; then
+            if ! has "${link}${n}([^0-9]|\$)"; then
+              echo "::error::The title names $prefix-$n, but the body has no 'Closes #$n' (or 'Refs #$n' when the PR does not finish it)."
+              failed=1
+            fi
+          else
+            n=$(grep -ioE "${link}[0-9]+" <<<"$body" | grep -oE '[0-9]+$' | head -n1)
+            if [ -z "$n" ]; then
+              echo "::error::The PR names no issue: put $prefix-N in the title and 'Closes #N' in the body, or add a line 'No issue link: <why>'."
+              failed=1
+            fi
+          fi
+          others=$(grep -ioE "${closing}[0-9]+" <<<"$body" | grep -oE '[0-9]+$' | grep -vx "${n:-none}")
+          if ! has '(^|[^A-Za-z])part of:?[[:space:]]+#[0-9]+' && [ -z "$others" ]; then
+            echo "::error::The body has no 'Part of #<epic>' (or 'Closes #<epic>' when this is the epic's last open sub-issue)."
+            failed=1
+          fi
+          if [ "$failed" = 0 ]; then echo "$prefix: the PR links its issue and its epic."; fi
+          exit "$failed"
