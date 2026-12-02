@@ -6,7 +6,7 @@ Chronological history of program status updates. The operational ledger is [`PRO
 
 ### 2026-12-02 — PR-text check for the epics migration (delivered)
 
-`.github/workflows/pr-text.yml` is agent-config's `claude/templates/pr-text.yml`, copied unchanged: the prerequisite of the epics migration (agent-config `claude/frameworks/epics-migration.md`, step 4). It reads the `Framework` and `ID prefix` lines of `AGENTS.md`. Until the block says `epics`, it checks only that a PR whose title starts with a legacy ID (`P4-01`) has a `Closes` or `Refs` line; a body line `No issue link: <why>` passes it.
+`.github/workflows/pr-text.yml` is agent-config's `claude/templates/pr-text.yml`, copied unchanged: the prerequisite of the epics migration (agent-config `claude/frameworks/epics-migration.md`, step 4). It reads the `Framework` and `ID prefix` lines of `AGENTS.md`. Until the block says `epics`, it checks only that a PR whose title contains a legacy ID (`P4-01`) has a `Closes` or `Refs` line; a body line `No issue link: <why>` passes it.
 
 | Check | Result |
 | --- | --- |
