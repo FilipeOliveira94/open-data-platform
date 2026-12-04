@@ -6,7 +6,7 @@ Current state only; no history (that is in PRs, [`CHANGELOG.md`](CHANGELOG.md) a
 
 - **Open milestones:** [v0.2.0 Streaming CDC beside batch](https://github.com/FilipeOliveira94/open-data-platform/milestone/1) (current), [v0.3.0 Measured, observable platform](https://github.com/FilipeOliveira94/open-data-platform/milestone/2), [v0.4.0 BioGuardia feeds in Silver](https://github.com/FilipeOliveira94/open-data-platform/milestone/3).
 - **Live:** the platform report site on GitHub Pages, https://filipeoliveira94.github.io/open-data-platform/, deployed from `main` by `pages.yml`; it reports v0.1.0. The platform itself runs only on the local Docker Compose stack ([ADR-0029](docs/decisions/0029-open-source-only-platform.md)).
-- **In progress:** the epics migration docs PR. Next issue: [ODP-43](https://github.com/FilipeOliveira94/open-data-platform/issues/43) (PostgreSQL logical replication prerequisites).
+- **In progress:** [ODP-43](https://github.com/FilipeOliveira94/open-data-platform/issues/43) (PostgreSQL logical replication prerequisites). Next issue: [ODP-44](https://github.com/FilipeOliveira94/open-data-platform/issues/44) (Debezium on the shared Kafka broker).
 
 ## Health
 
@@ -32,4 +32,5 @@ Current state only; no history (that is in PRs, [`CHANGELOG.md`](CHANGELOG.md) a
 - dbt unit tests need Trino and the built parents, so CI does not run them; `make dbt-unit` runs them locally.
 - A contract type change takes effect on `make live-rebuild`; until then the Gold `column_types` tests can fail `dbt_build`.
 - Olist data is CC BY-NC-SA 4.0: fetched locally, never committed ([ADR-0018](docs/decisions/0018-historical-dataset-redistribution.md)). Community MinIO is AGPLv3 ([ADR-0002](docs/decisions/0002-object-storage-minio-s3.md)).
+- The CDC source (`POSTGRES_DB`) shares one PostgreSQL server with the Airflow metadata and the Iceberg catalog; they are separate databases, and the extract and Debezium use their own roles ([logical replication](docs/architecture/postgres-logical-replication.md)). An existing stack needs `docker compose up -d postgres` (for `wal_level=logical`) and `make source-roles` once.
 - End-to-end exactly-once is not claimed for any path.

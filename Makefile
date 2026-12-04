@@ -182,6 +182,17 @@ coverage-report: ## Gap and overlap report of the PostgreSQL extract windows (FR
 	$(COMPOSE) up -d --wait postgres; \
 	$(COMPOSE) --profile lakehouse run --rm -T --no-deps spark python -m open_data_platform.ingestion.coverage report --frequency $(FREQUENCY)
 
+# Roles and publication on POSTGRES_DB (ODP-43). Idempotent. The CDC password
+# reaches the container by name (-e), never in argv.
+source-roles: ## Create or update the read-only extract role, the CDC role and publication (ODP-43)
+	@set -e; \
+	set -a; \
+	[ -f .env.example ] && . ./.env.example; \
+	[ -f .env ] && . ./.env; \
+	set +a; \
+	$(COMPOSE) up -d --wait postgres; \
+	$(COMPOSE) --profile lakehouse run --rm -T --no-deps -e AIRFLOW_DB -e ODP_CDC_USER -e ODP_CDC_PASSWORD spark python -m open_data_platform.ingestion.olist_synth_cdc setup-roles
+
 sources-requirements: ## Export docker/sources/requirements.txt from uv.lock (project deps + sources group)
 	$(UV) export --no-default-groups --group sources --format requirements-txt --no-emit-project --frozen -o docker/sources/requirements.txt
 

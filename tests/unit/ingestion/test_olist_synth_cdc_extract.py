@@ -206,6 +206,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("POSTGRES_USER", "odp")
     monkeypatch.setenv("POSTGRES_PASSWORD", "odp")
     monkeypatch.setenv("POSTGRES_DB", "odp")
+    monkeypatch.setenv("ODP_SOURCE_READER_PASSWORD", "reader")
 
 
 def test_schema_covers_every_contract_column() -> None:
@@ -675,7 +676,7 @@ def test_cli_rejects_a_window_before_connecting(
         raise AssertionError(msg)
 
     monkeypatch.setattr(
-        "open_data_platform.ingestion.olist_synth_cdc.connect_from_env",
+        "open_data_platform.ingestion.olist_synth_cdc.connect_reader_from_env",
         explode,
     )
 
@@ -831,7 +832,7 @@ def test_cli_rejects_a_frequency_that_does_not_match_the_window(
         raise AssertionError(msg)
 
     monkeypatch.setattr(
-        "open_data_platform.ingestion.olist_synth_cdc.connect_from_env",
+        "open_data_platform.ingestion.olist_synth_cdc.connect_reader_from_env",
         explode,
     )
 

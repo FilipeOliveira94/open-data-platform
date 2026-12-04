@@ -25,7 +25,7 @@ Value: PostgreSQL inserts, updates and deletes reach the lakehouse continuously,
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [ODP-43](https://github.com/FilipeOliveira94/open-data-platform/issues/43) | PostgreSQL logical replication prerequisites | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Med/- | Sm/- | Planned |
+| [ODP-43](https://github.com/FilipeOliveira94/open-data-platform/issues/43) | PostgreSQL logical replication prerequisites | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Sm/- | Planned |
 | [ODP-44](https://github.com/FilipeOliveira94/open-data-platform/issues/44) | Debezium on the shared Kafka broker | cdc-streaming | infrastructure | v0.2.0 Streaming CDC beside batch | Med/- | Md/- | Planned |
 | [ODP-45](https://github.com/FilipeOliveira94/open-data-platform/issues/45) | CDC path for insert / update / delete | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Md/- | Planned |
 | [ODP-46](https://github.com/FilipeOliveira94/open-data-platform/issues/46) | Spark Structured Streaming consumer | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Lg/- | Planned |
@@ -104,6 +104,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-66](https://github.com/FilipeOliveira94/open-data-platform/issues/66) | Isolated integration test job | ci-testing | infrastructure | - | Med/- | Md/- | Planned |
 | [ODP-67](https://github.com/FilipeOliveira94/open-data-platform/issues/67) | Resilience test evidence | ci-testing | infrastructure | - | Med/- | Md/- | Planned |
 | [ODP-75](https://github.com/FilipeOliveira94/open-data-platform/issues/75) | Superset in local Compose | exploration-bi | infrastructure | - | Med/- | Md/- | Planned |
+| [ODP-127](https://github.com/FilipeOliveira94/open-data-platform/issues/127) | Separate PostgreSQL server for OLTP sources | security-privacy | infrastructure | - | Hi/- | Md/- | Planned |
 
 ### Security
 

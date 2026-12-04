@@ -19,7 +19,7 @@ from open_data_platform.contracts.load import default_contracts_dir, load_contra
 from open_data_platform.contracts.model import ContractError
 from open_data_platform.ingestion.olist_synth_cdc import (
     OlistSynthCdcError,
-    connect_from_env,
+    connect_reader_from_env,
 )
 from open_data_platform.object_storage import client_from_env, put_and_get_object
 
@@ -142,7 +142,7 @@ def check_olist_synth_cdc(
     *,
     connect: Callable[[Mapping[str, str]], _Connection] | None = None,
 ) -> None:
-    """Open the olist-synth database and require the ``olist_synth`` schema."""
+    """Open the olist-synth database as the extract role; require ``olist_synth``."""
     settings = os.environ if env is None else env
     host = settings.get("POSTGRES_HOST", "").strip()
     if host != _COMPOSE_POSTGRES_HOST:
@@ -157,7 +157,7 @@ def check_olist_synth_cdc(
     if database in forbidden:
         msg = "POSTGRES_DB must be the olist-synth database"
         raise EnvCheckError(msg)
-    opener = connect_from_env if connect is None else connect
+    opener = connect_reader_from_env if connect is None else connect
     try:
         connection = opener(settings)
     except OlistSynthCdcError as exc:
