@@ -37,6 +37,7 @@ def _env(**overrides: str) -> dict[str, str]:
         "POSTGRES_DB": "odp",
         "AIRFLOW_DB": "airflow",
         "ICEBERG_CATALOG_DB": "iceberg",
+        "ODP_SOURCE_READER_PASSWORD": PLANTED_SECRET,
     }
     settings.update(overrides)
     return settings
@@ -320,10 +321,10 @@ def test_main_postgres_failure_hides_the_secret(
         monkeypatch.setenv(name, value)
 
     def connect(_env: Mapping[str, str]) -> _Connection:
-        assert _env["POSTGRES_PASSWORD"] == PLANTED_SECRET
+        assert _env["ODP_SOURCE_READER_PASSWORD"] == PLANTED_SECRET
         raise module.OlistSynthCdcError("PostgreSQL connection failed")
 
-    monkeypatch.setattr(module, "connect_from_env", connect)
+    monkeypatch.setattr(module, "connect_reader_from_env", connect)
     assert module.main(["olist_synth_cdc"]) == 1
     captured = capsys.readouterr()
     assert "PostgreSQL connection failed" in captured.err

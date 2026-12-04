@@ -36,6 +36,10 @@ x-lakehouse-env: &lakehouse-env
   POSTGRES_PORT: "5432"
   POSTGRES_DB: ${POSTGRES_DB:-odp}
   ICEBERG_CATALOG_DB: ${ICEBERG_CATALOG_DB:-iceberg}
+  # Read-only role of the olist-synth extract (ODP-43). The CDC role's password
+  # is not here: only airflow-init and `make source-roles` get it.
+  ODP_SOURCE_READER_USER: ${ODP_SOURCE_READER_USER:-odp_source_reader}
+  ODP_SOURCE_READER_PASSWORD: ${ODP_SOURCE_READER_PASSWORD:-odp-source-reader-local}
   PYTHONPATH: /opt/odp/repo/src
   ODP_REPO: /opt/odp/repo
   ODP_SPARK_DIR: /opt/odp/spark
@@ -132,6 +136,15 @@ services:
   postgres:
     image: postgres:16.15-bookworm
     container_name: odp-postgres
+    # Logical decoding for CDC (ODP-43). The slot cap keeps an abandoned
+    # replication slot from filling the disk that platform state shares; a slot
+    # past the cap is invalidated and Debezium must snapshot again.
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_slot_wal_keep_size=1GB
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-odp}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-odp}
@@ -251,6 +264,7 @@ services:
         exists="$$(psql -h postgres -U "$$POSTGRES_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$$AIRFLOW_DB'")"
         if [ "$$exists" != "1" ]; then
           psql -h postgres -U "$$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $$AIRFLOW_DB"
+          psql -h postgres -U "$$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "REVOKE CONNECT, TEMPORARY ON DATABASE $$AIRFLOW_DB FROM PUBLIC"
         fi
     depends_on:
       postgres:
@@ -271,6 +285,7 @@ services:
         mkdir -p /opt/airflow/logs
         python /opt/odp/ensure_log_bucket.py
         /entrypoint airflow version
+        python -m open_data_platform.ingestion.olist_synth_cdc setup-roles
         airflow pools set lakehouse_gold 1 "Lakehouse table writes and reconciliation, one at a time"
         chown -R "$${AIRFLOW_UID:-50000}:0" /opt/airflow/logs
     environment:
@@ -279,6 +294,9 @@ services:
       _AIRFLOW_WWW_USER_CREATE: "true"
       _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-airflow}
       _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-odp}
+      AIRFLOW_DB: ${AIRFLOW_DB:-airflow}
+      ODP_CDC_USER: ${ODP_CDC_USER:-odp_cdc}
+      ODP_CDC_PASSWORD: ${ODP_CDC_PASSWORD:-odp-cdc-local}
     depends_on:
       airflow-db-create:
         condition: service_completed_successfully

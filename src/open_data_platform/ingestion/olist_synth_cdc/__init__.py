@@ -50,6 +50,13 @@ from open_data_platform.ingestion.coverage import (
     PostgresCoverageLedger,
     validate_frequency,
 )
+from open_data_platform.ingestion.olist_synth_cdc.roles import (
+    SourceRolesError,
+    libpq_encrypt,
+    reader_user,
+    role_settings,
+    setup_source_roles,
+)
 from open_data_platform.ingestion.paths import build_raw_object_key
 from open_data_platform.ingestion.pipeline_log import (
     configure_cli_logging,
@@ -374,9 +381,38 @@ def extract_olist_synth_cdc(
     return tuple(results)
 
 
+def reader_settings(env: Mapping[str, str]) -> dict[str, object]:
+    """Connection settings of the read-only extract role (ODP-43).
+
+    The user is ``ODP_SOURCE_READER_USER`` (default ``odp_source_reader``) with
+    ``ODP_SOURCE_READER_PASSWORD``. There is no fallback to ``POSTGRES_USER``.
+    """
+    try:
+        user = reader_user(env)
+    except SourceRolesError as exc:
+        raise OlistSynthCdcError(str(exc)) from None
+    return _postgres_settings(
+        {**env, "ODP_SOURCE_READER_USER": user},
+        user_name="ODP_SOURCE_READER_USER",
+        password_name="ODP_SOURCE_READER_PASSWORD",
+    )
+
+
+def connect_reader_from_env(env: Mapping[str, str]) -> psycopg.Connection:
+    """Open the extract's read-only connection to ``POSTGRES_DB``."""
+    return _connect(reader_settings(env))
+
+
 def connect_from_env(env: Mapping[str, str]) -> psycopg.Connection:
-    """Open a PostgreSQL connection from ``POSTGRES_*`` settings."""
-    settings = _postgres_settings(env)
+    """Open a platform-admin connection from ``POSTGRES_*`` settings.
+
+    Seed, schema and role setup only; the extract uses
+    :func:`connect_reader_from_env`.
+    """
+    return _connect(_postgres_settings(env))
+
+
+def _connect(settings: Mapping[str, object]) -> psycopg.Connection:
     try:
         return psycopg.connect(**settings, connect_timeout=5)
     except psycopg.Error as exc:
@@ -393,6 +429,13 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser(
         "seed",
         help="Replace the olist_synth tables with the synthetic fixture.",
+    )
+    commands.add_parser(
+        "setup-roles",
+        help=(
+            "Create or update the read-only extract role, the CDC replication "
+            "role and the CDC publication (ODP-43)."
+        ),
     )
     commands.add_parser(
         "apply-schema",
@@ -427,6 +470,8 @@ def main(argv: list[str] | None = None) -> int:
             _run_seed()
         elif args.command == "apply-schema":
             _run_apply_schema()
+        elif args.command == "setup-roles":
+            _run_setup_roles()
         else:
             _run_extract(
                 window_start=args.window_start,
@@ -437,7 +482,7 @@ def main(argv: list[str] | None = None) -> int:
                 dag_id=args.dag_id,
                 airflow_run_id=args.airflow_run_id,
             )
-    except (OlistSynthCdcError, KeyError) as exc:
+    except (OlistSynthCdcError, SourceRolesError, KeyError) as exc:
         log_failure(exc)
         return 1
     return 0
@@ -465,6 +510,18 @@ def _run_apply_schema() -> None:
     log_stage("schema_applied", source_id=SOURCE_ID)
 
 
+def _run_setup_roles() -> None:
+    env = os.environ
+    settings = role_settings(env)
+    _postgres_settings(env)
+    connection = connect_from_env(env)
+    try:
+        apply_olist_synth_schema(connection)
+        setup_source_roles(connection, settings, encrypt=libpq_encrypt(connection))
+    finally:
+        connection.close()
+
+
 def _run_extract(
     *,
     window_start: str,
@@ -480,7 +537,7 @@ def _run_extract(
     if not bucket:
         msg = "ODP_RAW_BUCKET is required"
         raise OlistSynthCdcError(msg)
-    _postgres_settings(env)
+    reader_settings(env)
     start = _parse_instant(window_start, "window bound")
     end = _parse_instant(window_end, "window bound")
     validate_window(start, end)
@@ -491,7 +548,7 @@ def _run_extract(
         ledger = PostgresCoverageLedger(env)
     except CoverageError as exc:
         raise OlistSynthCdcError(str(exc)) from exc
-    connection = connect_from_env(env)
+    connection = connect_reader_from_env(env)
     try:
         client = client_from_env(env)
         extract_olist_synth_cdc(
@@ -523,10 +580,15 @@ def _parse_instant(value: str, label: str) -> datetime:
     return parsed
 
 
-def _postgres_settings(env: Mapping[str, str]) -> dict[str, object]:
+def _postgres_settings(
+    env: Mapping[str, str],
+    *,
+    user_name: str = "POSTGRES_USER",
+    password_name: str = "POSTGRES_PASSWORD",
+) -> dict[str, object]:
     missing = [
         name
-        for name in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+        for name in (user_name, password_name, "POSTGRES_DB")
         if not env.get(name, "").strip()
     ]
     if missing:
@@ -546,8 +608,8 @@ def _postgres_settings(env: Mapping[str, str]) -> dict[str, object]:
     return {
         "host": host,
         "port": port,
-        "user": env["POSTGRES_USER"].strip(),
-        "password": env["POSTGRES_PASSWORD"],
+        "user": env[user_name].strip(),
+        "password": env[password_name],
         "dbname": env["POSTGRES_DB"].strip(),
     }
 

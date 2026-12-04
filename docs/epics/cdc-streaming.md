@@ -13,6 +13,7 @@ PostgreSQL row changes reach the lakehouse continuously through logical replicat
 - CDC complements the daily and weekly batch; it never replaces them ([ADR-0014](../decisions/0014-batch-vs-streaming-coexistence.md), `proposed`). Batch uses windowed extracts and Airflow; CDC uses logical replication.
 - The stack is logical replication, Debezium, Kafka and Spark Structured Streaming ([ADR-0008](../decisions/0008-streaming-cdc.md), `proposed`). The Kafka 4.3.2 broker is shared with the BioGuardia telemetry ([ADR-0028](../decisions/0028-telemetry-message-broker.md), approved).
 - Never claim end-to-end exactly-once without a written proof for the specific path.
+- 2026-12-04, ODP-43: the replicated source stays on the shared PostgreSQL server, in `POSTGRES_DB`, apart from the Airflow and catalog databases; a separate source server, for more uses than CDC, is [ODP-127](https://github.com/FilipeOliveira94/open-data-platform/issues/127) (Filipe). The server runs `wal_level=logical` with `max_slot_wal_keep_size=1GB`, so an abandoned slot cannot fill the shared disk; a slot past the cap is invalidated and Debezium snapshots again. The batch extract reads as `odp_source_reader`, Debezium connects as `odp_cdc`, and the publication `odp_cdc_olist_synth` covers the `olist_synth` schema ([details](../architecture/postgres-logical-replication.md)).
 - 2026-12-02: the live run fixes and redeploys any site page that disagrees with its result (Filipe; it absorbs the retired "Phase 4 documentation and status" issue #53).
 
 ## Reports

@@ -126,6 +126,13 @@ def ensure_catalog_database(env: Mapping[str, str]) -> None:
         ).fetchone()
         if found is None:
             conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+            # Platform state: closed to PUBLIC from the start, so the source
+            # roles (ODP-43) cannot connect even before `make source-roles`.
+            conn.execute(
+                sql.SQL("REVOKE CONNECT, TEMPORARY ON DATABASE {} FROM PUBLIC").format(
+                    sql.Identifier(name)
+                )
+            )
             print(f"catalog database created: {name}")
         else:
             print(f"catalog database present: {name}")
