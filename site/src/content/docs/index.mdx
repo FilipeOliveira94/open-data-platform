@@ -23,6 +23,10 @@ The map above is the target. The table below is what the repository has verified
 
 Each milestone is a set of GitHub issues; work after v0.4.0 has no milestone yet. Open milestones and current state: [`PROJECT_STATUS.md`](https://github.com/FilipeOliveira94/open-data-platform/blob/main/PROJECT_STATUS.md); each issue's attributes: [`ROADMAP.md`](https://github.com/FilipeOliveira94/open-data-platform/blob/main/ROADMAP.md).
 
+## Latest verified run
+
+On 2026-12-04 a rebuild from empty volumes loaded 1,565,634 Bronze rows, built 55 Gold tables, passed 239 of 239 schema tests and 56 of 56 reconciliation tests, and ran Bronze to Gold in 468.0 s. The numbers, the step times and a sample Gold mart are under [Results](./pipeline/#results).
+
 ## What runs today
 
 - **Five sources, one raw layout.** Olist CSV files, the DummyJSON and IBGE APIs, a windowed extract of the olist-synth-cdc PostgreSQL database, and a generated storefront clickstream land in MinIO under `raw/{source}/{dataset}/dt=…/execution_id=…/`.

@@ -68,6 +68,18 @@ Value: The 24M-row daily exports and the 1M-events-an-hour telemetry stream land
 
 Unscheduled work, no milestone, by type.
 
+### Fixes
+
+| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-129](https://github.com/FilipeOliveira94/open-data-platform/issues/129) | Fresh-stack bootstrap: Olist staged CSVs and the coverage ledger | ci-testing | fix | - | Med/- | Sm/- | Planned |
+
+### User Requested Features
+
+| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-126](https://github.com/FilipeOliveira94/open-data-platform/issues/126) | Site results from a fresh Gold run | report-site | user-requested | - | Hi/- | Md/- | Planned |
+
 ### Planned Features
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |

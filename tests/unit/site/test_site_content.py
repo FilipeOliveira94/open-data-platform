@@ -415,3 +415,48 @@ def test_page_numbers_come_from_linked_docs(page_path: Path) -> None:
             )
             checked += 1
     assert checked > 0
+
+
+RESULTS_RUN = ROOT / "docs" / "architecture" / "odp-126-gold-run.md"
+_SAMPLE_HEADER = "| Purchase year |"
+_PERSONAL_COLUMN = re.compile(
+    r"\bid\b|_id\b|name|e-?mail|review|state|month|city|zip|seller|customer",
+    re.IGNORECASE,
+)
+
+
+def test_home_run_numbers_match_pipeline_results() -> None:
+    """The Home summary of the latest run repeats the Pipeline Results numbers."""
+    home = _section(HOME.read_text(encoding="utf-8"), "## Latest verified run")
+    results = _section(PIPELINE.read_text(encoding="utf-8"), "## Results")
+    numbers = _NUMBER.findall(_LINK.sub("]", home))
+    assert len(numbers) >= 4, "Home names at least four run numbers"
+    for number in numbers:
+        whole = rf"(?<![\d.]){re.escape(number)}(?![\d]|\.\d)"
+        assert re.search(whole, results), f"Home number {number} is not in Results"
+
+
+def test_results_section_cites_the_run_doc() -> None:
+    results = _section(PIPELINE.read_text(encoding="utf-8"), "## Results")
+    linked = {rel for _url, rel in _LINK.findall(results)}
+    assert RESULTS_RUN.relative_to(ROOT).as_posix() in linked
+
+
+def test_results_sample_is_a_yearly_national_rollup() -> None:
+    """The mart sample shows aggregates only: one row per year, no person columns."""
+    results = _section(PIPELINE.read_text(encoding="utf-8"), "## Results")
+    header = next(
+        line for line in results.splitlines() if line.startswith(_SAMPLE_HEADER)
+    )
+    columns = [c.strip() for c in header.strip().strip("|").split("|")]
+    for column in columns:
+        assert not _PERSONAL_COLUMN.search(column), f"sample column {column!r}"
+    rows = _table_rows(results, _SAMPLE_HEADER)
+    assert rows, "the sample has rows"
+    years = [row[0] for row in rows]
+    assert all(re.fullmatch(r"20\d\d", y) for y in years), years
+    assert len(set(years)) == len(years), "one row per year"
+    for row in rows:
+        delivered, on_time, late = (int(c.replace(",", "")) for c in row[1:4])
+        assert on_time + late == delivered, f"{row[0]}: on time + late != delivered"
+    assert _table_rows(RESULTS_RUN.read_text(encoding="utf-8"), _SAMPLE_HEADER) == rows
