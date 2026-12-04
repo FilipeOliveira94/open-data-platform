@@ -14,6 +14,7 @@ The public static site on GitHub Pages reports the platform's verified results.
 - A site diagram is a branded diagram-design image, light and dark, under `docs/assets/diagrams/`, not a text or Mermaid block.
 - Figure captions record the question, value, grain, what the rate excludes, the Gold table, the tool, the version and the run id; the number in the caption is the number in the image. Images show aggregates only: no order id, review text, e-mail, customer name or single-person location.
 - 2026-12-02: the Home page shows milestones instead of phases.
+- 2026-12-04, ODP-126: the Pipeline page has a Results section and the Home page a "Latest verified run" line, both from one run doc (`docs/architecture/odp-126-gold-run.md`); a site test ties every number to it. The mart sample is a national roll-up by year, never a state or month cell. A later rebuild replaces the run doc and both sections together. Drawing planned parts differently on the architecture map was proposed and dropped by Filipe.
 
 ### Pages and figures
 
@@ -30,10 +31,11 @@ Figures 1–10 (Superset and JupyterLab over Gold marts) arrive with the `explor
 ## Reports
 
 - 2026-11-28, P9-06: live site check ([`phase-9-live-run.md`](../architecture/phase-9-live-run.md)).
+- 2026-12-04, ODP-126: full lakehouse rebuild from empty volumes and Gold results ([`odp-126-gold-run.md`](../architecture/odp-126-gold-run.md)).
 
 ## User feedback
 
-None recorded yet.
+- 2026-12-02, external portfolio review: the site showed no results (row counts, run times, pass rates), and the architecture map drew planned parts like running ones. The first is ODP-126; the second was dropped by Filipe.
 
 ## Contributing factors
 

@@ -94,6 +94,33 @@ Detail: [quality gate and quarantine](https://github.com/FilipeOliveira94/open-d
 - **In Gold.** `stage_quarantine` loads the findings into `gold_staging.quarantine_findings`, and the Gold quality facts record each one as `excluded` or `flagged`.
 - **Reprocessing.** Fix the source and ingest the window again; a clean rerun deletes the sidecar, and the finding leaves Gold on the next refresh.
 
+## Results
+
+The [ODP-126 rebuild](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/architecture/odp-126-gold-run.md) ran every layer from empty Docker volumes on 2026-12-04, on `main` at `074191b`, on one desktop (AMD Ryzen 7 5800X, 32 GB RAM, Ubuntu 26.04 LTS). Every number below comes from that run's log.
+
+| Step | Result | Wall time |
+| --- | --- | --- |
+| Bronze | 18 tables, 1,565,634 rows from 24 raw objects; 18 checks passed | 208.0 s |
+| Silver | 18 tables; 43 checks passed | 221.9 s |
+| Gold (`dbt build`) | 55 tables; 239 of 239 schema tests passed | 38.1 s |
+| Reconciliation | 56 of 56 tests passed (Gold keys, counts and sums against Silver) | 530.3 s |
+
+Bronze to Gold took 468.0 s. The raw bucket held 124.4 MiB and the warehouse 110.5 MiB.
+
+### One Gold mart: delivery performance
+
+`marketplace_operations.mart_delivery_performance` has one row per purchase month and customer state: 565 rows, 27 states, purchase months 2016-09 to 2018-10. Of 96,470 orders delivered with both a customer delivery date and an estimated date, 89,936 arrived on time and 6,534 late: an on-time rate of 93.2%.
+
+Sample output through Trino, rolled up to one national row per purchase year:
+
+| Purchase year | Delivered with both dates | On time | Late | On-time rate |
+| --- | --- | --- | --- | --- |
+| 2016 | 267 | 264 | 3 | 0.989 |
+| 2017 | 43,426 | 40,973 | 2,453 | 0.944 |
+| 2018 | 52,777 | 48,699 | 4,078 | 0.923 |
+
+Aggregates of the Olist public dataset (CC BY-NC-SA 4.0); the dataset itself is never published. CPU and memory use were not measured in this run (ODP-58).
+
 ## Phase 3 live result
 
 The [P3-14 live run](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/architecture/phase-3-live-run.md), 2026-11-26 to 2026-11-27, ran the shipped DAGs ([summary](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/architecture/phase-3-orchestration.md#live-result)):
