@@ -17,9 +17,32 @@ topic() {
     --entity-name "$name" --add-config "retention.ms=$retention_ms,retention.bytes=$bytes"
 }
 
+# Kafka Connect state (ODP-44): compacted, never time-expired.
+compacted() {
+  local name=$1 partitions=$2
+  "$bin/kafka-topics.sh" --bootstrap-server "$server" --create --if-not-exists \
+    --topic "$name" --partitions "$partitions" --replication-factor 1 \
+    --config cleanup.policy=compact
+}
+
 # retention.bytes is per partition.
 topic bioguardia.telemetry.readings.v1 6 4294967296
 topic bioguardia.telemetry.health.v1 3 4294967296
 topic bioguardia.telemetry.alerts.v1 3 1073741824
 topic bioguardia.telemetry.gateway.v1 1 1073741824
+
+# Debezium CDC (ODP-44, docs/architecture/debezium-cdc.md). One partition per
+# table keeps the table's change order. Connect's own topic creation is off, so
+# a table added to olist_synth needs its topic here first.
+compacted odp.cdc.connect.configs 1
+compacted odp.cdc.connect.offsets 1
+compacted odp.cdc.connect.status 1
+topic odp.cdc.olist_synth.sellers 1 1073741824
+topic odp.cdc.olist_synth.customers 1 1073741824
+topic odp.cdc.olist_synth.orders 1 1073741824
+topic odp.cdc.olist_synth.order_items 1 1073741824
+topic __debezium-heartbeat.odp.cdc 1 67108864
+# Logical decoding messages of the heartbeat query; capturing them is what lets
+# Debezium confirm the slot position while olist_synth is quiet.
+topic odp.cdc.message 1 67108864
 "$bin/kafka-topics.sh" --bootstrap-server "$server" --describe --topic bioguardia.telemetry.readings.v1

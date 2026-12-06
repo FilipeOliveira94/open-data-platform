@@ -35,7 +35,8 @@ In Phase 4, capture changes via **PostgreSQL logical replication**, **Debezium**
 
 ## Evidence / validation
 
-None yet — Phase 4 acceptance and P4-05 semantics doc.
+- ODP-44 (2026-12-06): Debezium Connect `quay.io/debezium/connect:3.7.1.Final` (pinned by digest; Kafka Connect runtime and clients 4.3.1, PostgreSQL JDBC 42.7.13, read from the image's jars) runs against the Kafka 4.3.2 broker of ADR-0028. Checked live: the worker used the topics from `kafka-init`; the connector took a snapshot, streamed insert, update and delete with a tombstone, resumed after `docker kill` without a new snapshot, and kept the slot current while only another database wrote WAL (with a captured heartbeat message). Detail: [Debezium CDC](../architecture/debezium-cdc.md).
+- The full path (Spark consumer, semantics, live run) is still open; the state stays `proposed`.
 
 ## Revisit when
 

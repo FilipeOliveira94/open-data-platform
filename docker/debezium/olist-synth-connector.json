@@ -1,0 +1,20 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "tasks.max": "1",
+  "database.hostname": "postgres",
+  "database.port": "5432",
+  "database.user": "${env:ODP_CDC_USER}",
+  "database.password": "${env:ODP_CDC_PASSWORD}",
+  "database.dbname": "${env:POSTGRES_DB}",
+  "plugin.name": "pgoutput",
+  "slot.name": "odp_cdc_olist_synth",
+  "publication.name": "odp_cdc_olist_synth",
+  "publication.autocreate.mode": "disabled",
+  "schema.include.list": "olist_synth",
+  "topic.prefix": "odp.cdc",
+  "snapshot.mode": "initial",
+  "tombstones.on.delete": "true",
+  "heartbeat.interval.ms": "10000",
+  "heartbeat.action.query": "SELECT pg_logical_emit_message(false, 'odp-cdc-heartbeat', now()::text)",
+  "message.prefix.include.list": "odp-cdc-heartbeat"
+}

@@ -394,8 +394,8 @@ services:
       retries: 3
       start_period: 120s
 
-  # One Kafka broker for the telemetry stream (P11-03, ADR-0028); Phase 4 adds
-  # Debezium on it. KRaft combined mode, PLAINTEXT on the Compose network only.
+  # One Kafka broker for the telemetry stream (P11-03, ADR-0028) and the CDC
+  # path (Debezium, ODP-44). KRaft combined mode, PLAINTEXT on the Compose network only.
   kafka:
     image: apache/kafka:4.3.2
     container_name: odp-kafka
@@ -447,6 +447,68 @@ services:
     volumes:
       - ./docker/kafka/create-topics.sh:/opt/odp/create-topics.sh:ro
     entrypoint: ["/bin/bash", "/opt/odp/create-topics.sh"]
+
+  # Debezium Connect on the shared broker (ODP-44, ADR-0008 addendum). Profile
+  # cdc needs profile streaming too: `make cdc-up` passes both. The REST API has
+  # no auth, so it has no host port; make targets reach it with `exec`.
+  debezium:
+    image: quay.io/debezium/connect:3.7.1.Final@sha256:b11678484807c95fc62e577c29277c8cda83bffc19f81877134d5c2362c89e4e
+    container_name: odp-debezium
+    profiles: [cdc]
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: odp-cdc-connect
+      CONFIG_STORAGE_TOPIC: odp.cdc.connect.configs
+      OFFSET_STORAGE_TOPIC: odp.cdc.connect.offsets
+      STATUS_STORAGE_TOPIC: odp.cdc.connect.status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      # Offsets (and so the slot position) commit every 10 s, not Connect's
+      # 60 s: a crash re-sends at most that window, and WAL is released sooner.
+      OFFSET_FLUSH_INTERVAL_MS: "10000"
+      # Every topic comes from kafka-init; a missing one fails the task.
+      CONNECT_TOPIC_CREATION_ENABLE: "false"
+      # The connector config holds ${env:...} placeholders; the worker resolves
+      # them from these variables only, so the password never enters the REST
+      # payload or the config topic.
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      CONNECT_CONFIG_PROVIDERS_ENV_PARAM_ALLOWLIST_PATTERN: ^(ODP_CDC_USER|ODP_CDC_PASSWORD|POSTGRES_DB)$$
+      ODP_CDC_USER: ${ODP_CDC_USER:-odp_cdc}
+      ODP_CDC_PASSWORD: ${ODP_CDC_PASSWORD:-odp-cdc-local}
+      POSTGRES_DB: ${POSTGRES_DB:-odp}
+      HEAP_OPTS: -Xms256m -Xmx768m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://localhost:8083/connectors"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  # Registers (or re-applies) the olist-synth connector. Idempotent PUT.
+  debezium-init:
+    image: quay.io/debezium/connect:3.7.1.Final@sha256:b11678484807c95fc62e577c29277c8cda83bffc19f81877134d5c2362c89e4e
+    profiles: [cdc]
+    restart: "no"
+    depends_on:
+      debezium:
+        condition: service_healthy
+    volumes:
+      - ./docker/debezium:/opt/odp/debezium:ro
+    entrypoint: ["/bin/bash", "/opt/odp/debezium/register-connector.sh"]
 
   # The telemetry gateway: publishes the fleet's events to Kafka on the wall
   # clock, 24/7, with no Airflow dependency. It replays its backlog after a stop.

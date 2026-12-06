@@ -6,7 +6,7 @@ Current state only; no history (that is in PRs, [`CHANGELOG.md`](CHANGELOG.md) a
 
 - **Open milestones:** [v0.2.0 Streaming CDC beside batch](https://github.com/FilipeOliveira94/open-data-platform/milestone/1) (current), [v0.3.0 Measured, observable platform](https://github.com/FilipeOliveira94/open-data-platform/milestone/2), [v0.4.0 BioGuardia feeds in Silver](https://github.com/FilipeOliveira94/open-data-platform/milestone/3).
 - **Live:** the platform report site on GitHub Pages, https://filipeoliveira94.github.io/open-data-platform/, deployed from `main` by `pages.yml`; it reports v0.1.0 and the 2026-12-04 full rebuild (ODP-126). The platform itself runs only on the local Docker Compose stack ([ADR-0029](docs/decisions/0029-open-source-only-platform.md)).
-- **In progress:** [ODP-126](https://github.com/FilipeOliveira94/open-data-platform/issues/126) (site results from a fresh Gold run). Next issue: [ODP-44](https://github.com/FilipeOliveira94/open-data-platform/issues/44) (Debezium on the shared Kafka broker).
+- **In progress:** [ODP-126](https://github.com/FilipeOliveira94/open-data-platform/issues/126) (site results from a fresh Gold run). [ODP-44](https://github.com/FilipeOliveira94/open-data-platform/issues/44) (Debezium on the shared Kafka broker) in review; next in the CDC epic: [ODP-45](https://github.com/FilipeOliveira94/open-data-platform/issues/45) (CDC path for insert / update / delete).
 - **Local stack:** the main checkout's Compose stack (`open-data-platform` project) holds the full lakehouse rebuilt on 2026-12-04 at `074191b`, with Airflow up. A later thread that needs live data can use it from the main checkout (AGENTS.md §3, Shared resources).
 
 ## Health
@@ -34,4 +34,5 @@ Current state only; no history (that is in PRs, [`CHANGELOG.md`](CHANGELOG.md) a
 - A contract type change takes effect on `make live-rebuild`; until then the Gold `column_types` tests can fail `dbt_build`.
 - Olist data is CC BY-NC-SA 4.0: fetched locally, never committed ([ADR-0018](docs/decisions/0018-historical-dataset-redistribution.md)). Community MinIO is AGPLv3 ([ADR-0002](docs/decisions/0002-object-storage-minio-s3.md)).
 - The CDC source (`POSTGRES_DB`) shares one PostgreSQL server with the Airflow metadata and the Iceberg catalog; they are separate databases, and the extract and Debezium use their own roles ([logical replication](docs/architecture/postgres-logical-replication.md)). An existing stack needs `docker compose up -d postgres` (for `wal_level=logical`) and `make source-roles` once.
+- Debezium (`make cdc-up`, [Debezium CDC](docs/architecture/debezium-cdc.md)) writes the `olist_synth` changes to Kafka at least once; nothing consumes them yet (ODP-45 onward). CDC topics keep 72 hours, so a consumer further behind needs a new snapshot.
 - End-to-end exactly-once is not claimed for any path.

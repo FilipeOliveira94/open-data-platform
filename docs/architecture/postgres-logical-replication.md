@@ -2,7 +2,7 @@
 
 Issue: [ODP-43](https://github.com/FilipeOliveira94/open-data-platform/issues/43) · Epic: [Streaming CDC](../epics/cdc-streaming.md)
 
-This page covers what the Compose PostgreSQL provides for change data capture: the WAL settings, which database is replicated, the two least-privilege roles and the publication. Debezium, the replication slot and the Kafka topics come in ODP-44.
+This page covers what the Compose PostgreSQL provides for change data capture: the WAL settings, which database is replicated, the two least-privilege roles and the publication. Debezium, the replication slot and the Kafka topics are in [Debezium CDC](debezium-cdc.md) (ODP-44).
 
 ## Server settings
 
@@ -44,7 +44,7 @@ Every `olist_synth` table has a primary key and the default replica identity, so
 | --- | --- | --- | --- |
 | `POSTGRES_USER` (`odp`) | seed, schema, role setup, Airflow, Iceberg catalog, promotion registry, coverage ledger | superuser (image default) | everything |
 | `odp_source_reader` | the windowed batch extract and the `platform_env` check | `LOGIN NOREPLICATION`, `default_transaction_read_only = on` | `CONNECT` on `POSTGRES_DB`, `USAGE` on `olist_synth`, `SELECT` on its tables |
-| `odp_cdc` | Debezium (ODP-44) | `LOGIN REPLICATION` | `CONNECT` on `POSTGRES_DB`, `USAGE` on `olist_synth`, `SELECT` on its tables (initial snapshot) |
+| `odp_cdc` | Debezium ([ODP-44](debezium-cdc.md)) | `LOGIN REPLICATION` | `CONNECT` on `POSTGRES_DB`, `USAGE` on `olist_synth`, `SELECT` on its tables (initial snapshot) |
 
 Neither new role is superuser or can create databases or roles, or bypass row-level security. `ALTER DEFAULT PRIVILEGES` grants `SELECT` on tables the admin creates in `olist_synth` later.
 

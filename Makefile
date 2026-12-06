@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino runtime-build up airflow-up down ps logs clean
+.PHONY: help setup sync lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -211,6 +211,21 @@ stream-up: ## Start Kafka, create the telemetry topics, and start the BioGuardia
 
 stream-stop: ## Stop the BioGuardia producer and Kafka (keeps the log volume and checkpoint)
 	docker compose --profile streaming stop bioguardia-telemetry kafka
+
+# ODP-44: Debezium Connect on the shared broker (profiles streaming + cdc).
+# docs/architecture/debezium-cdc.md
+cdc-up: source-roles ## Start Kafka and Debezium, create the topics, register the olist-synth connector
+	$(COMPOSE) --profile streaming --profile cdc up -d --wait debezium
+	$(COMPOSE) --profile streaming --profile cdc run --rm -T debezium-init
+
+cdc-status: ## Debezium connector and task state, and the replication slot position
+	bash scripts/cdc.sh status
+
+cdc-stop: ## Stop the Debezium worker (keeps the slot, offsets and topics)
+	$(COMPOSE) --profile streaming --profile cdc stop debezium
+
+cdc-drop: ## Delete the connector, its offsets and the slot; the next cdc-up takes a new snapshot
+	bash scripts/cdc.sh drop
 
 stream-check: ## Measure the stream for MINUTES (default 60): end-offset deltas per topic, CPU, memory, disk
 	bash scripts/p11_03_stream_check.sh $(or $(MINUTES),60)
