@@ -32,7 +32,7 @@ Compatibility: the Connect 4.3.1 clients and the 4.3.2 broker are the same minor
 | `make cdc-up` | Runs `make source-roles` (roles and publication), starts PostgreSQL, Kafka, `kafka-init` and the worker, waits until the worker is healthy, then registers the connector. It can be repeated: the PUT re-applies the same config and keeps the stored offsets. |
 | `make cdc-status` | The connector and task states and the slot row (`active`, `confirmed_flush_lsn`, `wal_status`, retained WAL). It prints states and positions only, never the config or a task trace. |
 | `make cdc-stop` | Stops the worker. The slot, the offsets and the topics stay; the next `cdc-up` resumes where it stopped. |
-| `make cdc-drop` | Stops the connector, deletes its offsets (`DELETE /connectors/olist-synth/offsets`), deletes the connector and drops the slot. The next `cdc-up` takes a new snapshot. |
+| `make cdc-drop` | Stops the connector, deletes its offsets (`DELETE /connectors/olist-synth/offsets`), deletes the connector and drops the slot. The next `cdc-up` takes a new snapshot. It needs the worker running. A step that fails stops it before the slot is dropped, and a second run skips the steps already done. Checked live on 2026-12-06: after `cdc-drop` and `cdc-up`, each table's topic held a new `r` event per row. |
 
 Memory: the worker used 598 to 670 MiB (`docker stats`) with `-Xms256m -Xmx768m`, on a 16-core, 30 GiB WSL2 host with the four-table seed fixture. The broker used 313 MiB at the same time, with no telemetry producer running.
 
@@ -74,6 +74,7 @@ Retention is time-based. A consumer that falls more than 72 hours behind loses e
 
 - The connector config in git, in the REST API and in the `odp.cdc.connect.configs` topic holds `${env:ODP_CDC_PASSWORD}`, not the password. The worker resolves it at task start through Kafka's `EnvVarConfigProvider`, whose allowlist is `^(ODP_CDC_USER|ODP_CDC_PASSWORD|POSTGRES_DB)$`. Any other variable of the worker cannot be read through a connector config.
 - `ODP_CDC_PASSWORD` reaches the worker as an environment variable from `.env` (placeholder in `.env.example`). It is visible to `docker inspect odp-debezium`, the same exposure as `POSTGRES_PASSWORD` on the `postgres` service. It is not in argv or a `CONNECT_*` variable, so the image's entrypoint does not print it.
+- To rotate the password, change it in `.env` and run `make cdc-up`: `source-roles` sets it on the role, and Compose recreates the worker because its environment changed.
 - `debezium-init` sends the file with `curl --data @file` and discards the response; its log is one status line.
 - Checked live on 2026-12-06 with the placeholder password: absent from the config topic, the REST config, the worker log, the PostgreSQL log, `make cdc-status` and the `debezium-init` output. A value planted in a source row reached its topic and was absent from the worker log.
 - `tests/unit/infrastructure/test_debezium_compose.py` checks the placeholders, the allowlist and which services receive the password.
@@ -84,14 +85,14 @@ The Connect REST API has no authentication. It has no host port; the make target
 
 WAL is shared by the whole server. Airflow and the Iceberg catalog write to it all the time, while `olist_synth` can stay quiet for hours. Debezium confirms a slot position only when it processes an event from its own database, so the slot keeps all that WAL until the `max_slot_wal_keep_size=1GB` cap invalidates it. Heartbeat records alone do not help.
 
-The connector runs `heartbeat.action.query` on each heartbeat. The query writes a non-transactional logical decoding message with `pg_logical_emit_message`. The message is decoded through the slot like a row change, Debezium writes it to `odp.cdc.message`, and the next offset commit (every 60 s, Connect's default) confirms the position. The message changes no table. `odp_cdc` needs no new privilege: PostgreSQL 16 grants `EXECUTE` on the function to `PUBLIC`.
+The connector runs `heartbeat.action.query` on each heartbeat. The query writes a non-transactional logical decoding message with `pg_logical_emit_message`. The message is decoded through the slot like a row change, Debezium writes it to `odp.cdc.message`, and the next offset commit (every 10 s) confirms the position. The message changes no table. `odp_cdc` needs no new privilege: PostgreSQL 16 grants `EXECUTE` on the function to `PUBLIC`.
 
 Measured on 2026-12-06 (writes of about 140 MB of WAL each to a scratch database, `olist_synth` unchanged):
 
 | Setup | Retained WAL after the writes | 55 s later |
 | --- | --- | --- |
 | Heartbeat records only | 418 MB | 418 MB; still 418 MB after another 150 s |
-| Heartbeat message captured, before and after a worker restart | 832 MB and 417 MB | 160 bytes and 664 bytes |
+| Heartbeat message captured, before and after a worker restart (60 s offset commit at the time) | 832 MB and 417 MB | 160 bytes and 664 bytes |
 
 Excluding the message prefix (`message.prefix.exclude.list`) did not work either: Debezium drops the event before it updates its offset. `test_slot_advances_while_another_database_writes` covers it.
 
@@ -104,7 +105,7 @@ Excluding the message prefix (`message.prefix.exclude.list`) did not work either
 ## Delivery semantics up to Kafka
 
 - Snapshot then stream: `snapshot.mode=initial` takes the snapshot once, while the connector has no stored offsets. A restart or a `docker kill` resumes from the offsets in `odp.cdc.connect.offsets` without a new snapshot (`test_killed_worker_resumes_from_offsets_without_new_snapshot`).
-- At least once: events written to Kafka after the last offset commit are sent again after a crash. Consumers must handle duplicates; ODP-45 defines how.
+- At least once: offsets commit every 10 s (`OFFSET_FLUSH_INTERVAL_MS`, Connect's default is 60 s). Events written to Kafka after the last commit are sent again after a crash. A crash before the first commit after a snapshot runs the whole snapshot again: seen live on 2026-12-06, when a `docker kill` right after `cdc-up` re-sent every row as `r` events. Consumers must handle duplicates; ODP-45 defines how.
 - A new snapshot (`cdc-drop`, `cdc-up`) sends every current row again as `r` events.
 - `TRUNCATE` (the seed truncates the four tables) is published by ODP-43, but Debezium skips truncate events by default (`skipped.operations=t`). ODP-45 decides how the CDC path treats it.
 

@@ -59,6 +59,8 @@ def test_worker_image_is_pinned_by_digest() -> None:
 def test_worker_uses_the_shared_broker_without_host_port() -> None:
     worker = _services()["debezium"]
     assert worker["environment"]["BOOTSTRAP_SERVERS"] == "kafka:9092"
+    # The re-send window after a crash, and how soon the slot releases WAL.
+    assert int(worker["environment"]["OFFSET_FLUSH_INTERVAL_MS"]) <= 10000
     assert "ports" not in worker
     assert not any(
         name.startswith("kafka") and name not in {"kafka", "kafka-init"}

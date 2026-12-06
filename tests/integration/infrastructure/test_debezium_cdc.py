@@ -147,7 +147,11 @@ def test_connector_runs_and_snapshot_covers_each_table(consumer: Any) -> None:
             rows = conn.execute(f"SELECT count(*) FROM olist_synth.{table}").fetchone()[
                 0
             ]
-            if rows == 0:
+            low, _ = consumer.get_watermark_offsets(
+                TopicPartition(f"{PREFIX}.{table}", 0), timeout=10
+            )
+            if rows == 0 or low > 0:
+                # Retention (72 h) may have removed the snapshot; run after cdc-up.
                 continue
             events = _read(
                 consumer, table, 0, lambda ev: any(v and v["op"] == "r" for _, v in ev)
@@ -183,9 +187,29 @@ def test_insert_update_delete_reach_the_topic(consumer: Any, seller_id: str) -> 
     assert all(v["source"]["schema"] == "olist_synth" for _, v in events[:3])
 
 
+def _wait_confirmed(conn: psycopg.Connection, lsn: str) -> bool:
+    """Wait until the slot confirms ``lsn``: Connect committed an offset past it."""
+    deadline = time.monotonic() + 150
+    while time.monotonic() < deadline:
+        confirmed = conn.execute(
+            "SELECT confirmed_flush_lsn >= %s::pg_lsn FROM pg_replication_slots"
+            " WHERE slot_name = 'odp_cdc_olist_synth'",
+            (lsn,),
+        ).fetchone()[0]
+        if confirmed:
+            return True
+        time.sleep(2)
+    return False
+
+
 def test_killed_worker_resumes_from_offsets_without_new_snapshot(
     consumer: Any, seller_id: str
 ) -> None:
+    # A kill before the first offset commit after the snapshot re-runs the
+    # snapshot (at least once). Wait for a commit so the test checks resume.
+    with _admin() as conn:
+        now = conn.execute("SELECT pg_current_wal_lsn()").fetchone()[0]
+        assert _wait_confirmed(conn, now), "no offset commit before the kill"
     starts = {table: _end_offset(consumer, table) for table in TABLES}
     subprocess.run(["docker", "kill", WORKER], check=True, capture_output=True)
     with _admin() as conn:
@@ -235,19 +259,7 @@ def test_slot_advances_while_another_database_writes(consumer: Any) -> None:
                 ).fetchone()[0]
                 > 0
             )
-            # Connect commits offsets every 60 s (OFFSET_FLUSH_INTERVAL_MS default).
-            deadline = time.monotonic() + 150
-            confirmed = None
-            while time.monotonic() < deadline:
-                confirmed = conn.execute(
-                    "SELECT confirmed_flush_lsn >= %s::pg_lsn FROM pg_replication_slots"
-                    " WHERE slot_name = 'odp_cdc_olist_synth'",
-                    (written,),
-                ).fetchone()[0]
-                if confirmed:
-                    break
-                time.sleep(5)
-            assert confirmed, (
+            assert _wait_confirmed(conn, written), (
                 "slot did not confirm past WAL written in another database"
             )
     finally:

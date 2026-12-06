@@ -476,6 +476,9 @@ services:
       VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
       CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "false"
       CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      # Offsets (and so the slot position) commit every 10 s, not Connect's
+      # 60 s: a crash re-sends at most that window, and WAL is released sooner.
+      OFFSET_FLUSH_INTERVAL_MS: "10000"
       # Every topic comes from kafka-init; a missing one fails the task.
       CONNECT_TOPIC_CREATION_ENABLE: "false"
       # The connector config holds ${env:...} placeholders; the worker resolves
