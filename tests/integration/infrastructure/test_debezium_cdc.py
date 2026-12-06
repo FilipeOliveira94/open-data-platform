@@ -142,6 +142,7 @@ def test_connector_runs_and_snapshot_covers_each_table(consumer: Any) -> None:
     status = _status()
     assert status["connector"]["state"] == "RUNNING"
     assert [task["state"] for task in status["tasks"]] == ["RUNNING"]
+    checked = 0
     with _admin() as conn:
         for table in TABLES:
             rows = conn.execute(f"SELECT count(*) FROM olist_synth.{table}").fetchone()[
@@ -157,6 +158,9 @@ def test_connector_runs_and_snapshot_covers_each_table(consumer: Any) -> None:
                 consumer, table, 0, lambda ev: any(v and v["op"] == "r" for _, v in ev)
             )
             assert any(v and v["op"] == "r" for _, v in events), table
+            checked += 1
+    if checked == 0:
+        pytest.skip("no snapshot left in the topics; run after cdc-drop and cdc-up")
 
 
 def test_insert_update_delete_reach_the_topic(consumer: Any, seller_id: str) -> None:

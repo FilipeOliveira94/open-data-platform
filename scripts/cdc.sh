@@ -26,7 +26,7 @@ psql_admin() {
 
 # HTTP status code of a REST call to the worker; the body is discarded.
 http() {
-  worker curl -s -o /dev/null -w '%{http_code}' -X "$1" "$2"
+  worker curl -s -o /dev/null -w '%{http_code}' -X "$1" "$2" || echo 000
 }
 
 require_worker() {
@@ -47,7 +47,7 @@ for t in s.get("tasks", []):
     print("task", t["id"], t["state"])
 if not s.get("tasks"):
     print("task none")
-'; then
+' 2>/dev/null; then
     echo "not registered, or the worker is down (docker logs odp-debezium)"
   fi
   echo "== slot $slot"
@@ -65,8 +65,9 @@ drop() {
   require_worker
   if [ "$(http GET "$rest")" = 404 ]; then
     # A connector removed by cdc-drop has no offsets left. One deleted another
-    # way keeps them: run make cdc-up, then make cdc-drop again.
+    # way keeps them, and they outlive the slot.
     echo "connector $connector is not registered; skipping stop, offsets and delete"
+    echo "if it was deleted without make cdc-drop, its offsets remain: run make cdc-up, then make cdc-drop again"
   else
     echo "stopping connector $connector"
     code=$(http PUT "$rest/stop")
