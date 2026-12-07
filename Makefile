@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo runtime-build up airflow-up down ps logs clean
+.PHONY: help setup sync lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -252,7 +252,27 @@ kafka-spark-probe: ## P11-04 Spark-Kafka probe; ARGS="run --run-label r1" (see d
 	$(ensure_spark_ivy); \
 	$(COMPOSE) up -d --wait postgres minio; \
 	$(call medallion_step,ensure-catalog); \
-	$(COMPOSE) --profile lakehouse --profile streaming run --rm -T spark /opt/odp/spark/run_kafka_probe.sh $(ARGS)
+	$(COMPOSE) --profile lakehouse --profile streaming run --rm -T spark /opt/odp/spark/run_spark_kafka.sh kafka_probe.py $(ARGS)
+
+# ODP-46: the olist_synth CDC consumer (docs/architecture/cdc-stream-consumer.md).
+# One instance at a time: the fixed container name makes a second start fail.
+cdc-stream: ## CDC consumer into the stream namespace; ARGS="run", "drain" or "status" (needs cdc-up)
+	@test -n "$(ARGS)" || (echo "ARGS is required, for example ARGS=status" >&2; exit 2)
+	@set -e; \
+	set -a; \
+	[ -f .env.example ] && . ./.env.example; \
+	[ -f .env ] && . ./.env; \
+	set +a; \
+	$(ensure_spark_ivy); \
+	$(COMPOSE) up -d --wait postgres minio; \
+	$(call medallion_step,ensure-catalog); \
+	$(COMPOSE) --profile lakehouse --profile streaming run --rm -T --name odp-cdc-stream spark /opt/odp/spark/run_spark_kafka.sh cdc_stream.py $(ARGS)
+
+cdc-stream-stop: ## Stop the CDC consumer; a batch cut short is replayed from the checkpoint at the next start
+	docker stop odp-cdc-stream
+
+cdc-stream-rebuild: ## Rebuild the stream tables from a new Debezium snapshot (cdc-drop, then cdc-up); the change log stays
+	bash scripts/cdc_stream_rebuild.sh
 
 kafka-spark-probe-drill: ## P11-04: run, rewind, kill mid-batch, drain, check, drop (RUN_SECONDS, default 120)
 	bash scripts/p11_04_kafka_probe_drill.sh $(or $(RUN_SECONDS),120)

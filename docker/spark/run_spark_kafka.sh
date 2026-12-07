@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
-# P11-04: run the Spark Structured Streaming on Kafka probe (kafka_probe.py).
+# Run a Spark Structured Streaming job on Kafka: the P11-04 probe
+# (kafka_probe.py) or the ODP-46 CDC consumer (cdc_stream.py).
 # Same catalog, S3A, and secret handling as run_bronze.sh: the JDBC password
 # and S3 keys are a properties file, not --conf values.
-# Arguments are passed to kafka_probe.py (run, drain, rewind-commit, check, drop).
+# Usage: run_spark_kafka.sh <kafka_probe.py|cdc_stream.py> <mode> [options]
 set -euo pipefail
+
+job="${1:-}"
+case "${job}" in
+  kafka_probe.py | cdc_stream.py) shift ;;
+  *)
+    echo "usage: run_spark_kafka.sh <kafka_probe.py|cdc_stream.py> <mode> [options]" >&2
+    exit 2
+    ;;
+esac
 
 : "${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}"
 : "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
@@ -88,4 +98,4 @@ cd "${TMPDIR:-/tmp}"
   --conf "spark.hadoop.fs.s3a.aws.credentials.provider=org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider" \
   --conf "spark.hadoop.fs.s3a.endpoint.region=${MINIO_REGION}" \
   --conf "spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem" \
-  "${spark_dir}/kafka_probe.py" "$@"
+  "${spark_dir}/${job}" "$@"

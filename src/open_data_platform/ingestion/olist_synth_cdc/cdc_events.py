@@ -7,7 +7,8 @@ The event schema and the consumer rules are in
   :class:`ChangeEvent`;
 - :func:`check_encoding` compares an event's columns with the table contract;
 - :func:`apply_events` is the reference model of the consumer rules (order,
-  duplicates, deletes, truncate) that the Spark consumer of ODP-46 implements;
+  duplicates, deletes, truncate) that the Spark consumer of ODP-46
+  (``open_data_platform.streaming.olist_synth_cdc``) implements;
 - :func:`summarize` renders what ``make cdc-demo`` prints.
 
 Errors and summaries name the table, the op or the field. They never carry a
@@ -49,6 +50,8 @@ class ChangeEvent:
     ``op`` is ``r``, ``c``, ``u``, ``d``, ``t`` or :data:`TOMBSTONE`. ``key`` is
     the primary key in contract order, ``None`` for ``t``. ``position`` is the
     stream position from ``source.sequence``, ``None`` for a tombstone.
+    ``source_ts_ms`` is ``source.ts_ms``, when the change was made at the
+    source; ``None`` for a tombstone or when the envelope has none.
     """
 
     table: str
@@ -57,6 +60,7 @@ class ChangeEvent:
     position: Position | None
     before: Mapping[str, Any] | None
     after: Mapping[str, Any] | None
+    source_ts_ms: int | None = None
 
 
 def topic(table: str) -> str:
@@ -132,11 +136,15 @@ def decode(table: str, key: bytes | None, value: bytes | None) -> ChangeEvent:
         msg = f"{table}: envelope has no source block"
         raise CdcEventError(msg)
     at = position(source)
+    ts_ms = source.get("ts_ms")
+    source_ts_ms = (
+        ts_ms if isinstance(ts_ms, int) and not isinstance(ts_ms, bool) else None
+    )
     if op == "t":
         if key is not None:
             msg = f"{table}: truncate event with a key"
             raise CdcEventError(msg)
-        return ChangeEvent(table, "t", None, at, None, None)
+        return ChangeEvent(table, "t", None, at, None, None, source_ts_ms)
     if key is None:
         msg = f"{table}: {op} event without key"
         raise CdcEventError(msg)
@@ -149,7 +157,7 @@ def decode(table: str, key: bytes | None, value: bytes | None) -> ChangeEvent:
     if op != "d" and after is None:
         msg = f"{table}: {op} event without after"
         raise CdcEventError(msg)
-    return ChangeEvent(table, op, record_key, at, before, after)
+    return ChangeEvent(table, op, record_key, at, before, after, source_ts_ms)
 
 
 def check_encoding(
