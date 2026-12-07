@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop runtime-build up airflow-up down ps logs clean
+.PHONY: help setup sync lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -226,6 +226,16 @@ cdc-stop: ## Stop the Debezium worker (keeps the slot, offsets and topics)
 
 cdc-drop: ## Delete the connector, its offsets and the slot; the next cdc-up takes a new snapshot
 	bash scripts/cdc.sh drop
+
+# ODP-45: scratch insert, update and delete, checked on each table topic.
+# docs/architecture/cdc-event-schema.md. Prints ops and column names only.
+cdc-demo: ## Insert, update and delete a scratch order chain and check its CDC events (needs cdc-up)
+	@set -e; \
+	set -a; \
+	[ -f .env.example ] && . ./.env.example; \
+	[ -f .env ] && . ./.env; \
+	set +a; \
+	$(UV) run --group sources python scripts/cdc_demo.py
 
 stream-check: ## Measure the stream for MINUTES (default 60): end-offset deltas per topic, CPU, memory, disk
 	bash scripts/p11_03_stream_check.sh $(or $(MINUTES),60)

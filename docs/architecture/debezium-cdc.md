@@ -2,7 +2,7 @@
 
 Issue: [ODP-44](https://github.com/FilipeOliveira94/open-data-platform/issues/44) · Epic: [Streaming CDC](../epics/cdc-streaming.md) · Decisions: [ADR-0008](../decisions/0008-streaming-cdc.md), [ADR-0028](../decisions/0028-telemetry-message-broker.md)
 
-Debezium Connect reads the `olist_synth` changes from PostgreSQL through the slot and publication of [ODP-43](postgres-logical-replication.md), and writes them to the Kafka broker that the BioGuardia telemetry already uses. There is no second Kafka. This page covers the worker, the connector, the topics and how to run them. The Spark consumer and the delete, duplicate and replay semantics on the lakehouse side come in ODP-45 onward.
+Debezium Connect reads the `olist_synth` changes from PostgreSQL through the slot and publication of [ODP-43](postgres-logical-replication.md), and writes them to the Kafka broker that the BioGuardia telemetry already uses. There is no second Kafka. This page covers the worker, the connector, the topics and how to run them. The event schema and the consumer rules for order, duplicates, deletes, truncates and replay are in [CDC event schema](cdc-event-schema.md) (ODP-45); the Spark consumer comes in ODP-46.
 
 ## Versions
 
@@ -50,6 +50,8 @@ Memory: the worker used 598 to 670 MiB (`docker stats`) with `-Xms256m -Xmx768m`
 | `topic.prefix` | `odp.cdc` | Topic names below |
 | `snapshot.mode` | `initial` | One snapshot when the connector has no offsets, then streaming |
 | `tombstones.on.delete` | `true` | A delete is followed by a null-value record with the same key, for compacting consumers |
+| `decimal.handling.mode` | `string` | `numeric(12,2)` arrives as `"12.34"`; the default writes base64 bytes without the scale (ODP-45) |
+| `skipped.operations` | `none` | A `TRUNCATE` arrives as an `op: "t"` event; the default skips it (ODP-45) |
 | `heartbeat.interval.ms` | `10000` | See "Slot position" |
 | `heartbeat.action.query`, `message.prefix.include.list` | `SELECT pg_logical_emit_message(false, 'odp-cdc-heartbeat', now()::text)`, `odp-cdc-heartbeat` | See "Slot position" |
 
@@ -68,7 +70,7 @@ Converters: JSON without embedded schemas (`KEY_CONVERTER`/`VALUE_CONVERTER` wit
 
 One partition per table keeps every change of a table in commit order. A table added to `olist_synth` joins the publication on its own (ODP-43), but its topic must be added to `create-topics.sh` first; until then the task fails.
 
-Retention is time-based. A consumer that falls more than 72 hours behind loses events and must start again from a new snapshot (`make cdc-drop`, `make cdc-up`). Whether the CDC topics should be compacted for replay is for ODP-45 to decide.
+Retention is time-based. A consumer that falls more than 72 hours behind loses events and must start again from a new snapshot (`make cdc-drop`, `make cdc-up`). The table topics stay time-retained, not compacted: compaction would drop the intermediate versions SCD Type 2 history needs ([replay](cdc-event-schema.md#replay), ODP-45).
 
 ## Secrets
 
@@ -105,9 +107,9 @@ Excluding the message prefix (`message.prefix.exclude.list`) did not work either
 ## Delivery semantics up to Kafka
 
 - Snapshot then stream: `snapshot.mode=initial` takes the snapshot once, while the connector has no stored offsets. A restart or a `docker kill` resumes from the offsets in `odp.cdc.connect.offsets` without a new snapshot (`test_killed_worker_resumes_from_offsets_without_new_snapshot`).
-- At least once: offsets commit every 10 s (`OFFSET_FLUSH_INTERVAL_MS`, Connect's default is 60 s). Events written to Kafka after the last commit are sent again after a crash. A crash before the first commit after a snapshot runs the whole snapshot again: seen live on 2026-12-06, when a `docker kill` right after `cdc-up` re-sent every row as `r` events. Consumers must handle duplicates; ODP-45 defines how.
+- At least once: offsets commit every 10 s (`OFFSET_FLUSH_INTERVAL_MS`, Connect's default is 60 s). Events written to Kafka after the last commit are sent again after a crash. A crash before the first commit after a snapshot runs the whole snapshot again: seen live on 2026-12-06, when a `docker kill` right after `cdc-up` re-sent every row as `r` events. Consumers must handle duplicates: [duplicate rule](cdc-event-schema.md#duplicates).
 - A new snapshot (`cdc-drop`, `cdc-up`) sends every current row again as `r` events.
-- `TRUNCATE` (the seed truncates the four tables) is published by ODP-43, but Debezium skips truncate events by default (`skipped.operations=t`). ODP-45 decides how the CDC path treats it.
+- `TRUNCATE` (the seed truncates the four tables) is published by ODP-43 and sent by the connector as one `t` event per table (`skipped.operations=none`, ODP-45): [truncate rule](cdc-event-schema.md#truncate).
 
 ## Checks
 
