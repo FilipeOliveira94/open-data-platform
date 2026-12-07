@@ -63,7 +63,7 @@ Converters: JSON without embedded schemas (`KEY_CONVERTER`/`VALUE_CONVERTER` wit
 
 | Topic | Partitions | Policy | Holds |
 | --- | --- | --- | --- |
-| `odp.cdc.olist_synth.sellers`, `.customers`, `.orders`, `.order_items` | 1 each | delete, `retention.ms` from `ODP_KAFKA_RETENTION_HOURS` (72 h), `retention.bytes` 1 GiB | Change events of one table |
+| `odp.cdc.olist_synth.sellers`, `.customers`, `.orders`, `.order_items` | 1 each | delete, `retention.ms` from `ODP_KAFKA_RETENTION_HOURS` (72 h), `retention.bytes` 1 GiB, whichever comes first | Change events of one table |
 | `odp.cdc.message` | 1 | delete, 72 h, 64 MiB | The heartbeat messages (timestamps only) |
 | `__debezium-heartbeat.odp.cdc` | 1 | delete, 72 h, 64 MiB | Debezium heartbeat records |
 | `odp.cdc.connect.configs`, `.offsets`, `.status` | 1 each | compact | Connect's connector config, source offsets and status |

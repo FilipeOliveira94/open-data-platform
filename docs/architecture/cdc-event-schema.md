@@ -53,7 +53,7 @@ Key and value are JSON without embedded schemas. The key is the primary key as a
 | `source.sequence` | `[lastCommitLsn, lsn]` as a JSON string of two strings. The stream position; see "Order" |
 | `source.lsn` | The change's own LSN. Not ordered along the topic; do not order or deduplicate on it |
 | `source.txId` | The PostgreSQL transaction id |
-| `source.snapshot` | Not `false` on `r` events (seen: `first_in_data_collection`, `last_in_data_collection`); `false` on streamed events |
+| `source.snapshot` | Not `false` on `r` events (seen: `first_in_data_collection`, `true`, `last_in_data_collection`); `false` on streamed events |
 | `source.ts_ms`, `ts_ms` | When the change was made at the source, and when Debezium processed it (epoch milliseconds) |
 | `source.schema`, `source.table` | `olist_synth` and the table |
 
@@ -75,7 +75,7 @@ Each `after` holds every column of the table, in this order. `nullable` is the c
 | `decimal` (12, 2) | `numeric(12,2)` | string with exactly the column's scale (`decimal.handling.mode=string`) | `"12.34"` |
 | `timestamp` | `timestamptz` | ISO-8601 string in UTC with up to microseconds (`io.debezium.time.ZonedTimestamp`) | `"2026-12-06T10:00:00.123456Z"` |
 
-Debezium's default for `numeric`, `decimal.handling.mode=precise`, writes base64 bytes without the scale when the JSON has no schema, so no consumer could read the amounts. Records written before ODP-45 changed the setting hold that form; `make cdc-drop` and `make cdc-up` re-send every row in the new form.
+Debezium's default for `numeric`, `decimal.handling.mode=precise`, writes base64 bytes without the scale when the JSON has no schema, so no consumer could read the amounts. Records written before ODP-45 changed the setting hold that form until retention removes them. `make cdc-drop` and `make cdc-up` re-send every row in the new form, and a consumer rebuilt from that snapshot's first `r` event (see "Replay") never reads the old ones.
 
 ### `sellers`
 
@@ -140,14 +140,14 @@ These rules are the contract ODP-46 implements and ODP-48 proves under failure. 
 - One partition per table, so the topic's offset order is the source's commit order for that table, `t` events (null key) included. `kafka-init` creates every table topic with one partition; a change to that breaks this rule.
 - Order and compare events by `source.sequence`, read as two integers with a `null` `lastCommitLsn` read as -1. That position increases along each topic.
 - Not by `source.lsn`. Seen live on 2026-12-06: transaction T1 updated seller A, T2 updated seller B and committed, then T1 committed. The topic held B's update, then A's, and A's LSN was lower than B's (`test_interleaved_transactions_order_by_sequence_not_lsn`).
-- Snapshot `r` events carry a `null` `lastCommitLsn` and the snapshot's LSN, so they sort before every streamed change. A change that a transaction wrote before the snapshot point and committed after it is streamed with a lower LSN than the snapshot row, and still applies (`test_streamed_change_after_snapshot_applies_even_with_lower_lsn`; not reproduced live).
+- Snapshot `r` events carry a `null` `lastCommitLsn` and the snapshot's LSN, so they sort before every streamed change. A change that a transaction wrote before the snapshot point and committed after it is streamed with a lower LSN than the snapshot row, and still applies (`test_streamed_change_after_snapshot_applies_even_with_lower_lsn`). That case was not reproduced live; what was seen on 2026-12-06 is that the first streamed events after a new snapshot carry a non-null `lastCommitLsn`.
 - No order holds across tables. An `order_items` row can arrive before its `orders` row; a consumer that joins tables does so on its own schedule, not per event.
 
 ### Duplicates
 
-At least once (see [Debezium CDC](debezium-cdc.md#delivery-semantics-up-to-kafka)): after a worker crash, Connect sends again every event after its last offset commit (at most 10 s of events), or the whole snapshot when the crash came before the first commit. The re-sent events are a suffix of the stream with the same positions.
+At least once (see [Debezium CDC](debezium-cdc.md#delivery-semantics-up-to-kafka)): after a worker crash, Connect sends again every event after its last offset commit (at most 10 s of events), or the whole snapshot when the crash came before the first commit. The re-sent events are a suffix of the stream with the same positions. Seen live on 2026-12-06: a `docker kill` of the worker within the 10 s after an insert and an update re-sent both events at new offsets with the same `source.sequence`. That run was a one-off probe; the repeatable test of it is ODP-48's.
 
-Rule: per key, apply an event only when its position is above the last position applied for that key. Equal or lower is a duplicate and is skipped. A consumer keeps that position per key, deleted keys included, so a re-sent `c` cannot bring back a row a later `d` removed.
+Rule: per key, apply an event only when its position is above the last position applied for that key. Equal or lower is a duplicate and is skipped. A consumer keeps that position per key, deleted keys included, so a re-sent `c` cannot bring back a row a later `d` removed. A deleted key's position is needed only while a re-send can still reach it, that is, until the consumer's checkpoint is past the delete; ODP-46 decides how its sink bounds that state.
 
 ### Deletes
 
@@ -163,9 +163,9 @@ Seen live on 2026-12-06: after a reseed, each topic held one `t` followed by one
 
 ### Replay
 
-- The table topics are time-retained, 72 hours (`ODP_KAFKA_RETENTION_HOURS`), `cleanup.policy=delete`, not compacted. Compaction would keep only each key's latest record and drop the intermediate versions that SCD Type 2 history ([ODP-50](https://github.com/FilipeOliveira94/open-data-platform/issues/50)) builds from.
+- The table topics are time-retained, 72 hours (`ODP_KAFKA_RETENTION_HOURS`), `cleanup.policy=delete`, not compacted. `retention.bytes` also caps each topic at 1 GiB, so a burst of changes can shorten the window below 72 hours. Compaction would keep only each key's latest record and drop the intermediate versions that SCD Type 2 history ([ODP-50](https://github.com/FilipeOliveira94/open-data-platform/issues/50)) builds from.
 - A consumer within 72 hours replays from its checkpoint; the duplicate rule makes the replay idempotent.
-- A consumer more than 72 hours behind, a new consumer, or one after a slot was invalidated, starts from a new snapshot: `make cdc-drop`, `make cdc-up`. The snapshot re-sends every current row as `r` with a new, `null`-commit position, which sorts below positions the consumer already applied. So a new snapshot is an operator action that comes with a rebuild: the consumer drops its tables and checkpoint and loads the snapshot from its first `r` event. An `r` event never deletes a row, so a consumer that kept its old state would keep rows deleted while the slot was gone.
+- A consumer more than 72 hours behind, a new consumer, or one after a slot was invalidated, starts from a new snapshot: `make cdc-drop`, `make cdc-up`. The snapshot re-sends every current row as `r` with a new, `null`-commit position, which sorts below positions the consumer already applied. So a new snapshot is an operator action that comes with a rebuild: the consumer drops its tables and checkpoint and loads the snapshot from its first `r` event. An `r` event never deletes a row, so a consumer that kept its old state would keep rows deleted while the slot was gone. The old records stay in the topic until retention removes them, and their positions sort above the new `r` events, so a consumer that read the topic from its start would let them win.
 
 ## Checks
 
