@@ -110,7 +110,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     )
     parser.add_argument("--topic-prefix", default=TOPIC_PREFIX)
     parser.add_argument("--namespace", type=_namespace, default=NAMESPACE)
-    parser.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
+    parser.add_argument("--checkpoint", type=Path, default=None)
     parser.add_argument("--max-offsets-per-trigger", type=_positive, default=10_000)
     modes = parser.add_subparsers(dest="mode", required=True)
     run = modes.add_parser("run")
@@ -124,6 +124,24 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     export.add_argument("--out", type=Path, required=True)
     modes.add_parser("drop-scratch")
     return parser.parse_args(argv)
+
+
+def default_checkpoint(namespace: str) -> Path:
+    """The checkpoint of ``namespace``: each namespace has its own."""
+    if namespace == NAMESPACE:
+        return DEFAULT_CHECKPOINT
+    return DEFAULT_CHECKPOINT.with_name(f"{DEFAULT_CHECKPOINT.name}_{namespace}")
+
+
+def require_checkpoint(namespace: str, checkpoint: Path | None) -> Path:
+    """Refuse the ``stream`` checkpoint for a scratch namespace, and back."""
+    if checkpoint is None:
+        return default_checkpoint(namespace)
+    is_default = checkpoint.resolve() == DEFAULT_CHECKPOINT.resolve()
+    if is_default != (namespace == NAMESPACE):
+        msg = f"--checkpoint {checkpoint} does not belong to namespace {namespace}"
+        raise StreamStateError(msg)
+    return checkpoint
 
 
 def _namespace(value: str) -> str:
@@ -587,6 +605,7 @@ def _batch_ids(directory: Path) -> list[int]:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     try:
+        args.checkpoint = require_checkpoint(args.namespace, args.checkpoint)
         if args.mode in ("run", "drain"):
             return _stream(args)
         if args.mode == "rebuild-start":

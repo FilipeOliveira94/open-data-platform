@@ -271,6 +271,12 @@ def _sequences() -> dict[str, list[KafkaRecord]]:
         sellers.event("c", (50, 50), b),
         sellers.event("u", (60, 60), _seller("s2", "Bauru")),
     ]
+    sellers = Topic("sellers")
+    out["truncate_last_empties_the_table"] = [
+        sellers.event("c", (10, 10), a),
+        sellers.event("c", (11, 11), b),
+        sellers.event("t", (40, 40)),
+    ]
     return out
 
 
@@ -404,6 +410,20 @@ def test_an_undecodable_record_fails_with_its_location_and_no_value() -> None:
     )
     message = _fails(broken)
     assert message.startswith("odp.cdc.olist_synth.sellers partition 0 offset 5:")
+    assert PLANTED not in message
+
+
+def test_a_key_of_the_wrong_type_fails_on_a_tombstone_too() -> None:
+    record = KafkaRecord(
+        "odp.cdc.olist_synth.order_items",
+        0,
+        4,
+        json.dumps({"order_id": "o1", "order_item_id": PLANTED}).encode(),
+        None,
+        KAFKA_TS,
+    )
+    message = _fails(record)
+    assert "order_items.order_item_id: key expected a JSON integer" in message
     assert PLANTED not in message
 
 

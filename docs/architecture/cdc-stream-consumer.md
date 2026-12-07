@@ -55,7 +55,7 @@ Readers:
 
 ## Checkpoint
 
-`/opt/odp/work/checkpoints/cdc_olist_synth` on the `odp_lakehouse_work` volume. It uses a local file system, as in the P11-04 proof (clean stop, replayed commit, SIGKILL), not S3A, whose rename is not atomic.
+`/opt/odp/work/checkpoints/cdc_olist_synth` on the `odp_lakehouse_work` volume. A scratch namespace `stream_<suffix>` gets `cdc_olist_synth_stream_<suffix>`, and the job refuses a `--checkpoint` that belongs to another namespace. It uses a local file system, as in the P11-04 proof (clean stop, replayed commit, SIGKILL), not S3A, whose rename is not atomic.
 
 | Path | Holds |
 | --- | --- |
@@ -141,6 +141,10 @@ The integration test passed on the same stack.
 
 - **State growth:** soft-deleted keys are kept forever. Purging them needs the checkpoint past the delete, which nothing bounds yet.
 - **No table maintenance:** there is no snapshot expiry or compaction for the stream tables, so each micro-batch adds snapshots and small files.
+  - The change log's replay check reads the `odp.cdc.batch` property of its snapshots.
+  - An expiry added later must keep the snapshots of the batches a replay can still reach, or replace the check with a key check on `(rebuild_id, topic, kafka_partition, kafka_offset)`.
+  - Otherwise a replay appends the batch twice, and `status` reports the repeated offsets.
+- **Untested crash points:** a crash between the change-log append, the table `MERGE`s and the floors is covered by the unit tests of the write order and of every write's idempotency, not by a live kill. The kill drills are [ODP-48](https://github.com/FilipeOliveira94/open-data-platform/issues/48).
 - **Batch size:** each micro-batch is collected to the driver, which bounds it by `--max-offsets-per-trigger` and the driver memory (2 GiB by default).
 - **Running it:** the consumer is not scheduled or supervised. It runs while `make cdc-stream ARGS=run` runs.
 - **No exactly-once claim:** end-to-end exactly-once is not claimed. What is shown is that replays and re-sends leave the tables unchanged (ODP-48 tests it under failure, ODP-52 against the source).

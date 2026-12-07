@@ -167,6 +167,18 @@ def test_namespace_must_be_stream() -> None:
             job.parse_args(["--namespace", other, "status"])
 
 
+def test_each_namespace_keeps_its_own_checkpoint(tmp_path: Path) -> None:
+    default = job.DEFAULT_CHECKPOINT
+    assert job.require_checkpoint("stream", None) == default
+    scratch = job.require_checkpoint("stream_t46", None)
+    assert scratch != default and scratch.parent == default.parent
+    assert job.require_checkpoint("stream_t46", tmp_path / "cp") == tmp_path / "cp"
+    with pytest.raises(job.StreamStateError):
+        job.require_checkpoint("stream_t46", default)
+    with pytest.raises(job.StreamStateError):
+        job.require_checkpoint("stream", tmp_path / "cp")
+
+
 def test_rebuild_ids_are_checked_before_they_reach_sql() -> None:
     rebuild_id = job.new_rebuild_id(NOW)
     assert job.require_rebuild_id(rebuild_id) == rebuild_id

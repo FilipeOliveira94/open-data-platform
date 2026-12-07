@@ -163,8 +163,18 @@ def decode(table: str, key: bytes | None, value: bytes | None) -> ChangeEvent:
 def check_encoding(
     event: ChangeEvent, contracts: Mapping[str, DataContract]
 ) -> list[str]:
-    """Problems with ``event``'s columns against the table contract, by field."""
+    """Problems with ``event``'s columns against the table contract, by field.
+
+    The record key is checked on every keyed event, tombstones and deletes
+    included, so a key of the wrong type never reaches a sink.
+    """
     contract = contracts[event.table]
+    if event.key is not None:
+        fields = {item.name: item for item in contract.fields}
+        for name, value in zip(contract.primary_key, event.key, strict=True):
+            problem = _field_problem(fields[name], value)
+            if problem:
+                return [f"{event.table}.{name}: key {problem}"]
     if event.op == "d":
         # REPLICA IDENTITY DEFAULT: `before` holds the old key; Debezium fills
         # the other columns with placeholders.

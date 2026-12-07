@@ -125,7 +125,25 @@ def _fixture() -> list[tuple[str, bytes | None, bytes | None]]:
         _record("order_items", "t", (100, 100), None),
         _record("order_items", "c", (100, 101), _item(2, "9.99")),
         _record("order_items", "c", (10, 10), _item(1)),
+        # a truncate as the table's last record: the MERGE has no source row
+        _record("orders", "c", (10, 10), _order("o1")),
+        _record("orders", "c", (11, 11), _order("o2")),
+        _record("orders", "t", (100, 102), None),
     ]
+
+
+def _order(order_id: str) -> dict[str, Any]:
+    return {
+        "order_id": order_id,
+        "customer_id": "c1",
+        "order_status": "created",
+        "order_purchase_timestamp": "2026-12-06T09:00:00Z",
+        "order_approved_at": None,
+        "order_delivered_carrier_date": None,
+        "order_delivered_customer_date": None,
+        "order_estimated_delivery_date": "2026-12-20T00:00:00Z",
+        "updated_at": "2026-12-06T09:00:00Z",
+    }
 
 
 def _make(*args: str, namespace: str, prefix: str, checkpoint: str) -> str:
