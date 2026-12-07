@@ -182,6 +182,29 @@ def test_every_contract_table_has_a_data_topic() -> None:
         ), table
 
 
+def test_event_encoding_and_truncate_follow_the_event_schema() -> None:
+    # ODP-45, docs/architecture/cdc-event-schema.md: numeric(12,2) as "12.34"
+    # (the default, precise, writes base64 bytes without the scale), and a
+    # TRUNCATE published as an op "t" event instead of skipped.
+    connector = _connector()
+    assert connector["decimal.handling.mode"] == "string"
+    assert connector["skipped.operations"] == "none"
+    assert "time.precision.mode" not in connector
+    assert "message.key.columns" not in connector
+
+
+def test_table_topics_keep_one_partition_and_time_retention() -> None:
+    # Commit order per table rests on one partition, null-key "t" events
+    # included. Replay is a new snapshot, not compaction (ODP-45).
+    script = _topics_script()
+    for table in ("sellers", "customers", "orders", "order_items"):
+        name = re.escape(f"odp.cdc.olist_synth.{table}")
+        lines = re.findall(rf"^\S+ {name} .*$", script, re.MULTILINE)
+        assert len(lines) == 1, table
+        assert lines[0].startswith("topic "), table
+        assert re.fullmatch(rf"topic {name} 1 \d+", lines[0]), table
+
+
 def test_heartbeat_and_connect_internal_topics_are_created() -> None:
     script = _topics_script()
     assert re.search(r"^topic __debezium-heartbeat\.odp\.cdc 1 ", script, re.MULTILINE)

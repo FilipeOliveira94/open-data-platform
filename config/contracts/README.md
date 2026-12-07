@@ -13,6 +13,8 @@ Path: `config/contracts/{source_id}/{dataset}.yaml`.
 | `ibge_localidades` | `municipios` |
 | `demo_storefront` | `clickstream` |
 
+The `olist_synth_cdc` contracts also fix the columns and encodings of the Debezium change events of those tables: [CDC event schema](../../docs/architecture/cdc-event-schema.md).
+
 BrasilAPI CEP is not a source ([ADR-0021](../../docs/decisions/0021-withdraw-brasilapi-cep.md)).
 
 No Olist rows and no API payloads are stored in this directory.
