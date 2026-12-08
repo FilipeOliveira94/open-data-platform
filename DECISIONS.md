@@ -67,6 +67,7 @@ Short index of architecture choices for the Open Data Platform. **Rationale, alt
 
 | Date | Change |
 | --- | --- |
+| 2026-12-08 | D-027 addendum (Filipe, `docs/BIOGUARDIA.md`): PII protection (ODP-97), snapshot expiry (ODP-60) and the footprint (ODP-58) are deferred for all sources and no longer block BioGuardia Gold. BioGuardia Silver keeps the synthetic identifiers until ODP-97; Gold holds aggregates only, behind a tested Gold boundary ([ADR-0027](docs/decisions/0027-bioguardia-synthetic-sources.md#addendum-2026-12-08-pii-protection-deferred)) |
 | 2026-11-27 | D-029 approved (R1-01, owner decision): the platform is open source only. Phase 7 and P6-03 withdrawn, D-011 superseded, D-001 keeps its Compose half, and the AWS counterparts leave D-002, D-004, D-006, D-009 and D-017 |
 | 2026-11-27 | D-027 and D-028 approved: P11-02 and P11-03 verified (daily drops generated to 2026-12-31 within the 2 GB cap; the stream measured at about 1.02M events per hour across 00:00 UTC) |
 | 2026-11-26 | D-027 and D-028 proposed (P11-01). Waiver approved by Filipe: P11-01 to P11-03 start before Phase 3 closes because they change no platform table, DAG, or contract; P11-04 onward wait for Phase 3 verified. ADR-0008 addendum: the Kafka broker arrives with P11-03 and ADR-0028 governs it |

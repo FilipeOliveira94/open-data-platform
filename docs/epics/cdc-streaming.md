@@ -22,6 +22,9 @@ PostgreSQL row changes reach the lakehouse continuously through logical replicat
   - The change log keeps every event with its `pii` columns, like Bronze.
   - A rebuild starts from the time the old connector was dropped (Kafka `CreateTime`), not from a snapshot marker ([consumer](../architecture/cdc-stream-consumer.md)).
 - 2026-12-02: the live run fixes and redeploys any site page that disagrees with its result (Filipe; it absorbs the retired "Phase 4 documentation and status" issue #53).
+- 2026-12-08 (Filipe): BioGuardia batch Gold became the priority ([`docs/BIOGUARDIA.md`](../BIOGUARDIA.md)). The CDC milestone closed on what ODP-43 to ODP-46 delivered, as v0.2.0 PostgreSQL changes stream into the lakehouse; ODP-47 to ODP-52 and ODP-133 to ODP-135 moved to unscheduled work.
+  - Parked runtime: `make cdc-drop` deletes the connector, its offsets and the replication slot, so no slot holds WAL on the shared server while nothing reads it (a stopped connector keeps its slot until the 1 GB cap invalidates it). The Kafka topics expire after 72 hours; the `stream.*` tables and the change log stay.
+  - Resuming: `make cdc-up`, then `make cdc-stream-rebuild` (a new snapshot), before ODP-134 or any other CDC issue starts.
 
 ## Reports
 

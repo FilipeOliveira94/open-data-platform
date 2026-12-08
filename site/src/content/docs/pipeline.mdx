@@ -1,6 +1,6 @@
 ---
 title: Pipeline
-description: Verified ingestion through Gold, the Airflow schedules, backfills, the quality gate and quarantine; streaming CDC is planned for v0.2.0.
+description: Verified ingestion through Gold, the Airflow schedules, backfills, the quality gate and quarantine; streaming CDC into stream tables was delivered in v0.2.0.
 ---
 
 import DiagramFigure from '../../components/DiagramFigure.astro';
@@ -9,7 +9,7 @@ import qualityDark from '../../../../docs/assets/diagrams/quality-gate-dark.png'
 
 export const repo = 'https://github.com/FilipeOliveira94/open-data-platform/blob/main/';
 
-The batch path is **verified** from ingestion through Gold. Airflow schedules it, with catchup, backfills, a quality gate, and quarantine. Streaming CDC is **planned (v0.2.0)**. The [Architecture](../architecture/) page draws the lakehouse and the DAGs. Domain charts arrive with ODP-78.
+The batch path is **verified** from ingestion through Gold. Airflow schedules it, with catchup, backfills, a quality gate, and quarantine. Streaming CDC was **delivered in v0.2.0** into its own stream tables; no Gold mart reads them yet. The [Architecture](../architecture/) page draws the lakehouse and the DAGs. Domain charts arrive with ODP-78.
 
 ## Sources and raw landing
 
@@ -135,7 +135,7 @@ The failure paths (a missed day, retries, a failed `reconcile_gold`, a killed Si
 
 ## Streaming CDC
 
-Streaming CDC is **planned (v0.2.0)**: PostgreSQL logical replication, Debezium, Kafka, and Spark Structured Streaming ([D-008](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/decisions/0008-streaming-cdc.md) `proposed`). It runs beside the daily and weekly batch and does not replace it ([D-014](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/decisions/0014-batch-vs-streaming-coexistence.md) `proposed`). Capturing hard deletes is its job. No exactly-once claim is made for any path.
+Streaming CDC was **delivered in v0.2.0**: PostgreSQL logical replication, Debezium, Kafka, and a Spark Structured Streaming consumer that applies inserts, updates and deletes to its own stream tables ([D-008](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/decisions/0008-streaming-cdc.md) `proposed`). It runs beside the daily and weekly batch and does not replace it ([D-014](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/decisions/0014-batch-vs-streaming-coexistence.md) `proposed`). Capturing hard deletes is its job. Gold marts over the stream tables (ODP-134) and the CDC live run (ODP-52) are planned without a milestone. No exactly-once claim is made for any path.
 
 ## Limitations
 

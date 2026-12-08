@@ -56,6 +56,16 @@ P11-02 (2026-11-26): 37 ops drops (2026-11-26 to 2026-12-31 plus a version 2 of 
 - A real open dataset with a compatible license is wanted for enrichment.
 - The domain needs binary media (audio, images, rasters), which is a roadmap candidate today.
 
+## Addendum (2026-12-08): PII protection deferred
+
+**Status:** `approved` (Filipe, [`docs/BIOGUARDIA.md`](../BIOGUARDIA.md)). The sources do not change. What changes is when the platform handles the personal-data case the sources plant.
+
+- PII protection ([ODP-97](https://github.com/FilipeOliveira94/open-data-platform/issues/97)), snapshot expiry ([ODP-60](https://github.com/FilipeOliveira94/open-data-platform/issues/60)) and the footprint ([ODP-58](https://github.com/FilipeOliveira94/open-data-platform/issues/58)) are deferred for all sources together. They no longer block BioGuardia Gold.
+- Until ODP-97 ships, BioGuardia Silver holds the synthetic direct identifiers and the free text with planted PII. They cannot be a real person's data (Synthetic data safety in the [domain model](../architecture/bioguardia-domain.md#synthetic-data-safety)), but they are handled as if they were.
+- Gold holds aggregates only. It never selects direct identifiers, free text, reporter coordinates, individual tracks, exact sensitive-species coordinates, camera-trap images with people or `human_voice` detections. A test checks every BioGuardia Gold model (written by ODP-103).
+- Trade-off: Gold ships weeks earlier, and the PII case is demonstrated later as one change for all sources. Until then there are no pseudonyms and no erasure path, and old snapshots keep every value they held.
+- Revisit when real personal data is considered for any source, or when Silver is exposed to a reader outside the platform.
+
 ## Notes
 
 Phone area codes: ANATEL open data [`PGCN.csv`](https://www.anatel.gov.br/dadosabertos/PDA/Codigo_Nacional/PGCN.csv) lists 67 assigned codes (checked 2026-11-26); the generator uses only codes outside that list. IBGE municipality codes come from the IBGE Localidades API (checked 2026-11-26), the same source as P1-08.

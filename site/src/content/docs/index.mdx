@@ -17,9 +17,9 @@ The map above is the target. The table below is what the repository has verified
 | Milestone | Value | Status |
 | --- | --- | --- |
 | v0.1.0 | Batch lakehouse and report site: five sources, Bronze, Silver and Gold on Iceberg, Airflow schedules, quality gate, CI, this site | Delivered |
-| v0.2.0 | Streaming CDC beside batch: logical replication, Debezium, Kafka, Spark Structured Streaming | Planned |
-| v0.3.0 | Measured, observable platform: logs, metrics, dashboards, lineage, alerts, resource footprint and cost to run | Planned |
-| v0.4.0 | BioGuardia feeds in Silver: the daily exports and the telemetry stream in Bronze and Silver | Planned |
+| v0.2.0 | PostgreSQL changes stream into the lakehouse: logical replication, Debezium, Kafka, and a Spark Structured Streaming consumer writing its own stream tables | Delivered |
+| v0.3.0 | BioGuardia batch Gold: the 23 daily datasets in reconciled Gold marts, with semantic models and a read-only query user for other tools | Planned |
+| v0.4.0 | BioGuardia telemetry in Gold: the telemetry stream through Silver, SCD Type 2 calibration and Gold | Planned |
 
 Each milestone is a set of GitHub issues; work after v0.4.0 has no milestone yet. Open milestones and current state: [`PROJECT_STATUS.md`](https://github.com/FilipeOliveira94/open-data-platform/blob/main/PROJECT_STATUS.md); each issue's attributes: [`ROADMAP.md`](https://github.com/FilipeOliveira94/open-data-platform/blob/main/ROADMAP.md).
 
@@ -35,4 +35,4 @@ On 2026-12-04 a rebuild from empty volumes loaded 1,565,634 Bronze rows, built 5
 - **Scheduled batch.** Airflow runs a daily extract and a weekly re-extract of late commits, refreshes the API sources, and starts the lakehouse refresh from a raw Asset. A failed layer check blocks the next layer.
 - **CI on every change.** GitHub Actions runs Ruff, the Markdown table check and the unit tests, with no cloud credentials.
 
-Streaming CDC is planned for v0.2.0; observability, lineage and the resource footprint are planned for v0.3.0. The notebooks, dashboards and the figures on this site are planned (ODP-73 to ODP-78).
+Streaming CDC into its own stream tables was delivered in v0.2.0; no Gold mart reads them yet. BioGuardia batch Gold is planned for v0.3.0 and the telemetry stream for v0.4.0; observability, lineage and the resource footprint are planned without a milestone (ODP-54 to ODP-59). The notebooks, dashboards and the figures on this site are planned (ODP-73 to ODP-78).
