@@ -4,7 +4,7 @@ Reads one telemetry topic and appends it to a scratch Iceberg table through
 the JDBC catalog. This is not a pipeline step: ``drop`` removes the table,
 its namespace and the checkpoint after the check (ADR-0028).
 
-Modes, each one ``spark-submit`` through ``run_kafka_probe.sh``:
+Modes, each one ``spark-submit`` through ``run_spark_kafka.sh kafka_probe.py``:
 
 - ``run``: stream with a processing-time trigger, then stop between
   micro-batches after ``--max-seconds``. ``--kill-in-flight`` instead kills

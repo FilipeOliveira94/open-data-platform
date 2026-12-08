@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SPARK = ROOT / "docker" / "spark"
-WRAPPER = SPARK / "run_kafka_probe.sh"
+WRAPPER = SPARK / "run_spark_kafka.sh"
 _KAFKA_PACKAGE = "org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.8"
 _PACKAGE = re.compile(r'packages="(?:\$\{packages\},)?([^"]+)"')
 
@@ -46,12 +46,12 @@ def test_batch_runners_do_not_load_the_kafka_source() -> None:
         assert "spark-sql-kafka" not in (SPARK / name).read_text(encoding="utf-8")
 
 
-def test_wrapper_caps_resources_and_launches_the_probe() -> None:
+def test_wrapper_caps_resources_and_launches_only_the_known_jobs() -> None:
     script = WRAPPER.read_text(encoding="utf-8")
     assert '--master "local[${ODP_SPARK_CORES}]"' in script
     assert '--driver-memory "${ODP_SPARK_DRIVER_MEMORY}"' in script
-    assert "kafka_probe.py" in script
-    assert '"$@"' in script
+    assert "kafka_probe.py | cdc_stream.py) shift ;;" in script
+    assert '"${spark_dir}/${job}" "$@"' in script
     # The driver JVM must not be PID 1, or --kill-in-flight cannot kill it.
     assert "exec /opt/spark/bin/spark-submit" not in script
     assert "/opt/spark/bin/spark-submit" in script
@@ -70,10 +70,24 @@ def test_wrapper_rejects_a_bad_core_count(tmp_path: Path) -> None:
         "TMPDIR": str(tmp_path),
     }
     completed = subprocess.run(
-        ["bash", str(WRAPPER), "check"], env=env, capture_output=True, text=True
+        ["bash", str(WRAPPER), "kafka_probe.py", "check"],
+        env=env,
+        capture_output=True,
+        text=True,
     )
     assert completed.returncode == 1
     assert "ODP_SPARK_CORES must be a positive integer" in completed.stderr
+
+
+def test_wrapper_rejects_an_unknown_job(tmp_path: Path) -> None:
+    completed = subprocess.run(
+        ["bash", str(WRAPPER), "other.py", "run"],
+        env={"PATH": "/usr/bin:/bin", "TMPDIR": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 2
+    assert "usage: run_spark_kafka.sh" in completed.stderr
 
 
 def test_probe_imports_pyspark_only_inside_the_spark_modes() -> None:

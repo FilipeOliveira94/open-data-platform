@@ -133,7 +133,7 @@ The tables keep `REPLICA IDENTITY DEFAULT`. PostgreSQL then logs only the old ke
 
 ## Consumer rules
 
-These rules are the contract ODP-46 implements and ODP-48 proves under failure. `apply_events` is their reference model.
+These rules are the contract ODP-46 implements ([CDC stream consumer](cdc-stream-consumer.md)) and ODP-48 proves under failure. `apply_events` is their reference model.
 
 ### Order
 
@@ -147,7 +147,7 @@ These rules are the contract ODP-46 implements and ODP-48 proves under failure. 
 
 At least once (see [Debezium CDC](debezium-cdc.md#delivery-semantics-up-to-kafka)): after a worker crash, Connect sends again every event after its last offset commit (at most 10 s of events), or the whole snapshot when the crash came before the first commit. The re-sent events are a suffix of the stream with the same positions. Seen live on 2026-12-06: a `docker kill` of the worker within the 10 s after an insert and an update re-sent both events at new offsets with the same `source.sequence`. That run was a one-off probe; the repeatable test of it is ODP-48's.
 
-Rule: per key, apply an event only when its position is above the last position applied for that key. Equal or lower is a duplicate and is skipped. A consumer keeps that position per key, deleted keys included, so a re-sent `c` cannot bring back a row a later `d` removed. A deleted key's position is needed only while a re-send can still reach it, that is, until the consumer's checkpoint is past the delete; ODP-46 decides how its sink bounds that state.
+Rule: per key, apply an event only when its position is above the last position applied for that key. Equal or lower is a duplicate and is skipped. A consumer keeps that position per key, deleted keys included, so a re-sent `c` cannot bring back a row a later `d` removed. A deleted key's position is needed only while a re-send can still reach it, that is, until the consumer's checkpoint is past the delete. ODP-46's sink keeps it as a soft-delete row holding only the key, the position and `_cdc_deleted = true`. That state is not bounded yet; the [CDC stream consumer](cdc-stream-consumer.md#limitations) lists it.
 
 ### Deletes
 
@@ -165,7 +165,7 @@ Seen live on 2026-12-06: after a reseed, each topic held one `t` followed by one
 
 - The table topics are time-retained, 72 hours (`ODP_KAFKA_RETENTION_HOURS`), `cleanup.policy=delete`, not compacted. `retention.bytes` also caps each topic at 1 GiB, so a burst of changes can shorten the window below 72 hours. Compaction would keep only each key's latest record and drop the intermediate versions that SCD Type 2 history ([ODP-50](https://github.com/FilipeOliveira94/open-data-platform/issues/50)) builds from.
 - A consumer within 72 hours replays from its checkpoint; the duplicate rule makes the replay idempotent.
-- A consumer more than 72 hours behind, a new consumer, or one after a slot was invalidated, starts from a new snapshot: `make cdc-drop`, `make cdc-up`. The snapshot re-sends every current row as `r` with a new, `null`-commit position, which sorts below positions the consumer already applied. So a new snapshot is an operator action that comes with a rebuild: the consumer drops its tables and checkpoint and loads the snapshot from its first `r` event. An `r` event never deletes a row, so a consumer that kept its old state would keep rows deleted while the slot was gone. The old records stay in the topic until retention removes them, and their positions sort above the new `r` events, so a consumer that read the topic from its start would let them win.
+- A consumer more than 72 hours behind, a new consumer, or one after a slot was invalidated, starts from a new snapshot: `make cdc-drop`, `make cdc-up`. The snapshot re-sends every current row as `r` with a new, `null`-commit position, which sorts below positions the consumer already applied. So a new snapshot is an operator action that comes with a rebuild: the consumer drops its tables and checkpoint and loads the snapshot from its first `r` event. ODP-46 finds that point by time, not by marker field: `make cdc-stream-rebuild` drops the connector, records the time, then takes the snapshot. The consumer starts each topic at the first record whose Kafka timestamp (`CreateTime`, set when Debezium produces it) is at or after that time ([rebuild](cdc-stream-consumer.md#rebuild)). An `r` event never deletes a row, so a consumer that kept its old state would keep rows deleted while the slot was gone. The old records stay in the topic until retention removes them, and their positions sort above the new `r` events, so a consumer that read the topic from its start would let them win.
 
 ## Checks
 

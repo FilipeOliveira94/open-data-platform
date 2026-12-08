@@ -35,6 +35,9 @@ Value: PostgreSQL inserts, updates and deletes reach the lakehouse continuously,
 | [ODP-50](https://github.com/FilipeOliveira94/open-data-platform/issues/50) | SCD Type 2 history | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Lg/- | Planned |
 | [ODP-51](https://github.com/FilipeOliveira94/open-data-platform/issues/51) | Site update: Phase 4 | report-site | visibility | v0.2.0 Streaming CDC beside batch | Med/- | Sm/- | Planned |
 | [ODP-52](https://github.com/FilipeOliveira94/open-data-platform/issues/52) | CDC live run and consistency check | cdc-streaming | research | v0.2.0 Streaming CDC beside batch | Med/- | Md/- | Planned |
+| [ODP-133](https://github.com/FilipeOliveira94/open-data-platform/issues/133) | Incremental MERGE for incremental_window Silver | lakehouse | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Md/- | Planned |
+| [ODP-134](https://github.com/FilipeOliveira94/open-data-platform/issues/134) | Gold marts over the CDC stream tables | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Md/- | Planned |
+| [ODP-135](https://github.com/FilipeOliveira94/open-data-platform/issues/135) | Race in the interleaved-transactions CDC integration test | cdc-streaming | fix | v0.2.0 Streaming CDC beside batch | Lo/- | Sm/- | Planned |
 
 ## v0.3.0 Measured, observable platform
 
