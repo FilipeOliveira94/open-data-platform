@@ -579,6 +579,10 @@ def test_a_version_2_older_than_the_lookback_is_not_picked_up(
     result = _land(store, export_date=TOO_LATE)
     assert result.landed == (f"{TOO_LATE.isoformat()}-v1",)
     assert not any("-v2/" in k for k in _raw(store))
+    # DAY is the date that has just left the window: its version 2 is logged.
+    assert result.outside_lookback == "2026-12-02-v2"
+    _land(store, version=2, lookback_days=0)
+    assert _land(store, export_date=TOO_LATE).outside_lookback is None
 
 
 def test_an_explicit_version_lands_that_version(store: FakeS3, generated: Path) -> None:

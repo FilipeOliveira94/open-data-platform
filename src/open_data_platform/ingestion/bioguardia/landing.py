@@ -154,6 +154,7 @@ class LandResult:
     landed: tuple[str, ...]
     skipped: tuple[str, ...] = ()
     rejected: tuple[str, ...] = ()
+    outside_lookback: str | None = None
 
 
 def date_prefix(source_id: str, export_date: date) -> str:
@@ -654,9 +655,58 @@ def land(
             export_date=export_date.isoformat(),
             rejected=",".join(rejected),
         )
-    return LandResult(
-        landed=tuple(landed), skipped=tuple(skipped), rejected=tuple(rejected)
+    outside = (
+        _outside_lookback(
+            client,
+            landing_bucket,
+            raw_bucket,
+            source_id,
+            export_date - timedelta(days=lookback_days + 1),
+            by_table,
+            now=now,
+        )
+        if lookback_days > 0
+        else None
     )
+    return LandResult(
+        landed=tuple(landed),
+        skipped=tuple(skipped),
+        rejected=tuple(rejected),
+        outside_lookback=outside,
+    )
+
+
+def _outside_lookback(
+    client: BaseClient,
+    landing_bucket: str,
+    raw_bucket: str,
+    source_id: str,
+    edge: date,
+    contracts: Mapping[str, DataContract],
+    *,
+    now: datetime,
+) -> str | None:
+    """Log a released version above the one in raw for the date that has just
+    left the lookback window; it now needs a manual run."""
+    versions = list_versions(client, landing_bucket, source_id, edge)
+    if max(versions, default=0) < 2:
+        return None
+    try:
+        newest = ready_drop(client, landing_bucket, source_id, edge, contracts, now=now)
+    except DropRejected:
+        newest = None
+    if newest is None or newest.version < 2:
+        return None
+    in_raw = landed_version(client, raw_bucket, source_id, edge, versions)
+    if in_raw is not None and in_raw >= newest.version:
+        return None
+    log_stage(
+        "version_outside_lookback",
+        source_id=source_id,
+        export_date=edge.isoformat(),
+        execution_id=newest.execution_id,
+    )
+    return newest.execution_id
 
 
 def _verify_and_write(
