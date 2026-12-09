@@ -17,12 +17,17 @@ Milestone: [v0.3.0 BioGuardia batch Gold](https://github.com/FilipeOliveira94/op
 | Step | Issue | Work | Needs |
 | --- | --- | --- | --- |
 | 1 | ODP-94 | Contracts and landing ingestion, all 23 daily datasets | - |
-| 2 | ODP-95 | Bronze and Silver for the daily exports | 94 |
-| 3 | ODP-103 | Gold: biodiversity, restoration, operations | 95 |
-| 4 | ODP-101 | Reconciliation of export totals (R1) and fines (R3) | 95 |
-| 5 | ODP-138 | Gold: deforestation alert response time | 95 |
+| 2 | ODP-146 | Devices contract version 2 (`power_source`, before 2026-12-15) | 94 |
+| 2 | ODP-95 | Bronze for the daily exports | 94 |
+| 2 | ODP-133 | Incremental MERGE for `incremental_window` Silver (the pattern ODP-149 reuses) | - |
+| 2 | ODP-148 | Incremental quarantine staging | - |
+| 3 | ODP-149 | Silver for the daily exports | 95, 133, 148 |
+| 3 | ODP-147 | Gold refresh per source | - |
+| 4 | ODP-103 | Gold: biodiversity, restoration, operations | 149, 147 |
+| 5 | ODP-101 | Reconciliation of export totals (R1) and fines (R3) | 149, 103 |
+| 5 | ODP-138 | Gold: deforestation alert response time | 149, 103 |
 
-`governed-metrics-mcp` v0.1 needs steps 1 to 3 and the interfaces ODP-139, ODP-140 and ODP-141 (below). Steps 4 and 5 add to it. ODP-101 and ODP-102 were split into a batch and a stream issue: ODP-101 kept the batch part and ODP-102 the stream part; the new issues are ODP-138 (batch) and ODP-142 (stream).
+ODP-95 was split at planning (Filipe, 2026-12-09): the devices contract change (ODP-146), Bronze (ODP-95) and Silver (ODP-149), with ODP-133 first so the BioGuardia Silver reuses one incremental pattern. `governed-metrics-mcp` v0.1 needs steps 1 to 4 and the interfaces ODP-139, ODP-140 and ODP-141 (below). Step 5 adds to it. ODP-101 and ODP-102 were split into a batch and a stream issue: ODP-101 kept the batch part and ODP-102 the stream part; the new issues are ODP-138 (batch) and ODP-142 (stream).
 
 ### Stage 2: streaming
 
@@ -44,7 +49,7 @@ Milestone: [v0.4.0 BioGuardia telemetry in Gold](https://github.com/FilipeOlivei
 ## Scope rules
 
 - **Deferred, for all sources together:** PII protection (ODP-97), snapshot expiry (ODP-60), footprint (ODP-58). They do not block BioGuardia Gold. `DECISIONS.md`, the epic docs `bioguardia-gold` and `security-privacy`, and the issue dependencies match this since 2026-12-08.
-- **Storage guard:** ODP-95 writes append and change tables incrementally and records storage per layer over five drops. If that storage grows with history rather than with the data, ODP-60 moves ahead of ODP-103.
+- **Storage guard:** ODP-95 records storage per table after every refresh (`lakehouse_state.storage_bytes`); Bronze adds one file per table and drop and reads no history. ODP-149 writes Silver incrementally with merge-on-read and checks that storage over five drops grows with the data, not with history; if it does not, ODP-60 moves ahead of ODP-103.
 - **Gold boundary:** aggregates only. Gold never selects direct identifiers, free text, reporter coordinates, individual tracks, exact sensitive-species coordinates, images with people or `human_voice` detections. A test checks it (ODP-103 writes it; the other Gold issues extend it).
 - Silver holds synthetic identifiers until ODP-97; this is listed under known limits.
 - Pipelines never read the `odp-evaluation` bucket.

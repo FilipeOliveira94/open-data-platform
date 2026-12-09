@@ -432,7 +432,7 @@ Each backfill run emits the `raw_olist_synth_cdc` Asset. `transform_lakehouse` (
 | Start, catchup | `start_date` 2026-11-26 00:00-03:00 (the first export date), `catchup=True`, `max_active_runs=1`, paused at creation |
 | `wait_for_drop` | `PythonSensor` in reschedule mode, poke every 5 minutes, running `landing status`. Done when the date has a complete (`_SUCCESS`), released (`released_at` not after now) drop. Fails without retries once the expected release (02:00 ops, 06:00 finance, local, the next day) is 12 hours past; a catchup run of an old missing date fails on its first poke. The 36-hour sensor `timeout` is a backstop |
 | `land_drop` | `landing land --source S --window-start <interval start>`, 90-minute timeout. Exit 77 (a drop that failed its checks) fails without retries; other failures retry twice |
-| Outlet | `raw_bioguardia_ops` or `raw_bioguardia_finance`. `transform_lakehouse` does not consume them yet (`LANDING_ONLY_RAW_SOURCES`); ODP-95 adds them |
+| Outlet | `raw_bioguardia_ops` or `raw_bioguardia_finance`, which schedule `transform_lakehouse` (ODP-95) |
 | Environment | `ODP_LANDING_BUCKET` and `ODP_BIOGUARDIA_LANDING_WORK_DIR` (`/opt/odp/work/bioguardia-landing`, on the lakehouse work volume) |
 
 What `land_drop` does, in order:
@@ -443,13 +443,55 @@ What `land_drop` does, in order:
 4. Writes each table file byte for byte, its quarantine sidecar and its `_COMPLETE`, then the manifest and the drop's `_COMPLETE`, then the coverage rows (one per table and one for `export_manifest`) in one transaction. If the ledger write fails, the drop's `_COMPLETE` is removed again and the task fails, so the retry lands and records the drop. The keys are in [raw storage layout](raw-storage-layout.md#bioguardia-drops-odp-94).
 5. Checks the previous seven export dates for a released version 2 that is not in raw yet, and lands it the same way. A version 2 that fails its checks is logged (`stage=lookback_rejected`) and leaves the landed version in place; the run still succeeds. A version 2 released later than seven days is not picked up: the date that has just left the window is checked once more, and a released version above the one in raw is logged as `stage=version_outside_lookback`. `landing land --source S --export-date D --export-version 2` lands either by hand, or exits 77.
 
-From export date 2026-12-15 the generator adds `power_source` to `devices` (schema version 2, [ops export](../sources/bioguardia-ops-export.md)). The contract gets that column in ODP-95; until then every ops drop from that date fails its checks and its `ingest_bioguardia_ops` run fails. ODP-95 must merge first, or the generator's `ODP_BIOGUARDIA_SCHEMA_V2_FROM` must move later.
+From export date 2026-12-15 the generator adds `power_source` to `devices` (schema version 2, [ops export](../sources/bioguardia-ops-export.md)). The contract gets that column in ODP-146; until then every ops drop from that date fails its checks and its `ingest_bioguardia_ops` run fails. ODP-146 must merge first, or the generator's `ODP_BIOGUARDIA_SCHEMA_V2_FROM` must move later. Bronze adds the column to the table when the first drop with it arrives (below).
 
 The record classifier keeps key hashes in a SQLite file in the work directory; SQLite's sort for the duplicate check may spill to the system temp directory of the container.
 
 A re-run of a date writes the same keys. A run that failed after its retries (the ledger or MinIO down) leaves its date without a drop marker and the window a gap; clearing the failed run in Airflow lands and records it again. `landing land --export-date D` (with `--export-version N` for one version, `--no-coverage` to leave the ledger alone) runs the same code outside Airflow.
 
 The coverage report reads the BioGuardia sources with `make coverage-report SOURCE=bioguardia_ops` (or `bioguardia_finance`). A window counts as covered when its `export_manifest` row exists, so `canopy_surveys`, which a drop holds only on the first day of a month, is never a gap. A window is due at its expected release plus the 12-hour deadline. A version 2 shows as a re-run of its date, not an overlap.
+
+## BioGuardia Bronze (ODP-95)
+
+The `bronze` step of `transform_lakehouse` promotes landed BioGuardia drops into 25 Bronze tables per refresh run: the 23 tables and one `export_manifest` table per source. The code is `open_data_platform.lakehouse.bronze_drops`, called from `promote_bronze` for every contract of `DROP_SOURCES` (`contracts/model.py`). Silver, quarantine staging, reconciliation and dbt skip these sources while they are in `BRONZE_ONLY_SOURCES`; their Silver is ODP-149.
+
+A drop table file holds up to 19M records, which the P3-13 path (every object parsed in Python memory, then staged as JSONL) cannot carry. Here Python reads only small objects: the listing of the source's `export_manifest` prefix, each new drop's manifest and markers, the first line of each CSV file and the quarantine sidecars. Spark reads the gzip files from `s3a://` itself.
+
+| Rule | Detail |
+| --- | --- |
+| Candidate drops | A drop whose `export_manifest` `_COMPLETE` exists and whose manifest the registry has not recorded for `export_manifest`. Only that prefix is listed whole; a table's prefix is listed only for candidate drops |
+| Order | Every table of a source, then its `export_manifest`. A drop stays a candidate until all its tables are in Bronze; a table execution the registry already holds is not written again |
+| Checks before Spark | The table's prefix holds exactly the manifest's file and a `_COMPLETE` that lists it; the ETag did not change since the listing; the object metadata names the source and execution; a CSV header equals the manifest's columns; the manifest's columns are contract fields and its format is the contract's; a sidecar index is below the manifest's row count. Each failure names the key, never a value |
+| Partitions | `(dt, execution_id)`, `dt` the export date and `execution_id` `<date>-v<N>` ([ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md), amended). Version 1 and version 2 of one date are separate partitions |
+| Write | One `INSERT OVERWRITE ... PARTITION (dt = D, execution_id = X)` per execution, one Iceberg commit each. `--full-rebuild` is one `CREATE OR REPLACE TABLE ... AS SELECT` over every complete drop |
+| Reading | CSV: `multiLine`, `FAILFAST`, the header checked in Python, an empty cell NULL. JSONL: read as text and parsed with `from_json(... MAP<STRING, STRING>)`; a record that is not an object or has a key outside the manifest's columns fails the write (`assert_true`) |
+| `record_index` | `monotonically_increasing_id()` masked to its low 33 bits. A gzip file is one Spark partition, so this is the record's position in the file, as in the sidecar |
+| Quarantine | The sidecar's `record_index -> reasons` goes to a staging JSONL file and is joined by `record_index` into `_quarantine_reasons` |
+| `export_manifest` | One row per table entry of the manifest, with the drop's envelope fields; nested values (`columns`, `control_totals`, `key`, `time_range`) are compact JSON text. Rows go through a staging JSONL file |
+| Schema change | A contract field the table lacks is added with `ALTER TABLE ... ADD COLUMNS` before the insert; older rows read NULL. A file without a contract field writes NULL in it. A table column the contract dropped is written NULL |
+| Row counts | The registry records each execution's manifest `rows` (which the landing checked against the file). The Bronze total-count check compares their sum with the table. `scripts/odp_95_bronze_check.sh` checks every `(table, execution)` against the Bronze `export_manifest` |
+| No values in SQL | Only object paths, column names, partition values and the object's metadata (each checked against its format) are rendered. Reasons and manifest rows reach Spark only as staging files |
+
+A table that was created before this layout (partitioned by `dt` only) fails the incremental write with a message to run `make live-rebuild` once.
+
+Pipeline design checklist:
+
+| Question | BioGuardia Bronze |
+| --- | --- |
+| Change type | Every table is written per execution, whatever its `update_pattern`: Bronze keeps each delivery. Snapshot, change and append semantics, deletes and "version 2 supersedes version 1" are Silver's (ODP-149) |
+| Window and watermark | The window is the drop (export date and version), from the landing. A missed date is a landing gap (coverage report). A late version 2 is a new execution and a new partition |
+| Re-run and backfill | A re-run of a registered drop writes nothing. A retry after a failure rewrites only the unregistered executions, each with `INSERT OVERWRITE` of its own partition, so the same rows replace the same partition. `make live-rebuild` recreates every table from all complete drops |
+| Deletes | Bronze sees a delete only as a `deleted_records` row; nothing is removed from Bronze |
+| What a run reads | The `export_manifest` listing of each source (one object per drop and version), plus the candidate drops' objects. The write reads no existing table data (`table_io`: no scanned files, one added file per execution) |
+| Reader view | Each partition appears in one commit, so a reader never sees half an execution. During a refresh, or after one failed mid-way, a drop can be in some tables and not others; it is complete once its `export_manifest` rows exist, which is what Silver will read |
+| Ownership and concurrency | `transform_lakehouse` (one active run, the `lakehouse_gold` pool) or `make live-bronze`. Staging is under `bronze/_staging/<run_label>/` and is deleted after each dataset's registration |
+| Trigger | The `raw_bioguardia_*` Assets; drops landing close together are batched into one run (`batch_asset_events`) |
+| Failure | A failed Spark write leaves the table at its previous snapshot and the execution unregistered; the next refresh writes it. Raw and markers are never changed |
+| Evidence | The live check in the PR and [the epic doc](../epics/bioguardia-ingest.md): five drops, a version 2 behind a newer date, two defect days, a no-new-raw refresh, a Spark write killed mid-run, parity with the P3-13 parser, and storage |
+
+### Storage per table
+
+`record_storage`, the last task of `transform_lakehouse` (`none_failed`, after `dbt_build`), runs `medallion_build storage`. For every Iceberg table it writes one row to `lakehouse_state.storage_bytes (run_label, namespace, table_name, stored_bytes, stored_objects, live_bytes, data_files, delete_files, total_records, snapshots, recorded_at)`: `stored_bytes` lists every object under the table's location (all snapshots), the other columns come from the current snapshot's summary. With snapshot expiry deferred (ODP-60), `stored_bytes` growing faster than `live_bytes` is what old snapshots cost, and a growing `delete_files` count is the read cost of merge-on-read until compaction. The step never fails a refresh; an error prints its type and records nothing.
 
 ## Lakehouse refresh trigger (P3-13)
 
@@ -462,6 +504,7 @@ Every ingestion DAG emits an Airflow Asset per raw source it lands, on the succe
 | `ingest_ibge_localidades` | `raw_ibge_localidades` |
 | `ingest_demo_storefront` | `raw_demo_storefront` |
 | `ingest_olist_synth_cdc`, `ingest_olist_synth_cdc_daily` | `raw_olist_synth_cdc` |
+| `ingest_bioguardia_ops`, `ingest_bioguardia_finance` | `raw_bioguardia_ops`, `raw_bioguardia_finance` (ODP-95) |
 
 The URI is `odp-raw://{source_id}`. `transform_lakehouse` is scheduled on any of them (`AssetAny`) with `max_active_runs=1`. No DAG uses `TriggerDagRunOperator`. A manual `transform_lakehouse` trigger still works.
 

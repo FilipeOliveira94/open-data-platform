@@ -95,8 +95,15 @@ def table_metadata(
     namespace: str,
     table: str,
 ) -> dict | None:
-    """The current metadata JSON of a catalog table, or ``None`` if absent."""
+    """The current metadata JSON of a catalog table, or ``None`` if absent.
+
+    A catalog that Spark has not used yet has no ``iceberg_tables`` relation;
+    then no table exists.
+    """
     with state_transaction(env, "iceberg catalog") as conn:
+        catalog = conn.execute("SELECT to_regclass('iceberg_tables')").fetchone()
+        if catalog is None or catalog[0] is None:
+            return None
         row = conn.execute(
             "SELECT metadata_location FROM iceberg_tables "
             "WHERE catalog_name = %s AND table_namespace = %s AND table_name = %s",

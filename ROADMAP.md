@@ -27,7 +27,12 @@ Value: the 23 BioGuardia daily datasets reach reconciled Gold marts that `govern
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [ODP-94](https://github.com/FilipeOliveira94/open-data-platform/issues/94) | Contracts and landing ingestion of the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
-| [ODP-95](https://github.com/FilipeOliveira94/open-data-platform/issues/95) | Bronze and Silver for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
+| [ODP-146](https://github.com/FilipeOliveira94/open-data-platform/issues/146) | Devices contract version 2 for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Med/- | Sm/- | Planned |
+| [ODP-95](https://github.com/FilipeOliveira94/open-data-platform/issues/95) | Bronze for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
+| [ODP-133](https://github.com/FilipeOliveira94/open-data-platform/issues/133) | Incremental MERGE for incremental_window Silver | lakehouse | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
+| [ODP-148](https://github.com/FilipeOliveira94/open-data-platform/issues/148) | Incremental quarantine staging | data-quality | optimization | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
+| [ODP-149](https://github.com/FilipeOliveira94/open-data-platform/issues/149) | Silver for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
+| [ODP-147](https://github.com/FilipeOliveira94/open-data-platform/issues/147) | Gold refresh per source | lakehouse | optimization | v0.3.0 BioGuardia batch Gold | Med/- | Md/- | Planned |
 | [ODP-101](https://github.com/FilipeOliveira94/open-data-platform/issues/101) | Reconciliation: export totals (R1) and fines (R3) | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
 | [ODP-103](https://github.com/FilipeOliveira94/open-data-platform/issues/103) | Gold: biodiversity, restoration and operations | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
 | [ODP-138](https://github.com/FilipeOliveira94/open-data-platform/issues/138) | Gold: deforestation alert response time | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
@@ -77,7 +82,6 @@ Unscheduled work, no milestone, by type.
 | [ODP-89](https://github.com/FilipeOliveira94/open-data-platform/issues/89) | Alerts and runbook | data-quality | planned | - | Med/- | Md/- | Planned |
 | [ODP-90](https://github.com/FilipeOliveira94/open-data-platform/issues/90) | Failure scenarios | data-quality | planned | - | Med/- | Md/- | Planned |
 | [ODP-105](https://github.com/FilipeOliveira94/open-data-platform/issues/105) | Orchestration and outage drills | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
-| [ODP-133](https://github.com/FilipeOliveira94/open-data-platform/issues/133) | Incremental MERGE for incremental_window Silver | lakehouse | planned | - | Hi/- | Md/- | Planned |
 | [ODP-134](https://github.com/FilipeOliveira94/open-data-platform/issues/134) | Gold marts over the CDC stream tables | cdc-streaming | planned | - | Hi/- | Md/- | Planned |
 
 ### Optimizations
