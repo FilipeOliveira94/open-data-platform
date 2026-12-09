@@ -69,12 +69,15 @@ if TYPE_CHECKING:
     from botocore.client import BaseClient
 
     from open_data_platform.contracts.model import DataContract
+    from open_data_platform.lakehouse.iceberg_catalog import TableShape
 
 # Run one Spark SQL file and return what it measured; raise when Spark fails.
 # A runner that measures nothing may return ``None``.
 SparkRunner = Callable[[Path], SparkMetrics | None]
 # Identity partition columns of ``bronze.<table>``, or ``None`` when absent.
 PartitionReader = Callable[[str], tuple[str, ...] | None]
+# Columns and partitions of ``bronze.<table>``, or ``None`` when absent.
+ShapeReader = Callable[[str], "TableShape | None"]
 
 COUNTS_FILE = "bronze-source-counts.tsv"
 SILVER_DATASETS_FILE = "silver-datasets.txt"
@@ -110,6 +113,7 @@ def refresh_bronze(
     full_rebuild: bool = False,
     run_log: RunLog | None = None,
     partition_columns: PartitionReader | None = None,
+    table_shape: ShapeReader | None = None,
 ) -> BronzeRefresh:
     """Promote new raw objects, write the changed tables, and register them.
 
@@ -130,6 +134,7 @@ def refresh_bronze(
             registry=registry,
             full_rebuild=full_rebuild,
             work_dir=work,
+            table_shape=table_shape,
         )
     except BronzeError as exc:
         raise RefreshError(f"bronze promotion failed: {exc}") from exc
@@ -171,8 +176,11 @@ def refresh_bronze(
                 )
                 if entry.script is not None:
                     table_rows[entry.name] = total
-            if entry.staging_key is not None:
-                client.delete_object(Bucket=warehouse_bucket, Key=entry.staging_key)
+            for key in (
+                *((entry.staging_key,) if entry.staging_key is not None else ()),
+                *entry.staging_keys,
+            ):
+                client.delete_object(Bucket=warehouse_bucket, Key=key)
             records.append(_record(entry, total))
             if entry.script is not None or entry.objects:
                 runs.append(
@@ -232,7 +240,7 @@ def refresh_silver(
         render_source_scripts,
     )
 
-    pending = registry.pending(SILVER)
+    pending = silver_pending(registry)
     available = silver.selected_entries(source_id=None, datasets=(), all_sources=True)
     guarded = {
         (contract.source_id, contract.dataset)
@@ -318,6 +326,22 @@ def refresh_silver(
 def gold_mark(registry: PromotionRegistry) -> datetime | None:
     """The Gold pending mark, or ``None`` when Gold is up to date."""
     return registry.pending(GOLD).get(GOLD_DATASET)
+
+
+def silver_pending(registry: PromotionRegistry) -> dict[tuple[str, str], datetime]:
+    """Datasets pending for Silver, without those of ``BRONZE_ONLY_SOURCES``.
+
+    Bronze marks every dataset it writes pending for Silver. A Bronze-only
+    dataset keeps that mark until its Silver issue builds it; until then it
+    is not downstream work, so it does not keep a refresh from skipping.
+    """
+    from open_data_platform.contracts.model import BRONZE_ONLY_SOURCES
+
+    return {
+        identity: marked
+        for identity, marked in registry.pending(SILVER).items()
+        if identity[0] not in BRONZE_ONLY_SOURCES
+    }
 
 
 def open_checks_summary(registry: PromotionRegistry) -> tuple[str, ...]:

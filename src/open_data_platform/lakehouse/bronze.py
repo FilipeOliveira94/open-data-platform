@@ -36,7 +36,7 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Protocol
 from botocore.exceptions import ClientError
 
 from open_data_platform.contracts import decimals
-from open_data_platform.contracts.load import load_lakehouse_contracts
+from open_data_platform.contracts.load import load_bronze_contracts
 from open_data_platform.contracts.records import (
     PayloadStructureError,
     load_jsonl_records,
@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     from botocore.client import BaseClient
 
     from open_data_platform.contracts.model import ContractField, DataContract
+    from open_data_platform.lakehouse.iceberg_catalog import TableShape
 
 METADATA_COLUMNS: tuple[str, ...] = (
     "source_id",
@@ -173,6 +174,9 @@ class DatasetPromotion:
     rows_staged: int
     script: str | None
     staging_key: str | None
+    # Further staging objects of the run (a drop dataset's per-execution
+    # sidecar reasons or manifest rows, ODP-95), deleted after registration.
+    staging_keys: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -419,6 +423,7 @@ def promote_bronze(
     registry: RegistryReader | None = None,
     full_rebuild: bool = False,
     work_dir: Path | None = None,
+    table_shape: Callable[[str], TableShape | None] | None = None,
 ) -> BronzePromotion:
     """Stage the new raw objects of each dataset and return the Spark SQL.
 
@@ -428,6 +433,10 @@ def promote_bronze(
     when a dataset has none, so a rebuild never empties a table by accident.
     A parse error fails before that dataset's staging upload, so its Iceberg
     table stays as it was.
+
+    Contracts of a drop source (``bronze_drops``) are read by Spark from the
+    gzip files; ``table_shape`` reads their current Bronze table. They come
+    after the other datasets, each source's ``export_manifest`` last.
     """
     if not contracts:
         msg = "no datasets selected"
@@ -446,13 +455,64 @@ def promote_bronze(
                 registry=registry,
                 full_rebuild=full_rebuild,
                 work_dir=Path(scratch),
+                table_shape=table_shape,
             )
+    from open_data_platform.lakehouse import bronze_drops
+
     staging_dir = work_dir / "bronze-staging"
     staging_dir.mkdir(parents=True, exist_ok=True)
     state = _UploadState(client, warehouse_name)
     datasets: list[DatasetPromotion] = []
     scripts: list[tuple[str, str]] = []
-    for contract in contracts:
+    indexes: dict[str, bronze_drops.DropIndex] = {}
+    ordered = sorted(
+        contracts,
+        key=lambda c: (
+            bronze_drops.is_drop_contract(c),
+            c.source_id if bronze_drops.is_drop_contract(c) else "",
+            c.dataset == bronze_drops.DROP_DATASET,
+        ),
+    )
+    for contract in ordered:
+        if bronze_drops.is_drop_contract(contract):
+            registered = (
+                {}
+                if registry is None
+                else registry.promoted(contract.source_id, contract.dataset)
+            )
+            index = indexes.get(contract.source_id)
+            if index is None:
+                manifests = (
+                    {}
+                    if registry is None
+                    else registry.promoted(
+                        contract.source_id, bronze_drops.DROP_DATASET
+                    )
+                )
+                index = bronze_drops.drop_index(
+                    client,
+                    raw_bucket=raw_name,
+                    source_id=contract.source_id,
+                    registered_manifests=manifests,
+                    full_rebuild=full_rebuild,
+                )
+                indexes[contract.source_id] = index
+            entry, script = bronze_drops.promote_drop_dataset(
+                client,
+                contract,
+                index,
+                registered=registered,
+                warehouse_bucket=warehouse_name,
+                run_label=label,
+                full_rebuild=full_rebuild,
+                staging_dir=staging_dir,
+                upload=state.upload,
+                table_shape=table_shape,
+            )
+            datasets.append(entry)
+            if script is not None:
+                scripts.append(script)
+            continue
         entry, script = _promote_dataset(
             client,
             contract,
@@ -953,7 +1013,7 @@ def _print_count_checks(args: argparse.Namespace, *, live: bool) -> None:
             msg = f"cannot read count file: {args.counts_file}"
             raise BronzeError(msg) from exc
         try:
-            checks = bronze_count_checks(parse_counts(text), load_lakehouse_contracts())
+            checks = bronze_count_checks(parse_counts(text), load_bronze_contracts())
         except ReconciliationError as exc:
             raise BronzeError(str(exc)) from exc
     else:
@@ -1020,7 +1080,7 @@ def _write_dataset_scripts(
 
 
 def _selected_contracts(args: argparse.Namespace) -> tuple[DataContract, ...]:
-    loaded = load_lakehouse_contracts()
+    loaded = load_bronze_contracts()
     index = {(item.source_id, item.dataset): item for item in loaded}
     if args.all:
         return loaded

@@ -63,7 +63,11 @@ TRANSFORM_ORDER = (
     ("silver_checks", "silver-checks"),
     ("stage_quarantine", "stage-quarantine"),
     ("dbt_build", "dbt-build"),
+    ("record_storage", "storage"),
 )
+# Tasks after the first that run past a skipped step (ODP-95 adds the storage
+# leaf, which must not run after a failure so the DAG run still fails).
+NONE_FAILED_TASKS = {"silver", "stage_quarantine", "dbt_build", "record_storage"}
 
 DAILY = "ingest_olist_synth_cdc_daily"
 WEEKLY = "ingest_olist_synth_cdc_weekly"
@@ -156,8 +160,7 @@ def test_transform_runs_bronze_silver_gold_in_order(dagbag) -> None:
             "99",
         ]
         assert task.op_kwargs == {"skip_exit_code": 99}
-        writes = task_id in {"bronze", "silver", "stage_quarantine", "dbt_build"}
-        expected_rule = "none_failed" if writes and previous else "all_success"
+        expected_rule = "none_failed" if task_id in NONE_FAILED_TASKS else "all_success"
         assert task.trigger_rule == expected_rule, task_id
         upstream = set(task.upstream_task_ids)
         assert upstream == (set() if previous is None else {previous})
@@ -576,10 +579,9 @@ RAW_OUTLETS = {
     "ingest_bioguardia_ops": {"bioguardia_ops"},
     "ingest_bioguardia_finance": {"bioguardia_finance"},
 }
+
+
 # Emitted, but transform_lakehouse refreshes them only from ODP-95.
-LANDING_ONLY = {"bioguardia_ops", "bioguardia_finance"}
-
-
 def test_every_ingestion_dag_emits_its_raw_assets(dagbag) -> None:
     for dag_id, sources in RAW_OUTLETS.items():
         dag = dagbag.dags[dag_id]
@@ -596,7 +598,7 @@ def test_transform_is_scheduled_on_any_raw_asset(dagbag) -> None:
     assert dag.timetable.batch_asset_events is True
     condition = dag.timetable.asset_condition
     assert isinstance(condition, AssetAny)
-    emitted = set().union(*RAW_OUTLETS.values()) - LANDING_ONLY
+    emitted = set().union(*RAW_OUTLETS.values())
     assert {asset.uri for asset in condition.objects} == {
         f"odp-raw://{source}/" for source in emitted
     }

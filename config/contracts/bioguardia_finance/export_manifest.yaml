@@ -1,0 +1,136 @@
+# Written by hand (ODP-95): the drop manifest is not a generator table spec.
+contract_version: 1
+source_id: bioguardia_finance
+dataset: export_manifest
+description: "The manifest of each landed drop (`manifest.json` in raw, the export's `_manifest.json` byte for byte): one entry per table with its row count, schema version, SHA-256 and control totals. Bronze keeps one row per table entry, with the drop-level fields on every row. Its `_COMPLETE` marks the whole drop as landed (ODP-94). Reconciliation R1 and the Gold gap rule read it."
+payload_format: json
+grain: "One table entry of one landed drop (export date and version)."
+primary_key:
+  - table
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: table
+    type: string
+    nullable: false
+    classification: internal
+    description: "Table name; unique within one drop."
+  - name: file
+    type: string
+    nullable: false
+    classification: internal
+    description: "File name of the table in the drop."
+  - name: format
+    type: string
+    nullable: false
+    classification: internal
+    description: "csv or jsonl."
+  - name: compression
+    type: string
+    nullable: false
+    classification: internal
+    description: "gzip."
+  - name: change_type
+    type: string
+    nullable: false
+    classification: internal
+    description: "snapshot, change, or append."
+  - name: key
+    type: json
+    nullable: false
+    classification: internal
+    description: "Array of the table's key columns."
+  - name: schema_version
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Schema version of the table in this drop."
+  - name: rows
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Records in the complete file."
+  - name: bytes
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Gzip bytes of the complete file."
+  - name: uncompressed_bytes
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Uncompressed bytes of the complete file."
+  - name: sha256
+    type: string
+    nullable: false
+    classification: internal
+    description: "SHA-256 of the complete gzip file."
+  - name: columns
+    type: json
+    nullable: false
+    classification: internal
+    description: "Array of {name, type} in file order."
+  - name: control_totals
+    type: json
+    nullable: false
+    classification: internal
+    description: "Object of exact decimal sums (as strings) of the money and measure columns."
+  - name: time_range
+    type: json
+    nullable: true
+    classification: internal
+    description: "Range of the table's time column, or null when the table has none."
+  - name: export_date
+    type: date
+    nullable: false
+    classification: internal
+    description: "Drop level: the agency's business day the drop covers."
+  - name: export_version
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Drop level: 1, or 2 for a re-delivery that supersedes version 1."
+  - name: released_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Drop level: release time, with the -03:00 offset."
+  - name: source_system
+    type: string
+    nullable: false
+    classification: internal
+    description: "Drop level: name of the exporting system."
+  - name: timezone
+    type: string
+    nullable: false
+    classification: internal
+    description: "Drop level: offset of every timestamp in the drop."
+  - name: generator_version
+    type: string
+    nullable: false
+    classification: internal
+    description: "Drop level: generator version."
+  - name: seed
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Drop level: world seed."
+  - name: scale
+    type: number
+    nullable: false
+    classification: internal
+    description: "Drop level: entity scale."
+  - name: table_count
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Drop level: tables the drop holds."
+changelog:
+  - version: 1
+    note: "Initial contract (ODP-95). Written by hand from the generator's manifest (simulators/bioguardia/drop.py manifest_document); the drop's source_id is the row's source_id."

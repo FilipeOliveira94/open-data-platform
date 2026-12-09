@@ -62,6 +62,7 @@ STEPS = (
     "dbt-reconcile",
     "dbt-unit",
     "prune-work",
+    "storage",
 )
 
 
@@ -474,11 +475,11 @@ def _bronze_checks(
     opened the check, so a check left open by an earlier run runs again
     without that run's work dir.
     """
-    from open_data_platform.contracts.load import load_lakehouse_contracts
+    from open_data_platform.contracts.load import load_bronze_contracts
     from open_data_platform.lakehouse.promotion_registry import BRONZE
     from open_data_platform.lakehouse.reconciliation import bronze_count_checks
 
-    contracts = load_lakehouse_contracts()
+    contracts = load_bronze_contracts()
     open_checks = registry.open_checks(BRONZE)
     if not open_checks:
         print("bronze checks: no bronze check is open")
@@ -582,7 +583,7 @@ def _run_step(
         ensure_catalog_database(env)
         return True
     if step == "bronze":
-        from open_data_platform.contracts.load import load_lakehouse_contracts
+        from open_data_platform.contracts.load import load_bronze_contracts
         from open_data_platform.object_storage import client_from_env
 
         ensure_catalog_database(env)
@@ -590,7 +591,7 @@ def _run_step(
         client = client_from_env(env)
         result = refresh.refresh_bronze(
             client,
-            contracts=load_lakehouse_contracts(),
+            contracts=load_bronze_contracts(),
             registry=registry,
             run_label=work.name,
             work=work,
@@ -600,15 +601,14 @@ def _run_step(
             full_rebuild=full_rebuild,
             run_log=run_log,
             partition_columns=_bronze_partition_reader(client, env),
+            table_shape=_bronze_shape_reader(client, env),
         )
         if result.wrote:
             return True
         # Nothing new in raw. Later layers or their checks may still be open
         # after a failed run, so the step is skipped only when they are not.
-        from open_data_platform.lakehouse.promotion_registry import SILVER
-
         if (
-            registry.pending(SILVER)
+            refresh.silver_pending(registry)
             or refresh.gold_mark(registry) is not None
             or refresh.open_checks_summary(registry)
         ):
@@ -687,6 +687,11 @@ def _run_step(
         return True
     if step == "prune-work":
         return _prune_work(work, env)
+    if step == "storage":
+        from open_data_platform.lakehouse.storage import record_storage_safely
+        from open_data_platform.object_storage import client_from_env
+
+        return record_storage_safely(client_from_env(env), env, work.name)
     msg = f"unknown step: {step}"
     raise MedallionBuildError(msg)
 
@@ -732,6 +737,23 @@ def _bronze_partition_reader(
     def read(table: str) -> tuple[str, ...] | None:
         try:
             return table_partition_columns(client, env, "bronze", table)  # type: ignore[arg-type]
+        except CatalogMetadataError as exc:
+            raise RefreshError(str(exc)) from exc
+
+    return read
+
+
+def _bronze_shape_reader(client: object, env: Mapping[str, str]) -> Callable:
+    """Read a Bronze table's columns and partitions from the catalog (ODP-95)."""
+    from open_data_platform.lakehouse.iceberg_catalog import (
+        CatalogMetadataError,
+        table_shape,
+    )
+    from open_data_platform.lakehouse.refresh import RefreshError
+
+    def read(table: str):  # noqa: ANN202 - TableShape | None
+        try:
+            return table_shape(client, env, "bronze", table)  # type: ignore[arg-type]
         except CatalogMetadataError as exc:
             raise RefreshError(str(exc)) from exc
 
