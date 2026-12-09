@@ -172,15 +172,18 @@ live-prune-work: ## Delete run scratch folders in odp_lakehouse_work older than 
 	$(COMPOSE) --profile lakehouse run --rm -T --no-deps spark python -m open_data_platform.lakehouse.medallion_build prune-work --run-label $(RUN_LABEL)
 
 # daily or weekly. Exit status 1 when the report finds a gap or an overlap.
+# SOURCE: olist_synth_cdc (daily, weekly), bioguardia_ops or bioguardia_finance
+# (daily, ODP-94).
 FREQUENCY ?= daily
-coverage-report: ## Gap and overlap report of the PostgreSQL extract windows (FREQUENCY=daily|weekly, P3-06)
+SOURCE ?= olist_synth_cdc
+coverage-report: ## Gap and overlap report of the extract windows (SOURCE=…, FREQUENCY=daily|weekly; P3-06, ODP-94)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
 	[ -f .env ] && . ./.env; \
 	set +a; \
 	$(COMPOSE) up -d --wait postgres; \
-	$(COMPOSE) --profile lakehouse run --rm -T --no-deps spark python -m open_data_platform.ingestion.coverage report --frequency $(FREQUENCY)
+	$(COMPOSE) --profile lakehouse run --rm -T --no-deps spark python -m open_data_platform.ingestion.coverage report --source $(SOURCE) --frequency $(FREQUENCY)
 
 # Roles and publication on POSTGRES_DB (ODP-43). Idempotent. The CDC password
 # reaches the container by name (-e), never in argv.

@@ -17,6 +17,8 @@ class FakeS3:
         self.objects: dict[tuple[str, str], dict[str, object]] = {}
         self.reads: list[str] = []
         self.uploads: list[str] = []
+        # (operation, bucket, key or prefix) of every call, in order.
+        self.calls: list[tuple[str, str, str]] = []
 
     def head_bucket(self, *, Bucket: str) -> dict[str, object]:
         if Bucket not in self.buckets:
@@ -36,6 +38,7 @@ class FakeS3:
         if not isinstance(body, bytes):
             msg = "body must be bytes"
             raise AssertionError(msg)
+        self.calls.append(("put_object", bucket, key))
         self.buckets.add(bucket)
         metadata = kwargs.get("Metadata") or {}
         self.objects[(bucket, key)] = {
@@ -44,13 +47,34 @@ class FakeS3:
         }
 
     def delete_object(self, *, Bucket: str, Key: str) -> None:
+        self.calls.append(("delete_object", Bucket, Key))
         self.objects.pop((Bucket, Key), None)
 
-    def upload_file(self, Filename: str, Bucket: str, Key: str) -> None:
+    def upload_file(
+        self,
+        Filename: str,
+        Bucket: str,
+        Key: str,
+        ExtraArgs: dict[str, object] | None = None,
+    ) -> None:
         self.uploads.append(Key)
-        self.put_object(Bucket=Bucket, Key=Key, Body=Path(Filename).read_bytes())
+        self.put_object(
+            Bucket=Bucket,
+            Key=Key,
+            Body=Path(Filename).read_bytes(),
+            **(ExtraArgs or {}),
+        )
+
+    def head_object(self, *, Bucket: str, Key: str) -> dict[str, object]:
+        self.calls.append(("head_object", Bucket, Key))
+        if (Bucket, Key) not in self.objects:
+            raise ClientError(
+                {"Error": {"Code": "404", "Message": "Not Found"}}, "HeadObject"
+            )
+        return {"Metadata": self.objects[(Bucket, Key)]["Metadata"]}
 
     def get_object(self, *, Bucket: str, Key: str) -> dict[str, object]:
+        self.calls.append(("get_object", Bucket, Key))
         if (Bucket, Key) not in self.objects:
             raise ClientError(
                 {"Error": {"Code": "NoSuchKey", "Message": "Not Found"}},
@@ -74,6 +98,7 @@ class FakeS3:
         ContinuationToken: str | None = None,
     ) -> dict[str, object]:
         del ContinuationToken
+        self.calls.append(("list_objects_v2", Bucket, Prefix))
         keys = sorted(
             key
             for bucket, key in self.objects

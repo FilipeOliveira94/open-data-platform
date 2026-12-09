@@ -184,3 +184,34 @@ def test_completion_marker_needs_an_object() -> None:
             ingestion_ts=datetime(2026, 10, 18, tzinfo=UTC),
             object_names=(),
         )
+
+
+def test_partition_date_sets_dt_and_a_path_body_is_uploaded(tmp_path) -> None:
+    """ODP-94: ``dt=`` is the business date; a file goes up in parts."""
+    client = MagicMock()
+    payload = tmp_path / "zones.csv.gz"
+    payload.write_bytes(b"\x1f\x8b gzip bytes")
+    ts = datetime(2026, 12, 9, 23, 30, tzinfo=UTC)
+
+    result = write_raw_object(
+        client,
+        bucket="odp-raw",
+        body=payload,
+        source_id="bioguardia_ops",
+        dataset="zones",
+        execution_id="2026-12-02-v1",
+        object_name="zones.csv.gz",
+        ingestion_ts=ts,
+        content_type="application/gzip",
+        partition_date=datetime(2026, 12, 2).date(),
+    )
+
+    assert result.key == (
+        "raw/bioguardia_ops/zones/dt=2026-12-02/execution_id=2026-12-02-v1/zones.csv.gz"
+    )
+    client.put_object.assert_not_called()
+    call = client.upload_file.call_args.kwargs
+    assert call["Filename"] == str(payload)
+    assert call["Key"] == result.key
+    assert call["ExtraArgs"]["ContentType"] == "application/gzip"
+    assert call["ExtraArgs"]["Metadata"]["execution_id"] == "2026-12-02-v1"
