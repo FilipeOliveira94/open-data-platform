@@ -54,7 +54,7 @@ Milestone: [v0.4.0 BioGuardia telemetry in Gold](https://github.com/FilipeOlivei
 | Interface | Issue | Used by |
 | --- | --- | --- |
 | dbt semantic models and metrics next to the Gold models | ODP-140 | `governed-metrics-mcp` |
-| `manifest.json` and `semantic_manifest.json` published per Gold build | ODP-139 | both |
+| `manifest.json` and `semantic_manifest.json` published per Gold build ([layout](architecture/dbt-artifacts.md)) | ODP-139 | both |
 | Read-only Trino user limited to BioGuardia Gold (Compose Trino has no authentication today) | ODP-141 | `governed-metrics-mcp` |
 | Structured logs, OpenLineage, runbooks | ODP-54, ODP-57, ODP-59 | `pipeline-oncall-agent` |
 

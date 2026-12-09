@@ -51,6 +51,9 @@ x-lakehouse-env: &lakehouse-env
   ODP_SPARK_CORES: ${ODP_SPARK_CORES:-2}
   ODP_SPARK_DRIVER_MEMORY: ${ODP_SPARK_DRIVER_MEMORY:-2g}
   ODP_WORK_RETENTION_DAYS: ${ODP_WORK_RETENTION_DAYS:-7}
+  # dbt manifests published per Gold build (ODP-139).
+  ODP_DBT_ARTIFACTS_BUCKET: ${ODP_DBT_ARTIFACTS_BUCKET:-odp-dbt-artifacts}
+  ODP_DBT_ARTIFACT_KEEP_RUNS: ${ODP_DBT_ARTIFACT_KEEP_RUNS:-30}
   # Total seconds for one Trino check query, nextUri polling included (P3-08).
   ODP_TRINO_QUERY_TIMEOUT: ${ODP_TRINO_QUERY_TIMEOUT:-600}
 
