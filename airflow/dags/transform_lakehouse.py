@@ -50,6 +50,10 @@ steps and dbt.
 run, task log, table, or raw object. It has no upstream or downstream task:
 it runs beside the refresh, so its result never blocks a layer, and a failed
 refresh still fails the DAG run (a leaf task with ``all_done`` would hide it).
+
+``record_storage`` (ODP-95) runs after ``dbt_build`` with ``none_failed`` and
+writes the stored bytes, data files, delete files, and snapshots of every
+Iceberg table to ``lakehouse_state.storage_bytes`` under this run's label.
 """
 
 from __future__ import annotations
@@ -103,20 +107,29 @@ with DAG(
         ["-m", MEDALLION_BUILD, "prune-work", *RUN_LABEL, *SKIP],
         skip_exit_code=SKIP_EXIT_CODE,
     )
-    chain(
-        *(
-            python_task(
-                task_id,
-                ["-m", MEDALLION_BUILD, step, *RUN_LABEL, *SKIP],
-                pool=LAKEHOUSE_GOLD_POOL if writes else None,
-                skip_exit_code=SKIP_EXIT_CODE,
-                # A write step runs after a skipped step; a check step only
-                # after its write step succeeded.
-                trigger_rule="none_failed" if writes and index else None,
-                # A failed check is a data result, not a transient error: it
-                # stays open in the registry and runs on the next refresh.
-                retries=None if writes else 0,
-            )
-            for index, (task_id, step, writes) in enumerate(STEPS)
+    steps = [
+        python_task(
+            task_id,
+            ["-m", MEDALLION_BUILD, step, *RUN_LABEL, *SKIP],
+            pool=LAKEHOUSE_GOLD_POOL if writes else None,
+            skip_exit_code=SKIP_EXIT_CODE,
+            # A write step runs after a skipped step; a check step only
+            # after its write step succeeded.
+            trigger_rule="none_failed" if writes and index else None,
+            # A failed check is a data result, not a transient error: it
+            # stays open in the registry and runs on the next refresh.
+            retries=None if writes else 0,
         )
+        for index, (task_id, step, writes) in enumerate(STEPS)
+    ]
+    chain(*steps)
+    # Storage per table after a refresh that did not fail (ODP-95). The step
+    # never fails; it prints why when it records nothing. ``none_failed``,
+    # not ``all_done``: as the leaf, it decides the run state, and a failed
+    # step must leave it upstream_failed so the DAG run fails.
+    steps[-1] >> python_task(
+        "record_storage",
+        ["-m", MEDALLION_BUILD, "storage", *RUN_LABEL, *SKIP],
+        skip_exit_code=SKIP_EXIT_CODE,
+        trigger_rule="none_failed",
     )

@@ -52,9 +52,9 @@ raw/{source_id}/{dataset}/dt={YYYY-MM-DD}/execution_id={execution_id}/{object_na
 A BioGuardia drop lands differently from the other sources, by decision of Filipe on 2026-12-09:
 
 - `dt=` is the **export date** and `execution_id` is `<export date>-v<export version>`. The same drop always writes the same keys, so a re-run on another day overwrites instead of adding a second complete copy. The ingestion time stays in `_ingestion_ts`.
-- Each table file lands **byte for byte**, still gzip (`compression: gzip` in its contract), so its SHA-256 equals the drop manifest's. Bronze (ODP-95) decompresses it.
+- Each table file lands **byte for byte**, still gzip (`compression: gzip` in its contract), so its SHA-256 equals the drop manifest's. Bronze (ODP-95) reads it with Spark directly from `s3a://` ([BioGuardia Bronze](airflow-local.md#bioguardia-bronze-odp-95)).
 - The drop's `_manifest.json` lands unchanged as `manifest.json` in the sibling dataset `export_manifest`, with the same `dt` and `execution_id`. Its `_COMPLETE` is written **after** every table's marker: a drop counts as landed only when that marker exists. Reconciliation R1 (ODP-101) reads the row counts and control totals from it.
-- A version 2 is a new execution beside version 1, which stays for audit. The highest landed version of a `dt` supersedes the lower ones; ODP-95 applies the rule.
+- A version 2 is a new execution beside version 1, which stays for audit. The highest landed version of a `dt` supersedes the lower ones. Bronze keeps each version as its own `(dt, execution_id)` partition (ODP-95); Silver applies the rule (ODP-149).
 - Nothing lands unless every file of the drop passed its SHA-256, byte and row-count checks ([Local Airflow](airflow-local.md#bioguardia-landing-odp-94)).
 
 `source_id` / `dataset` values above are the writer conventions. Field lists, null rules, and classification live in [`config/contracts/`](../../config/contracts/) ([data contracts](data-contracts.md)).

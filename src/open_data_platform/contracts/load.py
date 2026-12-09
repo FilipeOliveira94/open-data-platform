@@ -13,11 +13,11 @@ from typing import Any
 import yaml
 
 from open_data_platform.contracts.model import (
+    BRONZE_ONLY_SOURCES,
     CLASSIFICATIONS,
     COMPRESSIONS,
     FIELD_TYPES,
     GUARDED_UPDATE_PATTERNS,
-    LANDING_ONLY_SOURCES,
     MAX_DECIMAL_PRECISION,
     ON_INVALID_POLICIES,
     PAYLOAD_FORMATS,
@@ -112,18 +112,25 @@ def load_contracts(directory: Path | None = None) -> tuple[DataContract, ...]:
     return tuple(contracts)
 
 
+def load_bronze_contracts(
+    directory: Path | None = None,
+) -> tuple[DataContract, ...]:
+    """The contracts that Bronze and its count checks cover: every contract."""
+    return load_contracts(directory)
+
+
 def load_lakehouse_contracts(
     directory: Path | None = None,
 ) -> tuple[DataContract, ...]:
-    """The contracts that Bronze, Silver and the reconciliation checks cover.
+    """The contracts that Silver, quarantine staging and reconciliation cover.
 
-    Contracts of ``LANDING_ONLY_SOURCES`` are left out: they land in raw, and
-    their lakehouse issue adds them here.
+    Contracts of ``BRONZE_ONLY_SOURCES`` are left out: they reach Bronze, and
+    their Silver issue adds them here.
     """
     return tuple(
         item
         for item in load_contracts(directory)
-        if item.source_id not in LANDING_ONLY_SOURCES
+        if item.source_id not in BRONZE_ONLY_SOURCES
     )
 
 

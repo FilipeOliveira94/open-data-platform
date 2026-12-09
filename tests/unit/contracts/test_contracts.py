@@ -31,6 +31,8 @@ EXPECTED_DATASETS = {
     ("ibge_localidades", "municipios"),
     ("demo_storefront", "clickstream"),
     *((spec.source, spec.name) for spec in all_tables()),
+    ("bioguardia_ops", "export_manifest"),
+    ("bioguardia_finance", "export_manifest"),
 }
 
 

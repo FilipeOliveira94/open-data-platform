@@ -7,7 +7,7 @@
 | Date decided | 2026-11-23 |
 | Owner | Filipe Oliveira |
 | Index ID | D-026 |
-| Related issues | P3-08, P3-13, P3-14, P5-03 |
+| Related issues | P3-08, P3-13, P3-14, P5-03, ODP-95 (amendment) |
 | Supersedes | — |
 | Superseded by | — |
 
@@ -22,6 +22,8 @@ The refresh also left no queryable record of its own work: step durations, failu
 **Partition spec.** Every Bronze table is `PARTITIONED BY (dt)`, an identity partition on the `dt` column that Bronze already carries: the ingestion date of the raw key (`raw/{source}/{dataset}/dt=…/…`). The incremental `MERGE` adds `target.dt IN (<dt values of the staged objects>)` to its `ON` clause. A raw key contains its `dt`, so the rows a `MERGE` can match, and the old rows of a rewritten key, are always in those partitions. Iceberg prunes the rest. The values are dates parsed from layout keys and checked as ISO dates; no row value enters the statement.
 
 Tables created before P3-08 keep their unpartitioned spec. Before an incremental `MERGE` the Bronze step reads the table's current metadata through the JDBC catalog (`iceberg_tables.metadata_location`) and fails with a message naming `make live-rebuild` when the default spec has no `dt` identity field. The migration is that one documented rebuild, not a silent `ALTER TABLE … ADD PARTITION FIELD`: an added field leaves the old files unpartitioned and still scanned.
+
+**Amendment, export drops (ODP-95, 2026-12-09, Filipe).** The Bronze tables of `DROP_SOURCES` (the BioGuardia exports) are `PARTITIONED BY (dt, execution_id)`, `dt` the export date and `execution_id` `<date>-v<N>`. Each drop execution is written with one `INSERT OVERWRITE ... PARTITION` commit instead of a `MERGE`, so version 1 and version 2 of a date sit in separate partitions, a retry replaces only its own partition, and no write reads existing table data. The "too many partitions" objection below does not hold for these sources: one execution per date and version, at most about two a day. The guard is the same: an incremental write into a table without both partition fields fails with the `make live-rebuild` message. [BioGuardia Bronze](../architecture/airflow-local.md#bioguardia-bronze-odp-95) has the rest.
 
 **Run metadata.** `medallion_build` writes three tables in `lakehouse_state`, next to the promotion registry (`lakehouse/run_log.py`):
 
@@ -50,7 +52,7 @@ The run log is best effort: a write failure prints one line to stderr and does n
 | --- | --- | --- | --- |
 | Identity partition on `dt` (chosen) | The column exists; every `MERGE` match key implies it; one partition per ingestion day | Small files per day until compaction (P5-07) | — |
 | Partition on `days(_ingestion_ts)` | Same grain | The `MERGE` would have to filter on a timestamp range derived from the key; no gain over `dt` | Same pruning with more SQL |
-| Partition on `execution_id` | Matches the unit of promotion | One partition per execution; snapshot sources land many | Too many partitions |
+| Partition on `execution_id` | Matches the unit of promotion | One partition per execution; snapshot sources land many | Too many partitions (export drops excepted, see the amendment) |
 | `ALTER TABLE … ADD PARTITION FIELD` in place | No rebuild | Old files stay unpartitioned and are still scanned | Does not fix R5 for existing history |
 | Scan counts from the `files` metadata table | No event log | An estimate of what a pruned scan would read, not a measurement | The issue asks for what the `MERGE` scans |
 | Iceberg `LoggingMetricsReporter` for scans | One mechanism | Spark scans never reach it in Iceberg 1.12 (probe 2026-11-23) | Not available |

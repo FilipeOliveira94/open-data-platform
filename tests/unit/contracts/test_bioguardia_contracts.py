@@ -7,10 +7,16 @@ import pytest
 from open_data_platform.contracts.load import (
     contract_from_mapping,
     default_contracts_dir,
+    load_bronze_contracts,
     load_contracts,
     load_lakehouse_contracts,
 )
-from open_data_platform.contracts.model import LANDING_ONLY_SOURCES, ContractError
+from open_data_platform.contracts.model import (
+    BRONZE_ONLY_SOURCES,
+    DROP_SOURCES,
+    ContractError,
+)
+from open_data_platform.ingestion.bioguardia import DROP_DATASET
 from open_data_platform.simulators.bioguardia.catalog import all_tables
 from open_data_platform.simulators.bioguardia.contracts import (
     contract_columns,
@@ -47,7 +53,12 @@ SURROGATE_IDS = {"staff_id", "citizen_id", "reporter_staff_id", "leader_staff_id
 
 
 def _bioguardia():
-    return [c for c in load_contracts() if c.source_id in SOURCES]
+    """The 23 table contracts, without each source's export_manifest."""
+    return [
+        c
+        for c in load_contracts()
+        if c.source_id in SOURCES and c.dataset != DROP_DATASET
+    ]
 
 
 def test_committed_contracts_equal_the_rendered_spec() -> None:
@@ -98,11 +109,30 @@ def test_schema_v2_columns_wait_for_a_new_contract_version() -> None:
     assert "power_source" not in {f.name for f in devices.fields}
 
 
-def test_landing_only_sources_stay_out_of_the_lakehouse() -> None:
-    assert LANDING_ONLY_SOURCES == SOURCES
+def test_bronze_only_sources_reach_bronze_but_not_silver() -> None:
+    assert BRONZE_ONLY_SOURCES == SOURCES
+    assert DROP_SOURCES == SOURCES
+    bronze = {c.source_id for c in load_bronze_contracts()}
     lakehouse = {c.source_id for c in load_lakehouse_contracts()}
+    assert bronze == {c.source_id for c in load_contracts()}
+    assert SOURCES <= bronze
     assert not lakehouse & SOURCES
-    assert lakehouse == {c.source_id for c in load_contracts()} - SOURCES
+    assert lakehouse == bronze - SOURCES
+
+
+def test_each_source_has_an_export_manifest_contract() -> None:
+    manifests = {c.source_id: c for c in load_contracts() if c.dataset == DROP_DATASET}
+    assert set(manifests) == SOURCES
+    for contract in manifests.values():
+        assert contract.payload_format == "json"
+        assert contract.compression is None
+        assert contract.update_pattern == "append_only"
+        assert contract.primary_key == ("table",)
+        assert {"rows", "schema_version", "columns", "control_totals"} <= {
+            f.name for f in contract.fields
+        }
+        # The drop's own source_id is the Bronze row's source_id.
+        assert "source_id" not in {f.name for f in contract.fields}
 
 
 def test_compression_accepts_gzip_only() -> None:

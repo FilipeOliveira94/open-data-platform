@@ -61,7 +61,8 @@ def test_exit_codes_match_the_landing_cli() -> None:
     assert ingest_common.DROP_WAIT_EXIT_CODE == landing.WAIT_EXIT_CODE
     assert ingest_common.DROP_OVERDUE_EXIT_CODE == landing.OVERDUE_EXIT_CODE
     assert ingest_common.DROP_REJECTED_EXIT_CODE == landing.REJECTED_EXIT_CODE
-    assert set(ingest_common.LANDING_ONLY_RAW_SOURCES) == set(bioguardia.SOURCES)
+    assert set(bioguardia.SOURCES) <= set(ingest_common.RAW_SOURCES)
+    assert not hasattr(ingest_common, "LANDING_ONLY_RAW_SOURCES")
 
 
 def test_one_paused_daily_dag_per_source_at_local_midnight(dagbag) -> None:
@@ -162,10 +163,13 @@ def test_land_task_renders_its_window_and_emits_its_raw_asset(dagbag) -> None:
         assert vector[vector.index("--ingestion-ts") + 1] == end.isoformat()
 
 
-def test_the_transform_does_not_consume_bioguardia_yet(dagbag) -> None:
+def test_the_transform_consumes_each_bioguardia_raw_asset(dagbag) -> None:
+    """ODP-95: a landed drop triggers the transform, which promotes it to Bronze."""
     condition = dagbag.dags["transform_lakehouse"].timetable.asset_condition
     uris = {asset.uri for asset in condition.objects}
-    assert not {u for u in uris if "bioguardia" in u}
+    assert {u for u in uris if "bioguardia" in u} == {
+        f"odp-raw://{source}/" for source in bioguardia.SOURCES
+    }
 
 
 def test_poke_maps_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:

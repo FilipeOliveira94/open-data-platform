@@ -750,7 +750,12 @@ def _contracts_for(
     source_id: str, contracts: Sequence[DataContract] | None
 ) -> dict[str, DataContract]:
     loaded = load_contracts() if contracts is None else contracts
-    by_table = {c.dataset: c for c in loaded if c.source_id == source_id}
+    # The manifest's own contract (ODP-95) describes the drop, not a table in it.
+    by_table = {
+        c.dataset: c
+        for c in loaded
+        if c.source_id == source_id and c.dataset != bioguardia.DROP_DATASET
+    }
     if not by_table:
         msg = f"no contracts for source {source_id}"
         raise LandingError(msg)

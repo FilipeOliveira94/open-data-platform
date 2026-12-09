@@ -64,12 +64,10 @@ RAW_SOURCES = (
     "olist_brazilian_ecommerce",
     "olist_marketing_funnel",
     "olist_synth_cdc",
+    # BioGuardia drops (ODP-95): Bronze only until ODP-149 builds Silver.
+    "bioguardia_ops",
+    "bioguardia_finance",
 )
-
-
-# Raw sources that land and emit their Asset, but that ``transform_lakehouse``
-# does not refresh yet: ODP-95 moves the BioGuardia sources to RAW_SOURCES.
-LANDING_ONLY_RAW_SOURCES = ("bioguardia_ops", "bioguardia_finance")
 
 BIOGUARDIA_LANDING = "open_data_platform.ingestion.bioguardia.landing"
 # Exit statuses of the BioGuardia landing CLI; a unit test checks they equal
@@ -81,7 +79,7 @@ DROP_REJECTED_EXIT_CODE = 77
 
 def raw_asset(source_id: str) -> Asset:
     """The Asset that stands for new raw objects of one source."""
-    if source_id not in RAW_SOURCES + LANDING_ONLY_RAW_SOURCES:
+    if source_id not in RAW_SOURCES:
         msg = f"unknown raw source: {source_id}"
         raise ValueError(msg)
     return Asset(name=f"raw_{source_id}", uri=f"odp-raw://{source_id}")

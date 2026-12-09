@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from open_data_platform.lakehouse.promotion_registry import state_transaction
@@ -45,6 +46,38 @@ def identity_partition_columns(metadata: Mapping[str, object]) -> tuple[str, ...
     return ()
 
 
+def current_columns(metadata: Mapping[str, object]) -> tuple[str, ...]:
+    """Column names of the table's current schema, in schema order."""
+    for schema in _list(metadata.get("schemas")):
+        if schema.get("schema-id") == metadata.get("current-schema-id"):
+            return tuple(str(column["name"]) for column in _list(schema.get("fields")))
+    return ()
+
+
+@dataclass(frozen=True, slots=True)
+class TableShape:
+    """Current columns and identity partition columns of one Iceberg table."""
+
+    columns: tuple[str, ...]
+    partition_columns: tuple[str, ...]
+
+
+def table_shape(
+    client: BaseClient,
+    env: Mapping[str, str],
+    namespace: str,
+    table: str,
+) -> TableShape | None:
+    """Columns and identity partitions of a catalog table, or ``None`` if absent."""
+    metadata = table_metadata(client, env, namespace, table)
+    if metadata is None:
+        return None
+    return TableShape(
+        columns=current_columns(metadata),
+        partition_columns=identity_partition_columns(metadata),
+    )
+
+
 def table_partition_columns(
     client: BaseClient,
     env: Mapping[str, str],
@@ -52,7 +85,25 @@ def table_partition_columns(
     table: str,
 ) -> tuple[str, ...] | None:
     """Identity partition columns of a catalog table, or ``None`` if absent."""
+    metadata = table_metadata(client, env, namespace, table)
+    return None if metadata is None else identity_partition_columns(metadata)
+
+
+def table_metadata(
+    client: BaseClient,
+    env: Mapping[str, str],
+    namespace: str,
+    table: str,
+) -> dict | None:
+    """The current metadata JSON of a catalog table, or ``None`` if absent.
+
+    A catalog that Spark has not used yet has no ``iceberg_tables`` relation;
+    then no table exists.
+    """
     with state_transaction(env, "iceberg catalog") as conn:
+        catalog = conn.execute("SELECT to_regclass('iceberg_tables')").fetchone()
+        if catalog is None or catalog[0] is None:
+            return None
         row = conn.execute(
             "SELECT metadata_location FROM iceberg_tables "
             "WHERE catalog_name = %s AND table_namespace = %s AND table_name = %s",
@@ -72,7 +123,10 @@ def table_partition_columns(
     except (OSError, ValueError, KeyError) as exc:
         msg = f"{namespace}.{table}: metadata unreadable ({type(exc).__name__})"
         raise CatalogMetadataError(msg) from exc
-    return identity_partition_columns(metadata)
+    if not isinstance(metadata, dict):
+        msg = f"{namespace}.{table}: metadata is not an object"
+        raise CatalogMetadataError(msg)
+    return metadata
 
 
 def _list(value: object) -> list[dict]:

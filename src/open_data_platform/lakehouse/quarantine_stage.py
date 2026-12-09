@@ -182,9 +182,15 @@ def iter_quarantine_rows(
     ``actions`` maps each dataset to what Silver did with its quarantined
     records; a sidecar of a dataset without a quarantine policy fails.
     """
+    from open_data_platform.contracts.model import BRONZE_ONLY_SOURCES
+
     known = silver_actions() if actions is None else actions
     for key in keys if keys is not None else list_quarantine_keys(client, bucket):
         source_id, dataset = parse_quarantine_key(key)
+        if source_id in BRONZE_ONLY_SOURCES:
+            # Not in Silver yet, so nothing was excluded or flagged there; its
+            # Silver issue (BioGuardia: ODP-149) stages these findings.
+            continue
         action = known.get((source_id, dataset))
         if action is None:
             msg = f"{key}: no quarantine policy for {source_id}.{dataset}"
