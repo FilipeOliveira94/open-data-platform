@@ -245,6 +245,7 @@ class PostgresCoverageLedger:
 
     def __init__(self, env: Mapping[str, str]) -> None:
         self._env = dict(env)
+        self._database_checked = False
         try:
             self._dbname = catalog_db(env)
         except RegistryError as exc:
@@ -255,6 +256,20 @@ class PostgresCoverageLedger:
         import psycopg
 
         env = self._env
+        if not self._database_checked:
+            # A fresh stack has no catalog database until the first medallion
+            # build; a source that lands before any build (BioGuardia until
+            # ODP-95) creates it the same way.
+            from open_data_platform.lakehouse.medallion_build import (
+                ensure_catalog_database,
+            )
+
+            try:
+                ensure_catalog_database(env)
+            except psycopg.Error as exc:
+                msg = "cannot create the coverage ledger database"
+                raise CoverageError(msg) from exc
+            self._database_checked = True
         try:
             conn = psycopg.connect(
                 host=env.get("POSTGRES_HOST", "postgres"),
