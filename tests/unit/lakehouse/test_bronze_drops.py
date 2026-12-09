@@ -301,6 +301,31 @@ def test_each_execution_is_one_partition_overwrite_with_the_manifest_rows(
     )
 
 
+@pytest.mark.parametrize("full_rebuild", [False, True])
+def test_each_partition_is_checked_against_the_manifest_count(
+    raw: FakeS3, tmp_path: Path, full_rebuild: bool
+) -> None:
+    shape = None if full_rebuild else _no_table
+    _entry_, sql, _ = _promote(
+        raw, "incidents", tmp_path, full_rebuild=full_rebuild, shape=shape
+    )
+    assert sql is not None
+    checks = [line for line in sql.splitlines() if "assert_true(COUNT(*) =" in line]
+    assert len(checks) == 3
+    for execution_id, check in zip(EXECUTIONS, checks, strict=True):
+        rows = _entry(raw, execution_id, "incidents")["rows"]
+        assert check.startswith(f"SELECT assert_true(COUNT(*) = {rows}, ")
+        assert (
+            f"WHERE `dt` = '{execution_id[:10]}' AND `execution_id` = '{execution_id}';"
+        ) in check
+    # Each check follows its own write.
+    if not full_rebuild:
+        lines = sql.splitlines()
+        first_insert = next(i for i, x in enumerate(lines) if x.startswith("INSERT"))
+        first_check = next(i for i, x in enumerate(lines) if "assert_true(COUNT" in x)
+        assert first_insert < first_check
+
+
 def test_a_registered_table_execution_is_not_written_again(
     raw: FakeS3, tmp_path: Path
 ) -> None:

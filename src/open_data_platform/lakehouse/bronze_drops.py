@@ -411,7 +411,13 @@ def render_drop_sql(
                 f"LOCATION '{location}'",
                 "TBLPROPERTIES ('format-version' = '2')",
                 f"AS {body};",
+                "",
             ]
+        )
+        lines.extend(
+            line
+            for item in items
+            for line in _count_check(quoted, label_of(contract), item)
         )
     else:
         if shape is None:
@@ -446,10 +452,39 @@ def render_drop_sql(
                     f"SELECT {', '.join(_select_column(c, wanted) for c in targets)}"
                     f" FROM ({select}) execution_rows;",
                     "",
+                    *_count_check(quoted, label_of(contract), item),
                 ]
             )
     lines.append(f"SELECT COUNT(*) AS row_count FROM {quoted};")
     return "\n".join(lines) + "\n"
+
+
+def label_of(contract: DataContract) -> str:
+    return f"{contract.source_id}.{contract.dataset}"
+
+
+def _count_check(
+    quoted: str, label: str, item: _Execution | _ManifestRows
+) -> list[str]:
+    """Fail the script when a written partition's rows differ from the manifest.
+
+    The registry records the manifest's count, so a short partition would
+    otherwise pass the table-total check when another one is long. The
+    failure leaves the execution unregistered; the retry overwrites the same
+    partition. Only the count and the partition values are rendered.
+    """
+    if isinstance(item.rows, bool) or not isinstance(item.rows, int) or item.rows < 0:
+        msg = f"{label} {item.execution_id}: row count is not a count"
+        raise BronzeError(msg)
+    message = _literal(
+        f"{label} {item.execution_id}: Bronze rows differ from the manifest count"
+    )
+    return [
+        f"SELECT assert_true(COUNT(*) = {item.rows}, {message}) AS rows_match "
+        f"FROM {quoted} WHERE {_ident(PARTITION_COLUMN)} = '{item.dt}' "
+        f"AND {_ident(EXECUTION_COLUMN)} = '{item.execution_id}';",
+        "",
+    ]
 
 
 def _select_column(name: str, wanted: Sequence[str]) -> str:

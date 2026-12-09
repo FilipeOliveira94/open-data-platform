@@ -469,7 +469,7 @@ A drop table file holds up to 19M records, which the P3-13 path (every object pa
 | Quarantine | The sidecar's `record_index -> reasons` goes to a staging JSONL file and is joined by `record_index` into `_quarantine_reasons` |
 | `export_manifest` | One row per table entry of the manifest, with the drop's envelope fields; nested values (`columns`, `control_totals`, `key`, `time_range`) are compact JSON text. Rows go through a staging JSONL file |
 | Schema change | A contract field the table lacks is added with `ALTER TABLE ... ADD COLUMNS` before the insert; older rows read NULL. A file without a contract field writes NULL in it. A table column the contract dropped is written NULL |
-| Row counts | The registry records each execution's manifest `rows` (which the landing checked against the file). The Bronze total-count check compares their sum with the table. `scripts/odp_95_bronze_check.sh` checks every `(table, execution)` against the Bronze `export_manifest` |
+| Row counts | After each partition write, the script asserts (`assert_true`) that the partition holds the manifest's `rows` (which the landing checked against the file); a mismatch fails the write and leaves the execution unregistered. The registry records that count, and the Bronze total-count check compares the sum with the table. `scripts/odp_95_bronze_check.sh` checks every `(table, execution)` against the Bronze `export_manifest` |
 | No values in SQL | Only object paths, column names, partition values and the object's metadata (each checked against its format) are rendered. Reasons and manifest rows reach Spark only as staging files |
 
 A table that was created before this layout (partitioned by `dt` only) fails the incremental write with a message to run `make live-rebuild` once.
@@ -486,7 +486,7 @@ Pipeline design checklist:
 | Reader view | Each partition appears in one commit, so a reader never sees half an execution. During a refresh, or after one failed mid-way, a drop can be in some tables and not others; it is complete once its `export_manifest` rows exist, which is what Silver will read |
 | Ownership and concurrency | `transform_lakehouse` (one active run, the `lakehouse_gold` pool) or `make live-bronze`. Staging is under `bronze/_staging/<run_label>/` and is deleted after each dataset's registration |
 | Trigger | The `raw_bioguardia_*` Assets; drops landing close together are batched into one run (`batch_asset_events`) |
-| Failure | A failed Spark write leaves the table at its previous snapshot and the execution unregistered; the next refresh writes it. Raw and markers are never changed |
+| Failure | A failed Spark write leaves the table at its previous snapshot and the execution unregistered; the next refresh writes it. Raw and markers are never changed. Bronze plans every dataset before Spark runs, as for the other sources, so a drop that fails a planning check (a missing marker, a changed object, a header mismatch) fails the whole `bronze` step and holds back the other sources' refresh until it is fixed. The landing checks make such a drop unlikely; the failure names the key |
 | Evidence | The live check in the PR and [the epic doc](../epics/bioguardia-ingest.md): five drops, a version 2 behind a newer date, two defect days, a no-new-raw refresh, a Spark write killed mid-run, parity with the P3-13 parser, and storage |
 
 ### Storage per table

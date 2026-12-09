@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from open_data_platform.lakehouse.iceberg_catalog import CATALOG_NAME
 from open_data_platform.lakehouse.promotion_registry import SCHEMA, state_transaction
 
 if TYPE_CHECKING:
@@ -125,7 +126,7 @@ def record_storage(
             "SELECT table_namespace, table_name, metadata_location "
             "FROM iceberg_tables WHERE catalog_name = %s "
             "ORDER BY table_namespace, table_name",
-            ("local",),
+            (CATALOG_NAME,),
         ).fetchall()
     measured = list(
         measure_tables(client, [(str(a), str(b), str(c)) for a, b, c in rows])

@@ -92,7 +92,9 @@ def check(client: object, bucket: str, dataset: str, execution_id: str) -> int:
         reasons = parse_quarantine_reasons(
             sidecar["Body"].read(), key=quarantine_key_for(key)
         )
-    except ClientError:
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in {"NoSuchKey", "404"}:
+            raise
         reasons = {}
     names = [f.name for f in contract.fields]
     columns = ", ".join(

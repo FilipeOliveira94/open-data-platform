@@ -19,6 +19,11 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 LABEL="${1:?usage: $0 RUN_LABEL}"
+# The label goes into SQL text and a file path.
+if [[ ! "${LABEL}" =~ ^[A-Za-z0-9_.:+-]+$ ]]; then
+  echo "RUN_LABEL must match ^[A-Za-z0-9_.:+-]+\$" >&2
+  exit 2
+fi
 OUT=".local/odp-95"
 mkdir -p "${OUT}"
 
