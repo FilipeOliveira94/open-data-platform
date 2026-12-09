@@ -438,10 +438,14 @@ Each backfill run emits the `raw_olist_synth_cdc` Asset. `transform_lakehouse` (
 What `land_drop` does, in order:
 
 1. Takes the newest version of the date that is complete and released. A newer version not released yet (written in advance with `--allow-future`) neither lands nor hides the released one.
-2. Checks `_SUCCESS` against the manifest's SHA-256, then the manifest against the path and the contracts. A manifest whose table schema the contract does not know (such as `devices` schema version 2 before ODP-95) fails the drop.
+2. Checks `_SUCCESS` against the manifest's SHA-256, then the manifest against the path and the contracts. The manifest must list every table of the source's contracts (`canopy_surveys` only on the first day of a month). A manifest whose table schema the contract does not know fails the drop.
 3. Streams every file to the work directory and checks its bytes and SHA-256, then counts and classifies its records, streamed. The first failure rejects the drop: nothing is written to raw or the ledger, and the message names the file and the check, never a value.
-4. Writes each table file byte for byte, its quarantine sidecar and its `_COMPLETE`, then the manifest and the drop's `_COMPLETE`, then the coverage rows (one per table and one for `export_manifest`) in one transaction. The keys are in [raw storage layout](raw-storage-layout.md#bioguardia-drops-odp-94).
-5. Checks the previous seven export dates for a released version 2 that is not in raw yet, and lands it the same way. A version 2 released later than that is not picked up; `landing land --source S --export-date D --export-version 2` lands it by hand.
+4. Writes each table file byte for byte, its quarantine sidecar and its `_COMPLETE`, then the manifest and the drop's `_COMPLETE`, then the coverage rows (one per table and one for `export_manifest`) in one transaction. If the ledger write fails, the drop's `_COMPLETE` is removed again and the task fails, so the retry lands and records the drop. The keys are in [raw storage layout](raw-storage-layout.md#bioguardia-drops-odp-94).
+5. Checks the previous seven export dates for a released version 2 that is not in raw yet, and lands it the same way. A version 2 that fails its checks is logged (`stage=lookback_rejected`) and leaves the landed version in place; the run still succeeds. A version 2 released later than seven days is not picked up. `landing land --source S --export-date D --export-version 2` lands either by hand, or exits 77.
+
+From export date 2026-12-15 the generator adds `power_source` to `devices` (schema version 2, [ops export](../sources/bioguardia-ops-export.md)). The contract gets that column in ODP-95; until then every ops drop from that date fails its checks and its `ingest_bioguardia_ops` run fails. ODP-95 must merge first, or the generator's `ODP_BIOGUARDIA_SCHEMA_V2_FROM` must move later.
+
+The record classifier keeps key hashes in a SQLite file in the work directory; SQLite's sort for the duplicate check may spill to the system temp directory of the container.
 
 A re-run of a date writes the same keys. `landing land --export-date D` (with `--export-version N` for one version, `--no-coverage` to leave the ledger alone) runs the same code outside Airflow.
 

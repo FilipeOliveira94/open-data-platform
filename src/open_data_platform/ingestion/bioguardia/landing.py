@@ -153,6 +153,7 @@ class LandResult:
 
     landed: tuple[str, ...]
     skipped: tuple[str, ...] = ()
+    rejected: tuple[str, ...] = ()
 
 
 def date_prefix(source_id: str, export_date: date) -> str:
@@ -251,6 +252,12 @@ def read_drop(
         tables
     ):
         msg = f"{label}: table_count does not match the manifest's tables"
+        raise DropRejected(msg)
+    missing = bioguardia.expected_tables(contracts, export_date) - {
+        table.table for table in tables
+    }
+    if missing:
+        msg = f"{label}: manifest lacks expected tables {','.join(sorted(missing))}"
         raise DropRejected(msg)
     return Drop(
         source_id=source_id,
@@ -500,6 +507,9 @@ def write_drop(
     try:
         coverage.record(records)
     except CoverageError as exc:
+        # The drop marker means "landed and recorded": without it, a retry
+        # (or a later run's lookback) lands the drop again and records it.
+        clear_completion_marker(client, dataset=bioguardia.DROP_DATASET, **common)
         raise LandingError(str(exc)) from exc
     log_stage(
         "coverage_recorded",
@@ -592,34 +602,53 @@ def land(
         airflow_run_id=airflow_run_id,
     )
     skipped: list[str] = []
+    rejected: list[str] = []
     for back in range(1, lookback_days + 1):
         earlier = export_date - timedelta(days=back)
         versions = list_versions(client, landing_bucket, source_id, earlier)
         if max(versions, default=0) < 2:
             continue
-        candidate = ready_drop(
-            client, landing_bucket, source_id, earlier, by_table, now=now
-        )
-        if candidate is None or candidate.version < 2:
+        try:
+            candidate = ready_drop(
+                client, landing_bucket, source_id, earlier, by_table, now=now
+            )
+            if candidate is None or candidate.version < 2:
+                continue
+            in_raw = landed_version(client, raw_bucket, source_id, earlier, versions)
+            if in_raw is not None and in_raw >= candidate.version:
+                skipped.append(candidate.execution_id)
+                continue
+            _verify_and_write(
+                client,
+                landing_bucket,
+                raw_bucket,
+                candidate,
+                by_table,
+                work_root,
+                ingestion_ts=ingestion_ts,
+                coverage=coverage,
+                dag_id=dag_id,
+                airflow_run_id=airflow_run_id,
+            )
+        except DropRejected as exc:
+            # The date's own drop has landed; a bad later version of an
+            # earlier date leaves that date's landed version in place and
+            # must not fail every run of the next week. A manual run with
+            # --export-version lands it after a fix, or fails with exit 77.
+            log_failure(exc)
+            rejected.append(execution_id_of(earlier, max(versions)))
             continue
-        in_raw = landed_version(client, raw_bucket, source_id, earlier, versions)
-        if in_raw is not None and in_raw >= candidate.version:
-            skipped.append(candidate.execution_id)
-            continue
-        _verify_and_write(
-            client,
-            landing_bucket,
-            raw_bucket,
-            candidate,
-            by_table,
-            work_root,
-            ingestion_ts=ingestion_ts,
-            coverage=coverage,
-            dag_id=dag_id,
-            airflow_run_id=airflow_run_id,
-        )
         landed.append(candidate.execution_id)
-    return LandResult(landed=tuple(landed), skipped=tuple(skipped))
+    if rejected:
+        log_stage(
+            "lookback_rejected",
+            source_id=source_id,
+            export_date=export_date.isoformat(),
+            rejected=",".join(rejected),
+        )
+    return LandResult(
+        landed=tuple(landed), skipped=tuple(skipped), rejected=tuple(rejected)
+    )
 
 
 def _verify_and_write(
@@ -941,6 +970,7 @@ def main(argv: list[str] | None = None) -> int:
         export_date=export_date.isoformat(),
         landed=",".join(result.landed),
         already_landed=",".join(result.skipped) or "-",
+        lookback_rejected=",".join(result.rejected) or "-",
     )
     return 0
 

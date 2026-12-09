@@ -7,6 +7,7 @@ so importing them pulls in no storage code.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta, timezone
 
 OPS_SOURCE = "bioguardia_ops"
@@ -29,6 +30,17 @@ LOOKBACK_DAYS = 7
 # The raw dataset that holds each drop's manifest; its ``_COMPLETE`` is
 # written last and marks the whole drop as landed.
 DROP_DATASET = "export_manifest"
+# Tables a drop holds only on the first day of a month; every other table of
+# the source's contracts is in every drop (docs/sources/bioguardia-*.md).
+FIRST_OF_MONTH_TABLES = frozenset({"canopy_surveys"})
+
+
+def expected_tables(contract_tables: Iterable[str], export_date: date) -> set[str]:
+    """The tables the drop of ``export_date`` must list."""
+    tables = set(contract_tables)
+    if export_date.day != 1:
+        tables -= FIRST_OF_MONTH_TABLES
+    return tables
 
 
 def export_window(export_date: date) -> tuple[datetime, datetime]:

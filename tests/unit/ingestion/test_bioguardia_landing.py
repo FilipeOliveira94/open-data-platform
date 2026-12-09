@@ -10,6 +10,7 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +22,7 @@ from open_data_platform.ingestion.coverage import (
     coverage_report,
     report_datasets,
 )
+from open_data_platform.simulators.bioguardia.catalog import all_tables
 from open_data_platform.simulators.bioguardia.drop import (
     DirectoryTarget,
     drop_prefix,
@@ -313,6 +315,38 @@ def test_a_schema_the_contract_does_not_know_fails_the_drop(store: FakeS3) -> No
     _assert_rejected(store, Ledger(), "devices", "schema version 2")
 
 
+def test_a_manifest_without_an_expected_table_fails_the_drop(store: FakeS3) -> None:
+    """A consistent manifest that omits a daily table is not a complete drop."""
+    manifest = _manifest(store)
+    manifest["tables"] = [t for t in manifest["tables"] if t["table"] != "incidents"]
+    manifest["table_count"] = len(manifest["tables"])
+    _put_manifest(store, manifest)
+    success_key = _prefix() + "_SUCCESS"
+    success = json.loads(store.objects[(LANDING, success_key)]["Body"])
+    success["table_count"] = manifest["table_count"]
+    store.objects[(LANDING, success_key)]["Body"] = json.dumps(success).encode()
+    _assert_rejected(store, Ledger(), "lacks expected tables incidents")
+
+
+def test_first_of_month_tables_match_the_generator() -> None:
+    """Only the tables the generator writes on the 1st alone are optional."""
+    second = SimpleNamespace(day=date(2026, 12, 2))
+    first = SimpleNamespace(day=date(2026, 12, 1))
+    optional = {
+        spec.name
+        for spec in all_tables()
+        if not spec.present(second) and spec.present(first)
+    }
+    assert optional == bioguardia.FIRST_OF_MONTH_TABLES
+    names = [spec.name for spec in all_tables() if spec.source == OPS]
+    assert bioguardia.FIRST_OF_MONTH_TABLES <= bioguardia.expected_tables(
+        names, date(2026, 12, 1)
+    )
+    assert not bioguardia.FIRST_OF_MONTH_TABLES & bioguardia.expected_tables(
+        names, date(2026, 12, 2)
+    )
+
+
 def test_a_file_name_outside_the_contract_pattern_is_rejected(store: FakeS3) -> None:
     manifest = _manifest(store)
     manifest["tables"][0]["file"] = "../../other/" + manifest["tables"][0]["file"]
@@ -374,10 +408,71 @@ def test_a_failure_while_writing_leaves_no_drop_marker_and_a_retry_completes(
     assert len(ledger.calls) == 1
 
 
-def test_a_ledger_failure_fails_the_run_after_the_drop_landed(store: FakeS3) -> None:
+def test_a_ledger_failure_fails_the_run_and_clears_the_drop_marker(
+    store: FakeS3,
+) -> None:
     with pytest.raises(landing.LandingError):
         _land(store, Ledger(fail=True), lookback_days=0)
+    assert (RAW, DROP_DIR + "_COMPLETE") not in store.objects
+    ledger = Ledger()
+    _land(store, ledger, lookback_days=0)
     assert (RAW, DROP_DIR + "_COMPLETE") in store.objects
+    assert len(ledger.calls) == 1
+
+
+class _FailsFor(Ledger):
+    """A ledger that is down while it records one execution."""
+
+    def __init__(self, execution_id: str) -> None:
+        super().__init__()
+        self.execution_id = execution_id
+
+    def record(self, records: Sequence[CoverageRecord]) -> None:
+        if any(r.execution_id == self.execution_id for r in records):
+            from open_data_platform.ingestion.coverage import CoverageError
+
+            msg = "ledger down"
+            raise CoverageError(msg)
+        super().record(records)
+
+
+def test_a_ledger_failure_on_a_lookback_version_2_is_recorded_by_the_retry(
+    store: FakeS3, generated: Path
+) -> None:
+    """The retry lands the version 2 again: its marker was cleared."""
+    _land(store, lookback_days=0)
+    _add_version_2(store, generated)
+    with pytest.raises(landing.LandingError):
+        _land(store, _FailsFor("2026-12-02-v2"), export_date=LATER)
+    v2_marker = DROP_DIR.replace("-v1/", "-v2/") + "_COMPLETE"
+    assert (RAW, v2_marker) not in store.objects
+
+    ledger = Ledger()
+    retry = _land(store, ledger, export_date=LATER)
+    assert retry.landed == ("2026-12-06-v1", "2026-12-02-v2")
+    assert (RAW, v2_marker) in store.objects
+    assert {r.execution_id for r in ledger.records} == {
+        "2026-12-06-v1",
+        "2026-12-02-v2",
+    }
+
+
+def test_a_rejected_lookback_version_2_does_not_fail_the_run(
+    store: FakeS3, generated: Path
+) -> None:
+    _land(store, lookback_days=0)
+    _add_version_2(store, generated)
+    success = _prefix(2) + "_SUCCESS"
+    body = json.loads(store.objects[(LANDING, success)]["Body"])
+    body["manifest_sha256"] = "0" * 64
+    store.objects[(LANDING, success)]["Body"] = json.dumps(body).encode()
+
+    result = _land(store, Ledger(), export_date=LATER)
+    assert result.landed == ("2026-12-06-v1",)
+    assert result.rejected == ("2026-12-02-v2",)
+    assert not any("-v2/" in k for k in _raw(store))
+    with pytest.raises(landing.DropRejected):
+        _land(store, version=2, lookback_days=0)
 
 
 def test_rerun_on_another_day_rewrites_the_same_keys(store: FakeS3) -> None:
