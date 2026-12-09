@@ -108,7 +108,7 @@ class FakeS3:
         for key in keys:
             body = self.objects[(Bucket, key)]["Body"]
             assert isinstance(body, bytes)
-            contents.append({"Key": key, "ETag": _etag(body)})
+            contents.append({"Key": key, "ETag": _etag(body), "Size": len(body)})
         return {"Contents": contents, "IsTruncated": False}
 
 

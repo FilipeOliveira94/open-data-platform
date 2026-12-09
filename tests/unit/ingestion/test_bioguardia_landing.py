@@ -263,11 +263,19 @@ def test_a_truncated_file_fails_the_drop_and_lands_nothing(store: FakeS3) -> Non
     body = store.objects[(LANDING, key)]["Body"]
     store.objects[(LANDING, key)]["Body"] = body[: len(body) * 3 // 4]
     _assert_rejected(store, Ledger(), "patrol_track_points.csv.gz", "bytes")
+    _assert_no_file_downloaded(store)
 
 
 def test_a_missing_file_fails_the_drop_and_lands_nothing(store: FakeS3) -> None:
     del store.objects[(LANDING, _table_key(store, "incidents"))]
     _assert_rejected(store, Ledger(), "incidents.csv.gz", "missing")
+    _assert_no_file_downloaded(store)
+
+
+def _assert_no_file_downloaded(store: FakeS3) -> None:
+    """The listing caught the defect: only _SUCCESS and the manifest were read."""
+    reads = [key for op, bucket, key in store.calls if op == "get_object"]
+    assert reads and all(k.endswith(("/_SUCCESS", "/_manifest.json")) for k in reads)
 
 
 def test_a_same_size_corruption_fails_on_the_sha256(store: FakeS3) -> None:

@@ -447,7 +447,7 @@ From export date 2026-12-15 the generator adds `power_source` to `devices` (sche
 
 The record classifier keeps key hashes in a SQLite file in the work directory; SQLite's sort for the duplicate check may spill to the system temp directory of the container.
 
-A re-run of a date writes the same keys. `landing land --export-date D` (with `--export-version N` for one version, `--no-coverage` to leave the ledger alone) runs the same code outside Airflow.
+A re-run of a date writes the same keys. A run that failed after its retries (the ledger or MinIO down) leaves its date without a drop marker and the window a gap; clearing the failed run in Airflow lands and records it again. `landing land --export-date D` (with `--export-version N` for one version, `--no-coverage` to leave the ledger alone) runs the same code outside Airflow.
 
 The coverage report reads the BioGuardia sources with `make coverage-report SOURCE=bioguardia_ops` (or `bioguardia_finance`). A window counts as covered when its `export_manifest` row exists, so `canopy_surveys`, which a drop holds only on the first day of a month, is never a gap. A window is due at its expected release plus the 12-hour deadline. A version 2 shows as a re-run of its date, not an overlap.
 

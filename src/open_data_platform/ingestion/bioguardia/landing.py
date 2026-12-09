@@ -194,6 +194,16 @@ def list_versions(
     prefix = date_prefix(source_id, export_date)
     pattern = re.compile(re.escape(prefix) + r"export_version=([1-9][0-9]*)/_SUCCESS\Z")
     versions: set[int] = set()
+    for key in _list_sizes(client, bucket, prefix):
+        match = pattern.match(key)
+        if match:
+            versions.add(int(match.group(1)))
+    return tuple(sorted(versions))
+
+
+def _list_sizes(client: BaseClient, bucket: str, prefix: str) -> dict[str, int]:
+    """Every key under ``prefix`` with its size in bytes."""
+    sizes: dict[str, int] = {}
     token: str | None = None
     while True:
         kwargs: dict[str, object] = {"Bucket": bucket, "Prefix": prefix}
@@ -201,15 +211,13 @@ def list_versions(
             kwargs["ContinuationToken"] = token
         response = client.list_objects_v2(**kwargs)
         for item in response.get("Contents", []) or []:
-            match = pattern.match(str(item["Key"]))
-            if match:
-                versions.add(int(match.group(1)))
+            sizes[str(item["Key"])] = int(item.get("Size", -1))
         if not response.get("IsTruncated"):
             break
         token = str(response.get("NextContinuationToken") or "")
         if not token:
             break
-    return tuple(sorted(versions))
+    return sizes
 
 
 def read_drop(
@@ -338,7 +346,12 @@ def verify_drop(
     Each file is streamed to ``work_dir`` while its SHA-256 and bytes are
     computed; then its records are counted and classified, streamed. Raises
     ``DropRejected`` on the first failure. Nothing is written to raw here.
+    A missing or truncated file is caught from the listing first, before any
+    download.
     """
+    sizes = _list_sizes(client, bucket, drop.prefix)
+    for entry in drop.tables:
+        _check_size(drop, entry, sizes.get(drop.prefix + entry.file))
     verified: list[VerifiedTable] = []
     for entry in drop.tables:
         contract = contracts[entry.table]
@@ -346,12 +359,7 @@ def verify_drop(
         size, digest = _download(
             client, bucket, drop.prefix + entry.file, path, drop, entry
         )
-        if size != entry.bytes:
-            msg = (
-                f"{drop.label}: {entry.file} has {size} bytes, "
-                f"the manifest says {entry.bytes}"
-            )
-            raise DropRejected(msg)
+        _check_size(drop, entry, size)
         if digest != entry.sha256:
             msg = f"{drop.label}: {entry.file} does not match its manifest SHA-256"
             raise DropRejected(msg)
@@ -815,6 +823,18 @@ def _get_bytes(client: BaseClient, bucket: str, key: str, label: str) -> bytes:
             raise DropRejected(msg) from exc
         raise
     return response["Body"].read()
+
+
+def _check_size(drop: Drop, entry: ManifestTable, size: int | None) -> None:
+    if size is None:
+        msg = f"{drop.label}: {entry.file} is listed in the manifest but missing"
+        raise DropRejected(msg)
+    if size != entry.bytes:
+        msg = (
+            f"{drop.label}: {entry.file} has {size} bytes, "
+            f"the manifest says {entry.bytes}"
+        )
+        raise DropRejected(msg)
 
 
 def _download(
