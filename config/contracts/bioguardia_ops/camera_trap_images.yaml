@@ -1,0 +1,68 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: camera_trap_images
+description: "Camera-trap image metadata. About 55% of images are blank and 2% show people, which are personal data and must not reach published outputs. Each drop holds only the new records of the export date."
+payload_format: jsonl
+compression: gzip
+grain: "One camera-trap image with the classifier's detections. JSON Lines; the image itself is not generated."
+primary_key:
+  - image_id
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: image_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Camera id, local capture time, and number."
+  - name: device_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Camera trap."
+  - name: captured_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Capture time."
+  - name: trigger
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: motion, timelapse."
+  - name: is_blank
+    type: boolean
+    nullable: false
+    classification: internal
+    description: "No animal or person found."
+  - name: is_human
+    type: boolean
+    nullable: false
+    classification: pii
+    description: "A person was found."
+  - name: detections
+    type: json
+    nullable: false
+    classification: internal
+    description: "Array of {label: animal or human, species_id (animals), count, confidence (decimal string), bbox [x, y, w, h] as decimal strings}."
+  - name: media_uri
+    type: string
+    nullable: false
+    classification: internal
+    description: "Where the agency's media store would hold the image; not generated."
+  - name: file_bytes
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Size of the image file."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

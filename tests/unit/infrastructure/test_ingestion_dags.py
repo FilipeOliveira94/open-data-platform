@@ -15,6 +15,8 @@ DAG_DIR = ROOT / "airflow" / "dags"
 
 DAG_FILES = {
     ".airflowignore",
+    "ingest_bioguardia_finance.py",
+    "ingest_bioguardia_ops.py",
     "ingest_common.py",
     "ingest_demo_storefront.py",
     "ingest_dummyjson_products.py",

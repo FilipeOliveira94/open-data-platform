@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
 from open_data_platform.contracts.records import classify_records, encode_findings
@@ -49,12 +49,14 @@ def write_quarantine_object(
     object_name: str,
     ingestion_ts: datetime,
     body: bytes | None,
+    partition_date: date | None = None,
 ) -> None:
     """Write the sidecar through ``write_raw_object``, or delete it.
 
     ``body is None`` means this execution had no invalid records. The
     previous sidecar for that identity is removed. A different
-    ``execution_id`` is a different key.
+    ``execution_id`` is a different key. ``partition_date`` is the raw
+    object's ``dt=``, when the source sets it (ODP-94).
     """
     if body is None:
         if ingestion_ts.tzinfo is None:
@@ -66,7 +68,7 @@ def write_quarantine_object(
             dataset=dataset,
             execution_id=execution_id,
             object_name=object_name,
-            ingestion_date=ts_utc.date(),
+            ingestion_date=partition_date or ts_utc.date(),
         )
         client.delete_object(Bucket=bucket, Key=key)
         return
@@ -81,4 +83,5 @@ def write_quarantine_object(
         ingestion_ts=ingestion_ts,
         content_type="application/x-ndjson",
         prefix="quarantine",
+        partition_date=partition_date,
     )

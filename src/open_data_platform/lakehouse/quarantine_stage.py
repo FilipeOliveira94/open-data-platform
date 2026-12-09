@@ -162,11 +162,11 @@ def parse_finding_line(
 
 def silver_actions() -> dict[tuple[str, str], str]:
     """``(source_id, dataset) -> excluded | flagged`` from the shipped contracts."""
-    from open_data_platform.contracts.load import load_contracts
+    from open_data_platform.contracts.load import load_lakehouse_contracts
 
     return {
         (contract.source_id, contract.dataset): SILVER_ACTIONS[contract.on_invalid]
-        for contract in load_contracts()
+        for contract in load_lakehouse_contracts()
         if contract.on_invalid in SILVER_ACTIONS
     }
 

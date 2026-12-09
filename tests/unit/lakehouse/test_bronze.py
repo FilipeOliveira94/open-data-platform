@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fake_s3 import FakeS3 as _Store
 
-from open_data_platform.contracts.load import load_contracts
+from open_data_platform.contracts.load import load_lakehouse_contracts
 from open_data_platform.contracts.model import ContractField, DataContract
 from open_data_platform.lakehouse.bronze import (
     METADATA_COLUMNS,
@@ -113,7 +113,7 @@ def _key(
 
 
 def _loaded() -> dict[tuple[str, str], DataContract]:
-    return {(item.source_id, item.dataset): item for item in load_contracts()}
+    return {(item.source_id, item.dataset): item for item in load_lakehouse_contracts()}
 
 
 def test_bucket_name_rejects_path_characters() -> None:
@@ -123,7 +123,7 @@ def test_bucket_name_rejects_path_characters() -> None:
 
 
 def test_shipped_contracts_keep_primary_keys_and_drop_the_page_array() -> None:
-    loaded = load_contracts()
+    loaded = load_lakehouse_contracts()
     assert len(loaded) == 18
     sql = render_bronze_sql([(item, 1) for item in loaded], "odp-warehouse")
     assert sql.count("CREATE OR REPLACE TABLE bronze.") == 18
@@ -625,7 +625,7 @@ def test_cli_prints_live_and_fixture_checks(
     counts.write_text(
         "\n".join(
             f"{contract.source_id}.{contract.dataset}\t7"
-            for contract in load_contracts()
+            for contract in load_lakehouse_contracts()
         )
         + "\n",
         encoding="utf-8",
@@ -706,7 +706,7 @@ def test_missing_or_unreadable_marker_leaves_the_execution_incomplete(
 def test_rows_carry_the_execution_completion_time() -> None:
     contract = next(
         item
-        for item in load_contracts()
+        for item in load_lakehouse_contracts()
         if (item.source_id, item.dataset) == ("demo_storefront", "clickstream")
     )
     body = b"".join(

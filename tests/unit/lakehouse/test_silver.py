@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from open_data_platform.contracts.load import load_contracts
+from open_data_platform.contracts.load import load_lakehouse_contracts
 from open_data_platform.contracts.model import ContractField
 from open_data_platform.lakehouse.silver.cli import (
     SOURCE_MODULES,
@@ -33,17 +33,17 @@ from open_data_platform.lakehouse.write_mode import WriteMode
 
 
 def _by_identity() -> dict[tuple[str, str], object]:
-    return {(item.source_id, item.dataset): item for item in load_contracts()}
+    return {(item.source_id, item.dataset): item for item in load_lakehouse_contracts()}
 
 
 def test_every_shipped_contract_has_a_silver_policy() -> None:
-    for contract in load_contracts():
+    for contract in load_lakehouse_contracts():
         policy = policy_for(contract)
         assert isinstance(policy, DedupPolicy)
 
 
 def test_source_modules_cover_registered_sources() -> None:
-    sources = {item.source_id for item in load_contracts()}
+    sources = {item.source_id for item in load_lakehouse_contracts()}
     assert set(SOURCE_MODULES) == sources
 
 
@@ -164,7 +164,7 @@ def test_incremental_window_unions_every_window_and_ignores_markers() -> None:
 
 def test_silver_sql_carries_no_row_values() -> None:
     # Statement builders put names in SQL, never values (AGENTS.md §8).
-    for contract in load_contracts():
+    for contract in load_lakehouse_contracts():
         sql = render_silver_sql(contract, "odp-warehouse", policy_for(contract))
         assert "VALUES" not in sql.upper().replace("_VALUES", "")
 
@@ -391,7 +391,9 @@ def test_money_columns_are_decimal_in_silver() -> None:
         ("dummyjson_products", "products"): ("price",),
         ("olist_marketing_funnel", "closed_deals"): ("declared_monthly_revenue",),
     }
-    contracts = {(item.source_id, item.dataset): item for item in load_contracts()}
+    contracts = {
+        (item.source_id, item.dataset): item for item in load_lakehouse_contracts()
+    }
     for identity, names in money.items():
         contract = contracts[identity]
         columns = {

@@ -37,7 +37,10 @@ EXPECTED_DAGS = {
     "reconcile_gold",
     "ingest_olist_synth_cdc_daily",
     "ingest_olist_synth_cdc_weekly",
+    "ingest_bioguardia_ops",
+    "ingest_bioguardia_finance",
 }
+BIOGUARDIA_DAGS = {"ingest_bioguardia_ops", "ingest_bioguardia_finance"}
 
 POOL = "lakehouse_gold"
 POOLED_TASKS = {
@@ -108,15 +111,18 @@ def test_every_dag_imports_without_errors(dagbag) -> None:
 def test_wrapper_tasks_share_the_p3_02_defaults(dagbag) -> None:
     for dag_id in EXPECTED_DAGS - {"platform_health"}:
         dag = dagbag.dags[dag_id]
-        # The daily and weekly extracts catch up missed windows (P3-04, P3-05).
-        assert dag.catchup is (dag_id in {DAILY, WEEKLY})
+        # The daily and weekly extracts and the BioGuardia landing catch up
+        # missed windows (P3-04, P3-05, ODP-94).
+        assert dag.catchup is (dag_id in {DAILY, WEEKLY, *BIOGUARDIA_DAGS})
         for task in dag.tasks:
-            if task.task_id == "settle":
-                continue  # the daily settle-lag sensor (P3-16)
+            if task.task_id in {"settle", "wait_for_drop"}:
+                continue  # sensors (P3-16, ODP-94)
             expected_retries = 0 if task.task_id in CHECK_TASKS else 2
             assert task.retries == expected_retries, (dag_id, task.task_id)
             assert task.retry_delay == timedelta(minutes=2)
-            assert task.execution_timeout == timedelta(minutes=30)
+            # A scale-1 BioGuardia drop is verified and landed in one task.
+            timeout = 90 if task.task_id == "land_drop" else 30
+            assert task.execution_timeout == timedelta(minutes=timeout)
             assert task.python_callable.__name__ == "run_python_args"
 
 
@@ -567,7 +573,11 @@ RAW_OUTLETS = {
     "ingest_olist_synth_cdc": {"olist_synth_cdc"},
     DAILY: {"olist_synth_cdc"},
     WEEKLY: {"olist_synth_cdc"},
+    "ingest_bioguardia_ops": {"bioguardia_ops"},
+    "ingest_bioguardia_finance": {"bioguardia_finance"},
 }
+# Emitted, but transform_lakehouse refreshes them only from ODP-95.
+LANDING_ONLY = {"bioguardia_ops", "bioguardia_finance"}
 
 
 def test_every_ingestion_dag_emits_its_raw_assets(dagbag) -> None:
@@ -586,7 +596,7 @@ def test_transform_is_scheduled_on_any_raw_asset(dagbag) -> None:
     assert dag.timetable.batch_asset_events is True
     condition = dag.timetable.asset_condition
     assert isinstance(condition, AssetAny)
-    emitted = set().union(*RAW_OUTLETS.values())
+    emitted = set().union(*RAW_OUTLETS.values()) - LANDING_ONLY
     assert {asset.uri for asset in condition.objects} == {
         f"odp-raw://{source}/" for source in emitted
     }

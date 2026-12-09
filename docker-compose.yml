@@ -78,6 +78,9 @@ x-airflow-env: &airflow-env
   # Metadata stays on AIRFLOW_DB. The extract uses POSTGRES_DB.
   MINIO_SMOKE_BUCKET: ${MINIO_SMOKE_BUCKET:-odp-smoke}
   AIRFLOW_DB: ${AIRFLOW_DB:-airflow}
+  # BioGuardia landing (ODP-94): reads the drops, stages files on the work volume.
+  ODP_LANDING_BUCKET: ${ODP_LANDING_BUCKET:-odp-landing}
+  ODP_BIOGUARDIA_LANDING_WORK_DIR: /opt/odp/work/bioguardia-landing
   KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
   KAGGLE_USERNAME: ${KAGGLE_USERNAME:-}
   KAGGLE_KEY: ${KAGGLE_KEY:-}

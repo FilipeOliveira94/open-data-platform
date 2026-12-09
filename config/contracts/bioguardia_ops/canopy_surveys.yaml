@@ -1,0 +1,83 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: canopy_surveys
+description: "Canopy structure and biomass estimates from drone LiDAR. Absent from the drop on other days by design. Each drop holds only the new records of the export date."
+payload_format: csv
+compression: gzip
+grain: "One drone LiDAR survey of a zone flown in the previous month; delivered only in the drop of the first day of each month."
+primary_key:
+  - survey_id
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: survey_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Survey identifier: `CNP-`, month flown, and number."
+  - name: zone_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Zone surveyed."
+  - name: reserve_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Reserve."
+  - name: flown_on
+    type: date
+    nullable: false
+    classification: internal
+    description: "Flight date."
+  - name: sensor
+    type: string
+    nullable: false
+    classification: internal
+    description: "LiDAR sensor model."
+  - name: point_density_ppm2
+    type: decimal
+    precision: 6
+    scale: 1
+    nullable: false
+    classification: internal
+    description: "Points per square meter."
+  - name: canopy_height_p50_m
+    type: decimal
+    precision: 5
+    scale: 2
+    nullable: false
+    classification: internal
+    description: "Median canopy height."
+  - name: canopy_height_p95_m
+    type: decimal
+    precision: 5
+    scale: 2
+    nullable: false
+    classification: internal
+    description: "95th percentile canopy height."
+  - name: canopy_cover_pct
+    type: decimal
+    precision: 5
+    scale: 2
+    nullable: false
+    classification: internal
+    description: "Canopy cover."
+  - name: agb_mg_ha
+    type: decimal
+    precision: 7
+    scale: 2
+    nullable: false
+    classification: internal
+    description: "Above-ground biomass estimate, Mg per hectare."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

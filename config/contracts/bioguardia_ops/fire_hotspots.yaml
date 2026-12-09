@@ -1,0 +1,81 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: fire_hotspots
+description: "Satellite fire detections delivered by the agency's satellite processing provider. Volume follows the dry season. Each drop holds only the new records of the export date."
+payload_format: csv
+compression: gzip
+grain: "One thermal anomaly pixel from a satellite overpass. Fires inside reserves appear at the overpasses while they burn; the rest are outside reserves."
+primary_key:
+  - hotspot_id
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: hotspot_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Hotspot identifier: `HS-`, date, and number."
+  - name: satellite
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: SAT-A, SAT-B (fictional sensors)."
+  - name: detected_at
+    type: timestamp
+    nullable: false
+    classification: public
+    description: "Overpass time."
+  - name: lat
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Pixel center latitude."
+  - name: lon
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Pixel center longitude."
+  - name: brightness_k
+    type: decimal
+    precision: 5
+    scale: 1
+    nullable: false
+    classification: public
+    description: "Brightness temperature in kelvin."
+  - name: frp_mw
+    type: decimal
+    precision: 9
+    scale: 2
+    nullable: false
+    classification: public
+    description: "Fire radiative power in megawatts."
+  - name: confidence
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: low, nominal, high."
+  - name: reserve_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Reserve, when the pixel is inside one."
+  - name: zone_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Zone, when the pixel is inside one."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

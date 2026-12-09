@@ -49,41 +49,14 @@ def classify_records(
     field's precision and scale; a ``float`` is a type mismatch, because it
     has already been through binary rounding.
     """
-    pk_names = frozenset(contract.primary_key)
     findings: list[InvalidRecord] = []
     snapshots: list[dict[str, object]] = []
     groups: dict[tuple[object, ...], list[int]] = {}
     for index, record in enumerate(records):
-        if not isinstance(record, Mapping):
-            msg = f"record {index} must be an object"
-            raise PayloadStructureError(msg)
-        snapshot = dict(record)
+        snapshot = record_snapshot(index, record)
         snapshots.append(snapshot)
-        pk_ok = True
-        for field in contract.fields:
-            value = snapshot.get(field.name)
-            missing = field.name not in snapshot or value is None
-            if missing and (not field.nullable or field.name in pk_names):
-                findings.append(
-                    _finding(index, NULL_VIOLATION, field.name, contract, snapshot)
-                )
-                if field.name in pk_names:
-                    pk_ok = False
-                continue
-            if missing:
-                continue
-            if not _matches(field, value):
-                findings.append(
-                    _finding(index, TYPE_MISMATCH, field.name, contract, snapshot)
-                )
-                if field.name in pk_names:
-                    pk_ok = False
-        if contract.primary_key and pk_ok:
-            token = tuple(snapshot[name] for name in contract.primary_key)
-            try:
-                hash(token)
-            except TypeError:
-                continue
+        token = check_record(contract, index, snapshot, findings)
+        if token is not None:
             groups.setdefault(token, []).append(index)
     duplicated = {
         index for indexes in groups.values() if len(indexes) > 1 for index in indexes
@@ -95,6 +68,62 @@ def classify_records(
             _finding(index, DUPLICATE_PRIMARY_KEY, None, contract, snapshot)
         )
     return tuple(findings)
+
+
+def record_snapshot(index: int, record: object) -> dict[str, object]:
+    """A copy of one record; a non-object is a structural error."""
+    if not isinstance(record, Mapping):
+        msg = f"record {index} must be an object"
+        raise PayloadStructureError(msg)
+    return dict(record)
+
+
+def check_record(
+    contract: DataContract,
+    index: int,
+    snapshot: dict[str, object],
+    findings: list[InvalidRecord],
+) -> tuple[object, ...] | None:
+    """Append the null and type findings of one record.
+
+    Returns the primary-key token that the duplicate check groups, or
+    ``None`` when the key is absent, null, mistyped, or unhashable.
+    """
+    pk_names = contract.primary_key
+    pk_ok = True
+    for field in contract.fields:
+        value = snapshot.get(field.name)
+        missing = field.name not in snapshot or value is None
+        if missing and (not field.nullable or field.name in pk_names):
+            findings.append(
+                _finding(index, NULL_VIOLATION, field.name, contract, snapshot)
+            )
+            if field.name in pk_names:
+                pk_ok = False
+            continue
+        if missing:
+            continue
+        if not _matches(field, value):
+            findings.append(
+                _finding(index, TYPE_MISMATCH, field.name, contract, snapshot)
+            )
+            if field.name in pk_names:
+                pk_ok = False
+    if not contract.primary_key or not pk_ok:
+        return None
+    token = tuple(snapshot[name] for name in contract.primary_key)
+    try:
+        hash(token)
+    except TypeError:
+        return None
+    return token
+
+
+def duplicate_finding(
+    index: int, contract: DataContract, snapshot: dict[str, object]
+) -> InvalidRecord:
+    """The finding of one record whose primary key repeats."""
+    return _finding(index, DUPLICATE_PRIMARY_KEY, None, contract, snapshot)
 
 
 def parsed_csv_record(

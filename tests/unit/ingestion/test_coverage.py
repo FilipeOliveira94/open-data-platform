@@ -299,3 +299,36 @@ def test_as_of_must_be_timezone_aware() -> None:
         coverage_report(
             "daily", [], datasets=DATASETS, as_of=datetime(2026, 11, 20), cadence=DAILY
         )
+
+
+def test_the_ledger_creates_a_missing_catalog_database_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fresh stack has no catalog database before the first medallion build."""
+    import psycopg
+
+    from open_data_platform.ingestion.coverage import PostgresCoverageLedger
+    from open_data_platform.lakehouse import medallion_build
+
+    ensured: list[str] = []
+    monkeypatch.setattr(
+        medallion_build,
+        "ensure_catalog_database",
+        lambda env: ensured.append(env["ICEBERG_CATALOG_DB"]),
+    )
+
+    def refuse(**_: object) -> None:
+        raise psycopg.OperationalError("server down")
+
+    monkeypatch.setattr(psycopg, "connect", refuse)
+    env = {
+        "POSTGRES_USER": "odp",
+        "POSTGRES_PASSWORD": "planted-password",
+        "ICEBERG_CATALOG_DB": "iceberg",
+    }
+    ledger = PostgresCoverageLedger(env)
+    for _ in range(2):
+        with pytest.raises(CoverageError) as caught:
+            ledger.record(_daily(0))
+        assert "planted-password" not in str(caught.value)
+    assert ensured == ["iceberg"]

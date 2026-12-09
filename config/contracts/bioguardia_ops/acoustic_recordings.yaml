@@ -1,0 +1,75 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: acoustic_recordings
+description: "Metadata of passive acoustic recordings. Each drop holds only the new records of the export date."
+payload_format: csv
+compression: gzip
+grain: "One 60-second recording, every 5 minutes per active recorder. The audio file itself is not generated."
+primary_key:
+  - recording_id
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: recording_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Recorder id and local start time (yyyymmddHHMM)."
+  - name: device_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Acoustic recorder."
+  - name: started_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Recording start."
+  - name: duration_s
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Length in seconds."
+  - name: sample_rate_hz
+    type: integer
+    nullable: false
+    classification: internal
+    description: "48000 or 32000."
+  - name: audio_format
+    type: string
+    nullable: false
+    classification: internal
+    description: "Always flac."
+  - name: file_bytes
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Size of the audio file."
+  - name: media_uri
+    type: string
+    nullable: false
+    classification: internal
+    description: "Where the agency's media store would hold the file; not generated."
+  - name: battery_pct
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Battery level at the start."
+  - name: enclosure_temp_c
+    type: decimal
+    precision: 4
+    scale: 1
+    nullable: false
+    classification: internal
+    description: "Temperature inside the enclosure."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

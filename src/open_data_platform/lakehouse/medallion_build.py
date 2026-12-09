@@ -470,11 +470,11 @@ def _bronze_checks(
     opened the check, so a check left open by an earlier run runs again
     without that run's work dir.
     """
-    from open_data_platform.contracts.load import load_contracts
+    from open_data_platform.contracts.load import load_lakehouse_contracts
     from open_data_platform.lakehouse.promotion_registry import BRONZE
     from open_data_platform.lakehouse.reconciliation import bronze_count_checks
 
-    contracts = load_contracts()
+    contracts = load_lakehouse_contracts()
     open_checks = registry.open_checks(BRONZE)
     if not open_checks:
         print("bronze checks: no bronze check is open")
@@ -577,7 +577,7 @@ def _run_step(
         ensure_catalog_database(env)
         return True
     if step == "bronze":
-        from open_data_platform.contracts.load import load_contracts
+        from open_data_platform.contracts.load import load_lakehouse_contracts
         from open_data_platform.object_storage import client_from_env
 
         ensure_catalog_database(env)
@@ -585,7 +585,7 @@ def _run_step(
         client = client_from_env(env)
         result = refresh.refresh_bronze(
             client,
-            contracts=load_contracts(),
+            contracts=load_lakehouse_contracts(),
             registry=registry,
             run_label=work.name,
             work=work,

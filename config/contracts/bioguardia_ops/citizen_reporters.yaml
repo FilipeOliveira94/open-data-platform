@@ -1,0 +1,85 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: citizen_reporters
+description: "Community members registered to report fires, logging, and hunting. Each drop holds the full table; a row absent from a drop left it."
+payload_format: csv
+compression: gzip
+grain: "One registered citizen reporter as of the end of the export date. After an erasure takes effect the row stays with its identifiers emptied."
+primary_key:
+  - citizen_id
+update_pattern: snapshot
+volume_guard:
+  min_row_ratio: 0.95
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: citizen_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Reporter identifier, `CIT-` and seven digits."
+  - name: full_name
+    type: string
+    nullable: true
+    classification: pii
+    description: "Generated full name; empty after erasure."
+  - name: cpf
+    type: string
+    nullable: true
+    classification: pii
+    description: "CPF-shaped value with a wrong check digit; optional."
+  - name: email
+    type: string
+    nullable: true
+    classification: pii
+    description: "Address under a reserved `.example` domain; optional."
+  - name: phone
+    type: string
+    nullable: true
+    classification: pii
+    description: "Mobile number with an unassigned area code; optional."
+  - name: municipality_code
+    type: integer
+    nullable: true
+    classification: pii
+    description: "IBGE code of the home municipality."
+  - name: registered_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Registration time."
+  - name: preferred_channel
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: app, hotline, whatsapp, email."
+  - name: consent_research
+    type: boolean
+    nullable: false
+    classification: internal
+    description: "Consent to use reports in research outputs."
+  - name: consent_changed_at
+    type: timestamp
+    nullable: true
+    classification: internal
+    description: "When consent was withdrawn."
+  - name: anonymized_at
+    type: timestamp
+    nullable: true
+    classification: internal
+    description: "When an erasure request took effect."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

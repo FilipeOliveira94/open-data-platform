@@ -1,0 +1,39 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: deleted_records
+description: "Cancelled patrol plans, merged duplicate incidents, and spam reports. A deleted record does not appear in later drops. Each drop holds only the new records of the export date."
+payload_format: csv
+compression: gzip
+grain: "One hard delete in a change table on the export date."
+primary_key:
+  - table_name
+  - record_id
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: table_name
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: patrols, incidents, citizen_reports."
+  - name: record_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Primary key of the deleted record."
+  - name: deleted_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "When it was deleted."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

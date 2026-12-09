@@ -1,0 +1,119 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: incidents
+description: "Incidents reported by patrols, staff, citizens, acoustic sensors, and satellite alerts. Notes are free text and can hold personal data. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
+payload_format: csv
+compression: gzip
+grain: "One field incident in its state at the end of the export date; listed on each date its status changes. A merged duplicate is deleted (see deleted_records)."
+primary_key:
+  - incident_id
+update_pattern: incremental_window
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: incident_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Incident identifier: `INC-`, report date, and number."
+  - name: reserve_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Reserve."
+  - name: zone_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Zone."
+  - name: incident_type
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: illegal_logging, poaching, encroachment, illegal_mining, trash_dumping, invasive_species, road_kill, trap_found, unauthorized_fire, wildfire."
+  - name: severity
+    type: integer
+    nullable: false
+    classification: internal
+    description: "1 (minor) to 5 (critical)."
+  - name: reported_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "When the incident was reported."
+  - name: reported_by_type
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: patrol, staff, citizen, sensor_alert, satellite_alert."
+  - name: reporter_staff_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Staff who reported it, for patrol and staff reports."
+  - name: reporter_citizen_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Citizen who reported it, for citizen reports."
+  - name: source_device_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Acoustic recorder whose alert raised it, for sensor alerts."
+  - name: patrol_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Patrol that found it, for patrol reports."
+  - name: lat
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Latitude."
+  - name: lon
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Longitude."
+  - name: estimated_area_ha
+    type: decimal
+    precision: 10
+    scale: 2
+    nullable: true
+    classification: public
+    description: "Affected area, when it applies."
+  - name: status
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: reported, verified, under_investigation, referred_to_police, closed, dismissed."
+  - name: status_changed_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "When the current status was set."
+  - name: notes
+    type: string
+    nullable: false
+    classification: pii
+    description: "Free text in Portuguese; 3 to 5% of rows carry a planted name, CPF, phone, or email."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

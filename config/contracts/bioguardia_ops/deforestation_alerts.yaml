@@ -1,0 +1,96 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: deforestation_alerts
+description: "Optical and radar deforestation alerts and their field validation. A confirmed alert opens an incident. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
+payload_format: csv
+compression: gzip
+grain: "One satellite deforestation alert in its state at the end of the export date; listed when detected and when validated."
+primary_key:
+  - alert_id
+update_pattern: incremental_window
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: alert_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Alert identifier: `DFA-`, date, and number."
+  - name: detected_on
+    type: date
+    nullable: false
+    classification: public
+    description: "Detection date."
+  - name: sensor
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: optical, radar."
+  - name: lat
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Polygon centroid latitude."
+  - name: lon
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Polygon centroid longitude."
+  - name: area_ha
+    type: decimal
+    precision: 8
+    scale: 2
+    nullable: false
+    classification: public
+    description: "Cleared area in hectares."
+  - name: reserve_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Reserve, when inside one."
+  - name: zone_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Zone, when inside one."
+  - name: confidence
+    type: decimal
+    precision: 4
+    scale: 3
+    nullable: false
+    classification: public
+    description: "Detection confidence."
+  - name: validation_status
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: pending, confirmed, false_positive."
+  - name: validated_at
+    type: timestamp
+    nullable: true
+    classification: internal
+    description: "Field validation time."
+  - name: linked_incident_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Incident opened by a confirmed alert."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

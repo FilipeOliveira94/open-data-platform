@@ -30,7 +30,7 @@ raw/{source_id}/{dataset}/dt={YYYY-MM-DD}/execution_id={execution_id}/{object_na
 | `raw` | Fixed layer prefix (not Bronze/Silver/Gold) |
 | `source_id` | Stable source identifier (snake_case) |
 | `dataset` | Dataset or entity within the source (snake_case) |
-| `dt=` | UTC calendar date of the run (`ingestion_ts` date unless overridden) |
+| `dt=` | UTC calendar date of the run (`ingestion_ts` date), or the business date the writer passes as `partition_date` (BioGuardia: the export date) |
 | `execution_id` | Single pipeline/run identifier (UUID or orchestrator run id) |
 | `object_name` | File name within the run (e.g. `orders.csv`, `products.json`) |
 
@@ -44,6 +44,18 @@ raw/{source_id}/{dataset}/dt={YYYY-MM-DD}/execution_id={execution_id}/{object_na
 | PostgreSQL extract | `raw/olist_synth_cdc/orders/dt=2026-10-18/execution_id=run-001/orders_2026-10-17_2026-10-18.json` |
 | IBGE Localidades | `raw/ibge_localidades/municipios/dt=2026-10-18/execution_id=run-001/municipios.json` |
 | Demo storefront clickstream | `raw/demo_storefront/clickstream/dt=2026-10-18/execution_id=run-001/events.jsonl` |
+| BioGuardia export table | `raw/bioguardia_ops/incidents/dt=2026-11-26/execution_id=2026-11-26-v1/incidents.csv.gz` |
+| BioGuardia export manifest | `raw/bioguardia_ops/export_manifest/dt=2026-11-26/execution_id=2026-11-26-v1/manifest.json` |
+
+### BioGuardia drops (ODP-94)
+
+A BioGuardia drop lands differently from the other sources, by decision of Filipe on 2026-12-09:
+
+- `dt=` is the **export date** and `execution_id` is `<export date>-v<export version>`. The same drop always writes the same keys, so a re-run on another day overwrites instead of adding a second complete copy. The ingestion time stays in `_ingestion_ts`.
+- Each table file lands **byte for byte**, still gzip (`compression: gzip` in its contract), so its SHA-256 equals the drop manifest's. Bronze (ODP-95) decompresses it.
+- The drop's `_manifest.json` lands unchanged as `manifest.json` in the sibling dataset `export_manifest`, with the same `dt` and `execution_id`. Its `_COMPLETE` is written **after** every table's marker: a drop counts as landed only when that marker exists. Reconciliation R1 (ODP-101) reads the row counts and control totals from it.
+- A version 2 is a new execution beside version 1, which stays for audit. The highest landed version of a `dt` supersedes the lower ones; ODP-95 applies the rule.
+- Nothing lands unless every file of the drop passed its SHA-256, byte and row-count checks ([Local Airflow](airflow-local.md#bioguardia-landing-odp-94)).
 
 `source_id` / `dataset` values above are the writer conventions. Field lists, null rules, and classification live in [`config/contracts/`](../../config/contracts/) ([data contracts](data-contracts.md)).
 

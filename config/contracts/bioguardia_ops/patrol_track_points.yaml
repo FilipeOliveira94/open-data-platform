@@ -1,0 +1,72 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: patrol_track_points
+description: "Patrol tracks. A sequence of positions of an identifiable person is personal data. Each drop holds only the new records of the export date."
+payload_format: csv
+compression: gzip
+grain: "One GPS fix of a patrol leader's handheld, every 10 seconds. Delivered in the drop of the day the patrol ended."
+primary_key:
+  - patrol_id
+  - seq
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: patrol_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Patrol of the track."
+  - name: seq
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Position of the fix in the track, from 0."
+  - name: recorded_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Fix time, local time with offset."
+  - name: staff_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Staff id of the leader carrying the device."
+  - name: lat
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: pii
+    description: "Latitude."
+  - name: lon
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: pii
+    description: "Longitude."
+  - name: accuracy_m
+    type: decimal
+    precision: 5
+    scale: 1
+    nullable: false
+    classification: internal
+    description: "Horizontal accuracy in meters."
+  - name: speed_kmh
+    type: decimal
+    precision: 5
+    scale: 1
+    nullable: false
+    classification: internal
+    description: "Ground speed in km/h."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

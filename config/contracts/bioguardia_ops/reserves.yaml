@@ -1,0 +1,111 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: reserves
+description: "Protected reserves the agency manages. Each drop holds the full table; a row absent from a drop left it."
+payload_format: csv
+compression: gzip
+grain: "One protected reserve as recorded at the end of the export date."
+primary_key:
+  - reserve_id
+update_pattern: snapshot
+volume_guard:
+  min_row_ratio: 0.95
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: reserve_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Reserve identifier, `RSV-` and four digits."
+  - name: reserve_name
+    type: string
+    nullable: false
+    classification: public
+    description: "Generated reserve name."
+  - name: category
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: state_park, national_park, biological_reserve, ecological_station, private_natural_heritage_reserve, environmental_protection_area, wildlife_refuge."
+  - name: uf
+    type: string
+    nullable: false
+    classification: public
+    description: "State code of the municipality."
+  - name: municipality_code
+    type: integer
+    nullable: false
+    classification: public
+    description: "IBGE seven-digit municipality code (real reference code)."
+  - name: municipality_name
+    type: string
+    nullable: false
+    classification: public
+    description: "IBGE municipality name."
+  - name: centroid_lat
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Approximate reserve centroid latitude."
+  - name: centroid_lon
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Approximate reserve centroid longitude."
+  - name: area_ha
+    type: decimal
+    precision: 12
+    scale: 2
+    nullable: false
+    classification: public
+    description: "Area in hectares after the latest boundary revision."
+  - name: established_on
+    type: date
+    nullable: false
+    classification: public
+    description: "Date the reserve was established."
+  - name: protection_tier
+    type: integer
+    nullable: false
+    classification: public
+    description: "1 (strict) to 3 (sustainable use)."
+  - name: management_plan_status
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: none, draft, approved, under_revision."
+  - name: manager_staff_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Staff id of the current manager. Empty while the post is vacant."
+  - name: manager_assigned_on
+    type: date
+    nullable: true
+    classification: internal
+    description: "Date the current manager took the post."
+  - name: area_revised_on
+    type: date
+    nullable: true
+    classification: public
+    description: "Date of the latest boundary revision."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change to the record (system time), local time with offset."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from open_data_platform.contracts.load import load_contracts
+from open_data_platform.contracts.load import load_lakehouse_contracts
 from open_data_platform.lakehouse.bronze import render_bronze_sql, render_dataset_sql
 from open_data_platform.lakehouse.quarantine_stage import render_load_sql
 from open_data_platform.lakehouse.silver.cli import policy_for
@@ -32,14 +32,14 @@ def _assert_one_atomic_replace(sql: str, table_prefix: str) -> None:
 
 @pytest.mark.parametrize("row_count", [0, 3])
 def test_bronze_replaces_each_table_in_one_statement(row_count: int) -> None:
-    for contract in load_contracts():
+    for contract in load_lakehouse_contracts():
         sql = render_bronze_sql([(contract, row_count)], "odp-warehouse")
         _assert_one_atomic_replace(sql, "bronze.")
 
 
 def test_silver_replaces_each_table_in_one_statement() -> None:
     audit = "CREATE TABLE IF NOT EXISTS silver_audit.`quality_counts` ("
-    for contract in load_contracts():
+    for contract in load_lakehouse_contracts():
         sql = render_silver_sql(contract, "odp-warehouse", policy_for(contract))
         # The audit table is created once and then merged into, never replaced.
         assert sql.count(audit) == 1
@@ -81,7 +81,7 @@ def test_scheduled_bronze_merge_never_drops_or_replaces_the_table(
 
     The full-rebuild test above does not render this script (review T4).
     """
-    for contract in load_contracts():
+    for contract in load_lakehouse_contracts():
         keys = replaced if contract.source_id == "demo_storefront" else ()
         sql = render_dataset_sql(
             contract,

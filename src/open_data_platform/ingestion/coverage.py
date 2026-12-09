@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Protocol
 
+from open_data_platform.ingestion import bioguardia
 from open_data_platform.ingestion.pipeline_log import (
     configure_cli_logging,
     log_failure,
@@ -138,6 +139,43 @@ CADENCES: dict[str, Cadence] = {
 }
 
 
+def _bioguardia_cadence(source_id: str) -> Cadence:
+    """A BioGuardia export date is due at its release plus the sensor deadline.
+
+    The window of export date D is ``[D 00:00-03:00, D+1 00:00-03:00)``.
+    """
+    first_start, _ = bioguardia.export_window(bioguardia.FIRST_EXPORT_DATE)
+    return Cadence(
+        first_start,
+        timedelta(days=1),
+        bioguardia.RELEASE_LAG[source_id] + bioguardia.RELEASE_DEADLINE,
+    )
+
+
+# The cadences of each source that records coverage (ODP-94 added BioGuardia).
+SOURCE_CADENCES: dict[str, dict[str, Cadence]] = {
+    "olist_synth_cdc": CADENCES,
+    **{source: {DAILY: _bioguardia_cadence(source)} for source in bioguardia.SOURCES},
+}
+
+
+def report_datasets(source_id: str) -> tuple[str, ...]:
+    """The datasets a window of ``source_id`` must have to count as covered.
+
+    A BioGuardia drop lands whole or not at all, so its manifest dataset
+    stands for the drop; a table absent from a drop by design (such as
+    ``canopy_surveys`` outside the first day of a month) is not a gap.
+    """
+    if source_id in bioguardia.SOURCES:
+        return (bioguardia.DROP_DATASET,)
+    from open_data_platform.ingestion.olist_synth_cdc import DATASETS, SOURCE_ID
+
+    if source_id != SOURCE_ID:
+        msg = f"no coverage report for source {source_id!r}"
+        raise CoverageError(msg)
+    return tuple(DATASETS)
+
+
 @dataclass(frozen=True, slots=True)
 class CoverageRecord:
     """One dataset of one successful extract execution."""
@@ -207,6 +245,7 @@ class PostgresCoverageLedger:
 
     def __init__(self, env: Mapping[str, str]) -> None:
         self._env = dict(env)
+        self._database_checked = False
         try:
             self._dbname = catalog_db(env)
         except RegistryError as exc:
@@ -217,6 +256,20 @@ class PostgresCoverageLedger:
         import psycopg
 
         env = self._env
+        if not self._database_checked:
+            # A fresh stack has no catalog database until the first medallion
+            # build; a source that lands before any build (BioGuardia until
+            # ODP-95) creates it the same way.
+            from open_data_platform.lakehouse.medallion_build import (
+                ensure_catalog_database,
+            )
+
+            try:
+                ensure_catalog_database(env)
+            except psycopg.Error as exc:
+                msg = "cannot create the coverage ledger database"
+                raise CoverageError(msg) from exc
+            self._database_checked = True
         try:
             conn = psycopg.connect(
                 host=env.get("POSTGRES_HOST", "postgres"),
@@ -395,30 +448,41 @@ def _utc(value: object) -> datetime:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI: ``report --frequency daily|weekly``. Exit 1 on a gap or overlap.
+    """CLI: ``report [--source S] --frequency daily|weekly``.
 
-    The report is as of now: every window due by now counts.
+    Exit 1 on a gap or overlap. The report is as of now: every window due by
+    now counts. ``--source`` defaults to ``olist_synth_cdc``.
     """
-    from open_data_platform.ingestion.olist_synth_cdc import DATASETS, SOURCE_ID
-
     parser = argparse.ArgumentParser(description="Window coverage gap report.")
     commands = parser.add_subparsers(dest="command", required=True)
     report = commands.add_parser("report", help="List gaps and overlaps.")
+    report.add_argument(
+        "--source", default="olist_synth_cdc", choices=sorted(SOURCE_CADENCES)
+    )
     report.add_argument("--frequency", required=True, choices=sorted(CADENCES))
     args = parser.parse_args(argv)
     configure_cli_logging()
+    source_id = args.source
     try:
+        cadence = SOURCE_CADENCES[source_id].get(args.frequency)
+        if cadence is None:
+            msg = f"source {source_id} has no {args.frequency} cadence"
+            raise CoverageError(msg)
         ledger = PostgresCoverageLedger(os.environ)
-        records = ledger.load(SOURCE_ID, args.frequency)
+        records = ledger.load(source_id, args.frequency)
         result = coverage_report(
-            args.frequency, records, datasets=DATASETS, as_of=datetime.now(UTC)
+            args.frequency,
+            records,
+            datasets=report_datasets(source_id),
+            as_of=datetime.now(UTC),
+            cadence=cadence,
         )
     except (CoverageError, KeyError) as exc:
         log_failure(exc)
         return 2
     log_stage(
         "coverage_report",
-        source_id=SOURCE_ID,
+        source_id=source_id,
         frequency=args.frequency,
         gap_count=len(result.gaps),
         overlap_count=len(result.overlaps),

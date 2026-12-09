@@ -1,0 +1,105 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: staff
+description: "Agency staff with direct identifiers. Every value is synthetic; see the domain model for the safety rules. Each drop holds the full table; a row absent from a drop left it."
+payload_format: csv
+compression: gzip
+grain: "One staff member as recorded by HR at the end of the export date. A terminated member stays listed for 30 days."
+primary_key:
+  - staff_id
+update_pattern: snapshot
+volume_guard:
+  min_row_ratio: 0.95
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: staff_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Staff identifier, `STF-` and seven digits."
+  - name: full_name
+    type: string
+    nullable: false
+    classification: pii
+    description: "Generated full name."
+  - name: cpf
+    type: string
+    nullable: false
+    classification: pii
+    description: "CPF-shaped value with a wrong check digit."
+  - name: email
+    type: string
+    nullable: false
+    classification: pii
+    description: "Address under a reserved `.example` domain."
+  - name: phone
+    type: string
+    nullable: false
+    classification: pii
+    description: "Mobile number with an unassigned area code."
+  - name: birth_date
+    type: date
+    nullable: false
+    classification: pii
+    description: "Generated birth date."
+  - name: home_municipality_code
+    type: integer
+    nullable: false
+    classification: pii
+    description: "IBGE code of the home municipality."
+  - name: role
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: reserve_manager, ranger, senior_ranger, biologist, field_technician, pilot, lab_analyst, data_officer."
+  - name: team_code
+    type: string
+    nullable: false
+    classification: internal
+    description: "Team inside the assigned reserve."
+  - name: assigned_reserve_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Reserve of the current or upcoming assignment."
+  - name: assignment_effective_from
+    type: date
+    nullable: false
+    classification: internal
+    description: "Date the assignment takes effect; can be in the future when HR records it early."
+  - name: employment_type
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: civil_servant, contractor, fellow."
+  - name: hire_date
+    type: date
+    nullable: false
+    classification: internal
+    description: "Hire date."
+  - name: termination_date
+    type: date
+    nullable: true
+    classification: internal
+    description: "Termination date; empty while employed."
+  - name: status
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: active, on_leave, terminated."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change entered by HR (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
