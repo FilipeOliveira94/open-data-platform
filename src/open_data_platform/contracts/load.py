@@ -14,8 +14,10 @@ import yaml
 
 from open_data_platform.contracts.model import (
     CLASSIFICATIONS,
+    COMPRESSIONS,
     FIELD_TYPES,
     GUARDED_UPDATE_PATTERNS,
+    LANDING_ONLY_SOURCES,
     MAX_DECIMAL_PRECISION,
     ON_INVALID_POLICIES,
     PAYLOAD_FORMATS,
@@ -48,6 +50,7 @@ _TOP_LEVEL_KEYS: frozenset[str] = frozenset(
         "record_locator",
         "envelope_fields",
         "volume_guard",
+        "compression",
     }
 )
 _FIELD_KEYS: frozenset[str] = frozenset(
@@ -63,6 +66,7 @@ _REQUIRED_TOP_LEVEL: frozenset[str] = _TOP_LEVEL_KEYS - {
     "record_locator",
     "envelope_fields",
     "volume_guard",
+    "compression",
 }
 
 
@@ -106,6 +110,21 @@ def load_contracts(directory: Path | None = None) -> tuple[DataContract, ...]:
         msg = "duplicate source_id/dataset among contracts"
         raise ContractError(msg)
     return tuple(contracts)
+
+
+def load_lakehouse_contracts(
+    directory: Path | None = None,
+) -> tuple[DataContract, ...]:
+    """The contracts that Bronze, Silver and the reconciliation checks cover.
+
+    Contracts of ``LANDING_ONLY_SOURCES`` are left out: they land in raw, and
+    their lakehouse issue adds them here.
+    """
+    return tuple(
+        item
+        for item in load_contracts(directory)
+        if item.source_id not in LANDING_ONLY_SOURCES
+    )
 
 
 def load_contract_file(path: Path) -> DataContract:
@@ -224,6 +243,7 @@ def contract_from_mapping(data: dict[str, Any], *, origin: str) -> DataContract:
         record_locator=parsed_locator,
         envelope_fields=envelope_fields,
         min_row_ratio=min_row_ratio,
+        compression=_compression(data.get("compression"), origin),
     )
     _assert_raw_path_segments(contract, origin)
     return contract
@@ -254,6 +274,13 @@ def _volume_guard(value: object, update_pattern: str, origin: str) -> float | No
         msg = f"{origin}: volume_guard.min_row_ratio must be in (0, 1]"
         raise ContractError(msg)
     return float(ratio)
+
+
+def _compression(value: object, origin: str) -> str | None:
+    """``compression``: absent for plain payloads, ``gzip`` for gzip bytes."""
+    if value is None:
+        return None
+    return _choice(value, COMPRESSIONS, origin, "compression")
 
 
 def _assert_raw_path_segments(contract: DataContract, origin: str) -> None:

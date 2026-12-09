@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from open_data_platform.contracts.load import load_contracts
+from open_data_platform.contracts.load import load_lakehouse_contracts
 from open_data_platform.lakehouse.bronze import bronze_columns, render_bronze_sql
 from open_data_platform.lakehouse.reconciliation import (
     ReconciliationError,
@@ -67,7 +67,7 @@ def test_parse_counts_rejects_a_bad_line() -> None:
 
 
 def test_bronze_checks_use_the_file_not_a_snapshot_pin() -> None:
-    contracts = load_contracts()
+    contracts = load_lakehouse_contracts()
     counts = {f"{item.source_id}.{item.dataset}": 7 for item in contracts}
     checks = bronze_count_checks(counts, contracts)
     assert len(checks) == len(contracts)
@@ -83,7 +83,7 @@ def test_bronze_checks_use_the_file_not_a_snapshot_pin() -> None:
 
 
 def test_bronze_checks_cover_only_the_datasets_a_refresh_wrote() -> None:
-    contracts = load_contracts()
+    contracts = load_lakehouse_contracts()
     first = contracts[0]
     counts = {f"{first.source_id}.{first.dataset}": 1}
     assert len(bronze_count_checks(counts, contracts)) == 1
@@ -105,7 +105,9 @@ def test_require_expected_names_both_sides() -> None:
 
 
 def test_silver_checks_compare_bronze_keys_and_do_not_pin_sizes() -> None:
-    contracts = {(item.source_id, item.dataset): item for item in load_contracts()}
+    contracts = {
+        (item.source_id, item.dataset): item for item in load_lakehouse_contracts()
+    }
     entries = tuple(
         (contracts[(source_id, dataset)], policy)
         for source_id, policies in SOURCE_MODULES.items()
@@ -151,7 +153,7 @@ def test_cli_live_checks_match_every_silver_dataset() -> None:
     assert len(dataset_groups) == dataset_count
     excluded = sum(
         1
-        for contract in load_contracts()
+        for contract in load_lakehouse_contracts()
         if contract.on_invalid == "quarantine_exclude"
     )
     # One relation and one quality-count check per dataset, plus one
@@ -161,7 +163,7 @@ def test_cli_live_checks_match_every_silver_dataset() -> None:
 
 
 def test_silver_types_follow_the_contract_and_json_expansion() -> None:
-    for contract in load_contracts():
+    for contract in load_lakehouse_contracts():
         policy = policy_for(contract)
         resolved = resolve_output_columns(contract, policy)
         columns = {column.name: column.iceberg_type for column in resolved}
@@ -197,7 +199,7 @@ def test_silver_types_follow_the_contract_and_json_expansion() -> None:
             assert columns[field.name] == column_type(field)
     products = next(
         item
-        for item in load_contracts()
+        for item in load_lakehouse_contracts()
         if item.source_id == "dummyjson_products" and item.dataset == "products"
     )
     expanded = {
@@ -212,7 +214,7 @@ def test_silver_types_follow_the_contract_and_json_expansion() -> None:
 
 
 def test_bronze_load_columns_stay_string() -> None:
-    for contract in load_contracts():
+    for contract in load_lakehouse_contracts():
         sql = render_bronze_sql([(contract, 0)], "odp-warehouse")
         for name in bronze_columns(contract):
             assert f"CAST(NULL AS STRING) AS `{name}`" in sql

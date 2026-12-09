@@ -1,0 +1,113 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: devices
+description: "Field devices. The calibration applies to the type's primary metric: smoke_ppm, temp_c, water_level_cm, or vwc_pct; calibrated = raw * gain + offset. Each drop holds the full table; a row absent from a drop left it."
+payload_format: csv
+compression: gzip
+grain: "One device as the registry records it at the end of the export date. A decommissioned device stays listed for 60 days."
+primary_key:
+  - device_id
+update_pattern: snapshot
+volume_guard:
+  min_row_ratio: 0.95
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: device_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Device identifier: type prefix and serial."
+  - name: device_type
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: smoke_heat, weather, river_gauge, soil_moisture, acoustic, camera_trap."
+  - name: model
+    type: string
+    nullable: false
+    classification: public
+    description: "Hardware model."
+  - name: reserve_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Reserve of the current zone."
+  - name: zone_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Current zone; changes when the device is relocated."
+  - name: lat
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Installed latitude."
+  - name: lon
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Installed longitude."
+  - name: installed_on
+    type: date
+    nullable: false
+    classification: internal
+    description: "Installation date."
+  - name: firmware_version
+    type: string
+    nullable: false
+    classification: internal
+    description: "Firmware version."
+  - name: calibration_offset
+    type: decimal
+    precision: 10
+    scale: 4
+    nullable: true
+    classification: internal
+    description: "Offset of the latest recorded calibration; empty for acoustic and camera_trap."
+  - name: calibration_gain
+    type: decimal
+    precision: 6
+    scale: 4
+    nullable: true
+    classification: internal
+    description: "Gain of the latest recorded calibration; empty for acoustic and camera_trap."
+  - name: calibrated_at
+    type: timestamp
+    nullable: true
+    classification: internal
+    description: "When the latest recorded calibration was performed (business time). About 10% are entered one to five days later."
+  - name: status
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: active, maintenance, decommissioned."
+  - name: status_changed_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "When the status last changed."
+  - name: decommissioned_on
+    type: date
+    nullable: true
+    classification: internal
+    description: "Decommission date; empty while in service."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change entered in the registry (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

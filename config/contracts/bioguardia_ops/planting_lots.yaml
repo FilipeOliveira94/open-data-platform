@@ -1,0 +1,96 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: planting_lots
+description: "Restoration plantings with native trees and their survival checks. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
+payload_format: csv
+compression: gzip
+grain: "One reforestation planting lot in its state at the end of the export date; listed when planted and after each survival check (30, 90, 365 days)."
+primary_key:
+  - lot_id
+update_pattern: incremental_window
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: lot_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Lot identifier: `LOT-`, planting date, and number."
+  - name: zone_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Restoration zone."
+  - name: reserve_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Reserve."
+  - name: species_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Native tree species planted."
+  - name: planted_on
+    type: date
+    nullable: false
+    classification: internal
+    description: "Planting date."
+  - name: seedlings_count
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Seedlings planted."
+  - name: area_ha
+    type: decimal
+    precision: 8
+    scale: 2
+    nullable: false
+    classification: internal
+    description: "Planted area."
+  - name: crew_size
+    type: integer
+    nullable: false
+    classification: internal
+    description: "People in the planting crew."
+  - name: survival_pct_30d
+    type: decimal
+    precision: 5
+    scale: 2
+    nullable: true
+    classification: internal
+    description: "Survival at the 30-day check."
+  - name: survival_pct_90d
+    type: decimal
+    precision: 5
+    scale: 2
+    nullable: true
+    classification: internal
+    description: "Survival at the 90-day check."
+  - name: survival_pct_365d
+    type: decimal
+    precision: 5
+    scale: 2
+    nullable: true
+    classification: internal
+    description: "Survival at the 365-day check."
+  - name: last_check_on
+    type: date
+    nullable: true
+    classification: internal
+    description: "Date of the latest check."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

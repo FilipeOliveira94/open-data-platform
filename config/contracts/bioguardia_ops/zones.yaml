@@ -1,0 +1,86 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: zones
+description: "Monitoring zones inside reserves, with the monthly fire-risk class. Each drop holds the full table; a row absent from a drop left it."
+payload_format: csv
+compression: gzip
+grain: "One monitoring zone as recorded at the end of the export date."
+primary_key:
+  - zone_id
+update_pattern: snapshot
+volume_guard:
+  min_row_ratio: 0.95
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: zone_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Zone identifier, `ZON-` and six digits."
+  - name: reserve_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Reserve the zone belongs to."
+  - name: zone_code
+    type: string
+    nullable: false
+    classification: public
+    description: "Field code of the zone inside its reserve."
+  - name: zone_type
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: core, buffer, restoration, riparian, sustainable_use."
+  - name: centroid_lat
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Zone centroid latitude."
+  - name: centroid_lon
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: public
+    description: "Zone centroid longitude."
+  - name: area_ha
+    type: decimal
+    precision: 10
+    scale: 2
+    nullable: false
+    classification: public
+    description: "Zone area in hectares."
+  - name: elevation_m
+    type: integer
+    nullable: false
+    classification: public
+    description: "Mean elevation in meters."
+  - name: fire_risk_class
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: low, moderate, high, very_high, extreme. Recomputed on the first day of each month."
+  - name: risk_assessed_on
+    type: date
+    nullable: false
+    classification: public
+    description: "First day of the month of the current assessment."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "When the current risk class took effect (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

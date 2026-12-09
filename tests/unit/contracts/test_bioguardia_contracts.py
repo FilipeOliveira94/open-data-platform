@@ -1,0 +1,139 @@
+"""BioGuardia contracts (ODP-94): rendered from the generator spec, kept in sync."""
+
+from __future__ import annotations
+
+import pytest
+
+from open_data_platform.contracts.load import (
+    contract_from_mapping,
+    default_contracts_dir,
+    load_contracts,
+    load_lakehouse_contracts,
+)
+from open_data_platform.contracts.model import LANDING_ONLY_SOURCES, ContractError
+from open_data_platform.simulators.bioguardia.catalog import all_tables
+from open_data_platform.simulators.bioguardia.contracts import (
+    contract_columns,
+    write_contracts,
+)
+
+SOURCES = {"bioguardia_ops", "bioguardia_finance"}
+# Identity numbers, names, contacts, personal coordinates and free text
+# (Filipe, 2026-12-09): surrogate ids such as staff_id stay internal.
+PII = {
+    ("staff", "full_name"),
+    ("staff", "cpf"),
+    ("staff", "email"),
+    ("staff", "phone"),
+    ("staff", "birth_date"),
+    ("staff", "home_municipality_code"),
+    ("citizen_reporters", "full_name"),
+    ("citizen_reporters", "cpf"),
+    ("citizen_reporters", "email"),
+    ("citizen_reporters", "phone"),
+    ("citizen_reporters", "municipality_code"),
+    ("patrol_track_points", "lat"),
+    ("patrol_track_points", "lon"),
+    ("incidents", "notes"),
+    ("citizen_reports", "lat"),
+    ("citizen_reports", "lon"),
+    ("citizen_reports", "description"),
+    ("infraction_notices", "offender_name"),
+    ("infraction_notices", "offender_document"),
+    ("camera_trap_images", "is_human"),
+    ("fine_payments", "payer_document"),
+}
+SURROGATE_IDS = {"staff_id", "citizen_id", "reporter_staff_id", "leader_staff_id"}
+
+
+def _bioguardia():
+    return [c for c in load_contracts() if c.source_id in SOURCES]
+
+
+def test_committed_contracts_equal_the_rendered_spec() -> None:
+    assert write_contracts(default_contracts_dir(), check=True) == []
+
+
+def test_23_contracts_with_their_change_types() -> None:
+    contracts = {c.dataset: c for c in _bioguardia()}
+    assert len(contracts) == 23
+    patterns = {"snapshot": "snapshot", "change": "incremental_window"}
+    for spec in all_tables():
+        contract = contracts[spec.name]
+        assert contract.source_id == spec.source
+        assert contract.update_pattern == patterns.get(spec.change_type, "append_only")
+        assert contract.primary_key == spec.key
+        assert contract.payload_format == spec.payload_format
+        assert contract.compression == "gzip"
+        assert contract.source_family == "conservation_analysis"
+        assert contract.provenance_system == "generator"
+        assert [f.name for f in contract.fields] == [
+            c.name for c in contract_columns(spec)
+        ]
+        if spec.change_type == "change":
+            assert "updated_at" in {f.name for f in contract.fields}
+            assert "incremental_window on updated_at" in contract.description
+
+
+def test_pii_is_every_identity_number_name_contact_and_free_text() -> None:
+    pii = {
+        (c.dataset, f.name)
+        for c in _bioguardia()
+        for f in c.fields
+        if f.classification == "pii"
+    }
+    assert pii == PII
+    for contract in _bioguardia():
+        for field in contract.fields:
+            if field.name in SURROGATE_IDS:
+                assert field.classification == "internal", (
+                    contract.dataset,
+                    field.name,
+                )
+
+
+def test_schema_v2_columns_wait_for_a_new_contract_version() -> None:
+    devices = next(c for c in _bioguardia() if c.dataset == "devices")
+    assert devices.contract_version == 1
+    assert "power_source" not in {f.name for f in devices.fields}
+
+
+def test_landing_only_sources_stay_out_of_the_lakehouse() -> None:
+    assert LANDING_ONLY_SOURCES == SOURCES
+    lakehouse = {c.source_id for c in load_lakehouse_contracts()}
+    assert not lakehouse & SOURCES
+    assert lakehouse == {c.source_id for c in load_contracts()} - SOURCES
+
+
+def test_compression_accepts_gzip_only() -> None:
+    base = {
+        "contract_version": 1,
+        "source_id": "bioguardia_ops",
+        "dataset": "zones",
+        "description": "d",
+        "payload_format": "csv",
+        "grain": "g",
+        "primary_key": ["a"],
+        "fields": [
+            {
+                "name": "a",
+                "type": "string",
+                "nullable": False,
+                "classification": "internal",
+                "description": "a",
+            }
+        ],
+        "on_invalid": "quarantine_flag",
+        "on_structural_error": "fail_batch",
+        "update_pattern": "append_only",
+        "governance": {"source_family": "conservation_analysis", "owner": "platform"},
+        "provenance": {"system": "generator"},
+        "changelog": [{"version": 1, "note": "n"}],
+    }
+    assert contract_from_mapping(base, origin="t").compression is None
+    assert (
+        contract_from_mapping({**base, "compression": "gzip"}, origin="t").compression
+        == "gzip"
+    )
+    with pytest.raises(ContractError, match="compression"):
+        contract_from_mapping({**base, "compression": "zstd"}, origin="t")

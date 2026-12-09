@@ -1,0 +1,53 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: erasure_requests
+description: "Requests modeled after LGPD concepts (not legal guidance). From effective_on, the reporter's row in citizen_reporters is anonymized or loses consent; downstream copies must follow. Each drop holds only the new records of the export date."
+payload_format: csv
+compression: gzip
+grain: "One request from a citizen reporter to erase their personal data or withdraw consent, received on the export date."
+primary_key:
+  - request_id
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: request_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Request identifier: `ERQ-`, date, and number."
+  - name: citizen_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Reporter who made the request."
+  - name: request_type
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: erasure, consent_withdrawal."
+  - name: requested_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "When the request arrived."
+  - name: effective_on
+    type: date
+    nullable: false
+    classification: internal
+    description: "Date the source applies it (0 to 15 days later)."
+  - name: status
+    type: string
+    nullable: false
+    classification: internal
+    description: "Always received in this table."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

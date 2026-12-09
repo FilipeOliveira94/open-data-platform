@@ -1,0 +1,82 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: citizen_reports
+description: "Community reports. The description and the reporter's coordinates can identify a person. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
+payload_format: csv
+compression: gzip
+grain: "One report from the community app or hotline in its state at the end of the export date. Spam is deleted after triage (see deleted_records)."
+primary_key:
+  - report_id
+update_pattern: incremental_window
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: report_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Report identifier: `RPT-`, date, and number."
+  - name: citizen_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Reporter; empty for anonymous reports."
+  - name: received_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "When the report arrived."
+  - name: channel
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: app, hotline, whatsapp, email."
+  - name: category
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: fire_smoke, logging, hunting, animal_sighting, trash, other."
+  - name: lat
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: pii
+    description: "Latitude the reporter gave."
+  - name: lon
+    type: decimal
+    precision: 9
+    scale: 6
+    nullable: false
+    classification: pii
+    description: "Longitude the reporter gave."
+  - name: description
+    type: string
+    nullable: false
+    classification: pii
+    description: "Free text in Portuguese; 3 to 5% carry a planted name, CPF, phone, or email."
+  - name: linked_incident_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Incident opened from the report, set at triage."
+  - name: triage_status
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: received, triaged, linked, dismissed, spam."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

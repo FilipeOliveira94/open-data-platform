@@ -1,0 +1,85 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: infraction_notices
+description: "Fines issued after an investigation. Individual offenders are identified by name and CPF; companies by name and CNPJ. Amounts are BRL. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
+payload_format: csv
+compression: gzip
+grain: "One environmental infraction notice in its state at the end of the export date; listed on each date its status changes."
+primary_key:
+  - notice_id
+update_pattern: incremental_window
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: notice_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Notice identifier: `AIN-`, report date, and number of the incident."
+  - name: incident_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Incident that led to the notice."
+  - name: offender_type
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: individual, company."
+  - name: offender_name
+    type: string
+    nullable: false
+    classification: pii
+    description: "Generated person or company name."
+  - name: offender_document
+    type: string
+    nullable: false
+    classification: pii
+    description: "CPF (individual) or CNPJ (company), wrong check digit by construction."
+  - name: infraction_type
+    type: string
+    nullable: false
+    classification: internal
+    description: "Incident type the fine applies to."
+  - name: issued_on
+    type: date
+    nullable: false
+    classification: internal
+    description: "Issue date."
+  - name: due_on
+    type: date
+    nullable: false
+    classification: internal
+    description: "Payment due date; reset after an appeal decision."
+  - name: fine_amount_brl
+    type: decimal
+    precision: 14
+    scale: 2
+    nullable: false
+    classification: internal
+    description: "Fine in BRL after any reduction."
+  - name: status
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: issued, appealed, reduced, upheld, paid, overdue, cancelled."
+  - name: status_changed_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "When the current status was set."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

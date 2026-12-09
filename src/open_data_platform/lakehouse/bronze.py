@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Protocol
 from botocore.exceptions import ClientError
 
 from open_data_platform.contracts import decimals
-from open_data_platform.contracts.load import load_contracts
+from open_data_platform.contracts.load import load_lakehouse_contracts
 from open_data_platform.contracts.records import (
     PayloadStructureError,
     load_jsonl_records,
@@ -953,7 +953,7 @@ def _print_count_checks(args: argparse.Namespace, *, live: bool) -> None:
             msg = f"cannot read count file: {args.counts_file}"
             raise BronzeError(msg) from exc
         try:
-            checks = bronze_count_checks(parse_counts(text), load_contracts())
+            checks = bronze_count_checks(parse_counts(text), load_lakehouse_contracts())
         except ReconciliationError as exc:
             raise BronzeError(str(exc)) from exc
     else:
@@ -1020,7 +1020,7 @@ def _write_dataset_scripts(
 
 
 def _selected_contracts(args: argparse.Namespace) -> tuple[DataContract, ...]:
-    loaded = load_contracts()
+    loaded = load_lakehouse_contracts()
     index = {(item.source_id, item.dataset): item for item in loaded}
     if args.all:
         return loaded

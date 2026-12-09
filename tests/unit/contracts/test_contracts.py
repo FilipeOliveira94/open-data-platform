@@ -9,6 +9,7 @@ import yaml
 
 from open_data_platform.contracts.load import contract_from_mapping, load_contracts
 from open_data_platform.contracts.model import ContractError
+from open_data_platform.simulators.bioguardia.catalog import all_tables
 
 EXPECTED_DATASETS = {
     ("olist_brazilian_ecommerce", "customers"),
@@ -29,6 +30,7 @@ EXPECTED_DATASETS = {
     ("olist_synth_cdc", "order_items"),
     ("ibge_localidades", "municipios"),
     ("demo_storefront", "clickstream"),
+    *((spec.source, spec.name) for spec in all_tables()),
 }
 
 
@@ -58,19 +60,23 @@ SILVER_POLICY = {
     "olist_marketing_funnel": "quarantine_flag",
     "dummyjson_products": "quarantine_flag",
     "ibge_localidades": "quarantine_flag",
+    "bioguardia_ops": "quarantine_flag",
+    "bioguardia_finance": "quarantine_flag",
 }
 MIN_ROW_RATIO = {
     "olist_brazilian_ecommerce": 1.0,
     "olist_marketing_funnel": 1.0,
     "dummyjson_products": 0.9,
     "ibge_localidades": 0.99,
+    "bioguardia_ops": 0.95,
 }
 
 
 def test_guarded_patterns_declare_the_shipped_volume_guard() -> None:
     for contract in load_contracts():
-        assert contract.min_row_ratio == MIN_ROW_RATIO.get(contract.source_id)
         guarded = contract.update_pattern in {"snapshot", "full_refresh"}
+        expected = MIN_ROW_RATIO.get(contract.source_id) if guarded else None
+        assert contract.min_row_ratio == expected
         assert (contract.min_row_ratio is not None) is guarded
 
 

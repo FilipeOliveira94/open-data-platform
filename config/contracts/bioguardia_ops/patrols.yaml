@@ -1,0 +1,90 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: patrols
+description: "Ranger patrols. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
+payload_format: csv
+compression: gzip
+grain: "One ranger patrol in its state at the end of the export date; listed on each date it is created, starts, or ends. A cancelled plan is deleted (see deleted_records)."
+primary_key:
+  - patrol_id
+update_pattern: incremental_window
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: patrol_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Patrol identifier: `PTR-`, planned date, and number."
+  - name: reserve_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Reserve patrolled."
+  - name: zone_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Zone where the patrol starts."
+  - name: team_code
+    type: string
+    nullable: false
+    classification: internal
+    description: "Team on duty."
+  - name: leader_staff_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Staff id of the patrol leader."
+  - name: member_count
+    type: integer
+    nullable: false
+    classification: internal
+    description: "People in the patrol."
+  - name: transport_mode
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: foot, vehicle, boat, drone_support."
+  - name: planned_start
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Planned start."
+  - name: started_at
+    type: timestamp
+    nullable: true
+    classification: internal
+    description: "Actual start; empty while planned."
+  - name: ended_at
+    type: timestamp
+    nullable: true
+    classification: internal
+    description: "Actual end; empty until it ends."
+  - name: distance_km
+    type: decimal
+    precision: 7
+    scale: 2
+    nullable: true
+    classification: internal
+    description: "Distance covered, from the track; empty until it ends."
+  - name: status
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: planned, in_progress, completed, aborted."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

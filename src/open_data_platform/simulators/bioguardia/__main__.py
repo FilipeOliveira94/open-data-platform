@@ -7,6 +7,7 @@ Subcommands:
 - ``telemetry run``: the gateway producer (P11-03).
 - ``telemetry verify``: count a Kafka time range against the model (P11-03).
 - ``columns``: print the column tables of the source notes.
+- ``contracts``: render the platform contracts of the 23 tables (ODP-94).
 """
 
 from __future__ import annotations
@@ -84,6 +85,13 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--to", dest="end", required=True, help="UTC end, ISO-8601")
 
     commands.add_parser("columns", help="print the source-note column tables")
+    contracts = commands.add_parser(
+        "contracts", help="render the platform contracts (ODP-94)"
+    )
+    contracts.add_argument("--out", type=Path, required=True)
+    contracts.add_argument(
+        "--check", action="store_true", help="exit 1 when a contract differs"
+    )
     return parser
 
 
@@ -95,6 +103,13 @@ def main(argv: list[str] | None = None) -> int:
 
         print(column_tables())
         return 0
+    if args.command == "contracts":
+        from open_data_platform.simulators.bioguardia.contracts import write_contracts
+
+        differing = write_contracts(args.out, check=args.check)
+        for path in differing:
+            print(f"{'differs' if args.check else 'wrote'}: {path}")
+        return 1 if args.check and differing else 0
     config = WorldConfig.from_env(env)
     if args.command == "export":
         from open_data_platform.simulators.bioguardia import export

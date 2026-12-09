@@ -1,0 +1,74 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: soil_lab_results
+description: "Soil analyses for carbon accounting. JSON Lines with nested analytes; values are decimal strings. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
+payload_format: jsonl
+compression: gzip
+grain: "One lab result version of a soil sample, delivered on the day the lab sends it: 5 to 30 days after collection; about 3% get a corrected version 10 to 40 days later."
+primary_key:
+  - sample_id
+  - result_version
+update_pattern: incremental_window
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: sample_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Sample identifier: `SMP-`, collection date, and number."
+  - name: result_version
+    type: integer
+    nullable: false
+    classification: internal
+    description: "1 for the first result; 2 for a correction."
+  - name: zone_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Zone sampled."
+  - name: lot_id
+    type: string
+    nullable: true
+    classification: internal
+    description: "Planting lot sampled, when the sample belongs to one."
+  - name: collected_on
+    type: date
+    nullable: false
+    classification: internal
+    description: "Collection date (business date)."
+  - name: received_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "When the lab result arrived (late by design)."
+  - name: lab_code
+    type: string
+    nullable: false
+    classification: internal
+    description: "Laboratory."
+  - name: analytes
+    type: json
+    nullable: false
+    classification: internal
+    description: "Array of {analyte, value (decimal string), unit, method}: organic_carbon %, bulk_density g/cm3, ph_h2o, total_nitrogen %, available_p mg/kg, clay %."
+  - name: is_correction
+    type: boolean
+    nullable: false
+    classification: internal
+    description: "True for a re-issued result."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

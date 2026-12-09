@@ -1,0 +1,75 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: acoustic_detections
+description: "Classifier detections. Species frequency follows a Zipf law per reserve; `human_voice` marks recordings with people talking. Each drop holds only the new records of the export date."
+payload_format: csv
+compression: gzip
+grain: "One sound event the on-device classifier found in a 3-second segment of a recording."
+primary_key:
+  - detection_id
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: detection_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Recording id and the detection's number in it."
+  - name: recording_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Recording the detection belongs to."
+  - name: device_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Acoustic recorder."
+  - name: detected_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Start of the 3-second segment."
+  - name: sound_class
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: species, rain, wind, stream, vehicle, human_voice, aircraft, chainsaw, gunshot."
+  - name: species_id
+    type: string
+    nullable: true
+    classification: public
+    description: "Species, when sound_class is species."
+  - name: offset_s
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Segment offset inside the recording."
+  - name: duration_s
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Segment length (3 s)."
+  - name: confidence
+    type: decimal
+    precision: 4
+    scale: 3
+    nullable: false
+    classification: internal
+    description: "Classifier confidence, 0.100 to 0.990."
+  - name: classifier_version
+    type: string
+    nullable: false
+    classification: internal
+    description: "Version of the on-device classifier."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

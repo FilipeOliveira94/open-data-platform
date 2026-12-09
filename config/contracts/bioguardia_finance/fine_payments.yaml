@@ -1,0 +1,70 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_finance
+dataset: fine_payments
+description: "Payments of infraction notices from the finance system, in BRL. Cases: full, installments, partial, overpaid, duplicate, unmatched reference, paid then cancelled (refund). Each drop holds only the new records of the export date."
+payload_format: csv
+compression: gzip
+grain: "One payment or refund the finance system posted on the export date. A payment is posted 0 to 3 days after it is paid."
+primary_key:
+  - payment_id
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: payment_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Payment identifier."
+  - name: notice_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Notice the payer referenced; about 3% carry a wrong digit and match no notice."
+  - name: payer_document
+    type: string
+    nullable: false
+    classification: pii
+    description: "CPF or CNPJ of the payer, wrong check digit by construction."
+  - name: paid_on
+    type: date
+    nullable: false
+    classification: internal
+    description: "Date the payer paid (business date)."
+  - name: posted_on
+    type: date
+    nullable: false
+    classification: internal
+    description: "Date finance posted it; decides the drop."
+  - name: amount_brl
+    type: decimal
+    precision: 14
+    scale: 2
+    nullable: false
+    classification: internal
+    description: "Amount in BRL; a refund is positive with is_refund true."
+  - name: payment_method
+    type: string
+    nullable: false
+    classification: internal
+    description: "Closed set: boleto, pix, darf, transfer."
+  - name: bank_reference
+    type: string
+    nullable: false
+    classification: internal
+    description: "Bank transaction reference."
+  - name: is_refund
+    type: boolean
+    nullable: false
+    classification: internal
+    description: "True when the agency returned the money."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

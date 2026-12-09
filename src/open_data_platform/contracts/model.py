@@ -30,7 +30,17 @@ UPDATE_PATTERNS: frozenset[str] = frozenset(
     {"snapshot", "full_refresh", "incremental_window", "append_only"}
 )
 # Ingest label. Not a Gold schema. See docs/architecture/gold-model-design.md.
-SOURCE_FAMILIES: frozenset[str] = frozenset({"olist_analysis", "product_analysis"})
+SOURCE_FAMILIES: frozenset[str] = frozenset(
+    {"olist_analysis", "product_analysis", "conservation_analysis"}
+)
+# ``compression`` of the payload bytes as they land in raw. Absent: plain.
+COMPRESSIONS: frozenset[str] = frozenset({"gzip"})
+# Sources whose contracts drive landing only: Bronze, Silver and the
+# reconciliation checks skip them until their lakehouse issue wires them
+# (BioGuardia: ODP-95, which also reads the gzip raw objects).
+LANDING_ONLY_SOURCES: frozenset[str] = frozenset(
+    {"bioguardia_ops", "bioguardia_finance"}
+)
 PROVENANCE_SYSTEMS: frozenset[str] = frozenset(
     {"kaggle", "dummyjson", "postgres", "ibge", "generator"}
 )
@@ -87,6 +97,7 @@ class DataContract:
     record_locator: str | None = None
     envelope_fields: tuple[ContractField, ...] = ()
     min_row_ratio: float | None = None
+    compression: str | None = None
 
     @property
     def quarantined(self) -> bool:

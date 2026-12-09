@@ -1,0 +1,87 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: species
+description: "Generated species list. Names are not real taxa and statuses are not IUCN assessments. Each drop holds the full table; a row absent from a drop left it."
+payload_format: csv
+compression: gzip
+grain: "One species of the agency's reference list as of the end of the export date."
+primary_key:
+  - species_id
+update_pattern: snapshot
+volume_guard:
+  min_row_ratio: 0.95
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: species_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Species identifier, `SPC-` and four digits."
+  - name: scientific_name
+    type: string
+    nullable: false
+    classification: public
+    description: "Generated binomial name."
+  - name: common_name_pt
+    type: string
+    nullable: false
+    classification: public
+    description: "Generated Portuguese common name."
+  - name: family
+    type: string
+    nullable: false
+    classification: public
+    description: "Generated family name."
+  - name: taxon_group
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: bird, mammal, amphibian, reptile, insect, tree, plant."
+  - name: conservation_status
+    type: string
+    nullable: false
+    classification: public
+    description: "Closed set: LC, NT, VU, EN, CR, DD."
+  - name: assessed_on
+    type: date
+    nullable: false
+    classification: public
+    description: "Date of the assessment that set the status."
+  - name: endemic
+    type: boolean
+    nullable: false
+    classification: public
+    description: "Endemic to the Atlantic Forest."
+  - name: sensitive_location
+    type: boolean
+    nullable: false
+    classification: public
+    description: "Observation coordinates must be generalized before publication (EN, CR, or a poaching target)."
+  - name: native_tree
+    type: boolean
+    nullable: false
+    classification: public
+    description: "Native tree used in restoration."
+  - name: wood_density_g_cm3
+    type: decimal
+    precision: 4
+    scale: 3
+    nullable: true
+    classification: public
+    description: "Wood density of a native tree; empty otherwise."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    classification: internal
+    description: "Last change (system time)."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."

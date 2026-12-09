@@ -1,0 +1,64 @@
+# Rendered from the generator spec by
+# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
+contract_version: 1
+source_id: bioguardia_ops
+dataset: device_daily_counters
+description: "The devices' own counters, read during the nightly sync. The telemetry stream should carry generated minus dropped events per device and UTC day (reconciliation R2). Each drop holds only the new records of the export date."
+payload_format: csv
+compression: gzip
+grain: "One device and UTC day: the messages it generated per stream and the ones it lost when its 12-hour buffer overflowed during an outage. The drop of local date D carries UTC day D."
+primary_key:
+  - device_id
+  - utc_date
+update_pattern: append_only
+on_invalid: quarantine_flag
+on_structural_error: fail_batch
+governance:
+  source_family: conservation_analysis
+  owner: platform
+provenance:
+  system: generator
+fields:
+  - name: device_id
+    type: string
+    nullable: false
+    classification: internal
+    description: "Device."
+  - name: utc_date
+    type: date
+    nullable: false
+    classification: internal
+    description: "UTC day counted."
+  - name: readings_generated
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Readings generated (topic readings)."
+  - name: health_generated
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Health messages generated (topic health)."
+  - name: alerts_generated
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Alerts generated (topic alerts)."
+  - name: messages_dropped
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Messages lost on the device: generated during an outage longer than the buffer."
+  - name: outage_seconds
+    type: integer
+    nullable: false
+    classification: internal
+    description: "Seconds without connectivity during the day."
+  - name: firmware_version
+    type: string
+    nullable: false
+    classification: internal
+    description: "Firmware at the start of the day."
+changelog:
+  - version: 1
+    note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
