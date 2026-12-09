@@ -318,12 +318,44 @@ def test_each_partition_is_checked_against_the_manifest_count(
         assert (
             f"WHERE `dt` = '{execution_id[:10]}' AND `execution_id` = '{execution_id}';"
         ) in check
-    # Each check follows its own write.
+    repair = "rerun make live-rebuild" if full_rebuild else "next refresh rewrites"
+    assert all(repair in check for check in checks)
+    # Each check follows its own write: the next check after a PARTITION line
+    # names the same execution.
     if not full_rebuild:
         lines = sql.splitlines()
-        first_insert = next(i for i, x in enumerate(lines) if x.startswith("INSERT"))
-        first_check = next(i for i, x in enumerate(lines) if "assert_true(COUNT" in x)
-        assert first_insert < first_check
+        for i, line in enumerate(lines):
+            if line.startswith("PARTITION ("):
+                execution = line.split("`execution_id` = '")[1].split("'")[0]
+                after = next(x for x in lines[i:] if "assert_true(COUNT" in x)
+                assert f"`execution_id` = '{execution}';" in after
+
+
+def test_the_manifest_partition_is_checked_against_its_table_count(
+    raw: FakeS3, tmp_path: Path
+) -> None:
+    _entry_, sql, _ = _promote(raw, "export_manifest", tmp_path)
+    assert sql is not None
+    tables = len(_manifest(raw, EXECUTIONS[0])["tables"])
+    assert (
+        f"SELECT assert_true(COUNT(*) = {tables}, 'bioguardia_ops.export_manifest "
+        f"{EXECUTIONS[0]}: " in sql
+    )
+
+
+def test_a_row_count_that_is_not_a_count_is_never_rendered() -> None:
+    bad = bronze_drops._ManifestRows(  # noqa: SLF001
+        dt="2026-12-02",
+        execution_id="2026-12-02-v1",
+        key=_manifest_key("2026-12-02-v1"),
+        etag="0" * 32,
+        rows=True,  # type: ignore[arg-type]
+        ingestion_ts="2026-12-12T12:30:00Z",
+        completed_at="2026-12-12T12:30:00Z",
+        staging_key="bronze/_staging/run-1/x.rows.jsonl",
+    )
+    with pytest.raises(BronzeError, match="not a count"):
+        bronze_drops._count_check("bronze.`t`", "s.d", bad)  # noqa: SLF001
 
 
 def test_a_registered_table_execution_is_not_written_again(

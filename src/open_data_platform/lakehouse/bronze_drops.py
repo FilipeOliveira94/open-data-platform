@@ -417,7 +417,7 @@ def render_drop_sql(
         lines.extend(
             line
             for item in items
-            for line in _count_check(quoted, label_of(contract), item)
+            for line in _count_check(quoted, label_of(contract), item, rebuild=True)
         )
     else:
         if shape is None:
@@ -464,20 +464,31 @@ def label_of(contract: DataContract) -> str:
 
 
 def _count_check(
-    quoted: str, label: str, item: _Execution | _ManifestRows
+    quoted: str,
+    label: str,
+    item: _Execution | _ManifestRows,
+    *,
+    rebuild: bool = False,
 ) -> list[str]:
     """Fail the script when a written partition's rows differ from the manifest.
 
     The registry records the manifest's count, so a short partition would
-    otherwise pass the table-total check when another one is long. The
-    failure leaves the execution unregistered; the retry overwrites the same
-    partition. Only the count and the partition values are rendered.
+    otherwise pass the table-total check when another one is long. The check
+    runs after the commit: the failure leaves the execution unregistered, and
+    the incremental retry overwrites the same partition. After a failed full
+    rebuild the registry still holds the old executions, so only another
+    ``make live-rebuild`` repairs the table; the message says so. Only the
+    count and the partition values are rendered.
     """
     if isinstance(item.rows, bool) or not isinstance(item.rows, int) or item.rows < 0:
         msg = f"{label} {item.execution_id}: row count is not a count"
         raise BronzeError(msg)
+    repair = (
+        "; rerun make live-rebuild" if rebuild else "; the next refresh rewrites it"
+    )
     message = _literal(
         f"{label} {item.execution_id}: Bronze rows differ from the manifest count"
+        + repair
     )
     return [
         f"SELECT assert_true(COUNT(*) = {item.rows}, {message}) AS rows_match "
