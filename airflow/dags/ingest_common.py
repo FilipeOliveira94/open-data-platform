@@ -17,7 +17,7 @@ from datetime import timedelta
 
 from airflow.providers.standard.operators.python import PythonOperator
 from airflow.sdk import Asset, Param
-from airflow.sdk.exceptions import AirflowSkipException
+from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 
 REPO = "/opt/odp/repo"
 
@@ -67,9 +67,21 @@ RAW_SOURCES = (
 )
 
 
+# Raw sources that land and emit their Asset, but that ``transform_lakehouse``
+# does not refresh yet: ODP-95 moves the BioGuardia sources to RAW_SOURCES.
+LANDING_ONLY_RAW_SOURCES = ("bioguardia_ops", "bioguardia_finance")
+
+BIOGUARDIA_LANDING = "open_data_platform.ingestion.bioguardia.landing"
+# Exit statuses of the BioGuardia landing CLI; a unit test checks they equal
+# ``open_data_platform.ingestion.bioguardia.landing``.
+DROP_WAIT_EXIT_CODE = 75
+DROP_OVERDUE_EXIT_CODE = 76
+DROP_REJECTED_EXIT_CODE = 77
+
+
 def raw_asset(source_id: str) -> Asset:
     """The Asset that stands for new raw objects of one source."""
-    if source_id not in RAW_SOURCES:
+    if source_id not in RAW_SOURCES + LANDING_ONLY_RAW_SOURCES:
         msg = f"unknown raw source: {source_id}"
         raise ValueError(msg)
     return Asset(name=f"raw_{source_id}", uri=f"odp-raw://{source_id}")
@@ -85,26 +97,61 @@ DEFAULT_ARGS: dict[str, object] = {
 }
 
 
-def run_python_args(*args: object, skip_exit_code: int | None = None) -> None:
+def run_python_args(
+    *args: object,
+    skip_exit_code: int | None = None,
+    fail_exit_code: int | None = None,
+) -> None:
     """Run ``python`` with ``args`` and fail when the process exits non-zero.
 
     An exception while waiting (Airflow timeout, SIGTERM, or any other) and a
     normal exit both end with the child's process group stopped, so Spark,
     Java, and dbt descendants do not outlive the task. ``skip_exit_code``
-    turns that status into a skipped task.
+    turns that status into a skipped task; ``fail_exit_code`` into a failure
+    without retries (a deterministic rejection).
     """
-    command = ["python", *(str(arg) for arg in args)]
-    process = subprocess.Popen(command, cwd=REPO, start_new_session=True)
-    try:
-        returncode = process.wait()
-    finally:
-        _stop_process_group(process)
+    returncode = _run_python(args)
     if skip_exit_code is not None and returncode == skip_exit_code:
         msg = "entrypoint had nothing to do"
         raise AirflowSkipException(msg)
+    if fail_exit_code is not None and returncode == fail_exit_code:
+        msg = f"entrypoint rejected its input (status {returncode}); no retry"
+        raise AirflowFailException(msg)
     if returncode != 0:
         msg = f"entrypoint exited with status {returncode}"
         raise RuntimeError(msg)
+
+
+def poke_python_args(
+    *args: object,
+    wait_exit_code: int,
+    fail_exit_codes: tuple[int, ...] = (),
+) -> bool:
+    """A sensor poke: ``python`` with ``args``; status 0 is done.
+
+    ``wait_exit_code`` means not yet (poke again). A status in
+    ``fail_exit_codes`` fails the sensor without retries; any other non-zero
+    status fails the try, and the task's retries apply.
+    """
+    returncode = _run_python(args)
+    if returncode == 0:
+        return True
+    if returncode == wait_exit_code:
+        return False
+    if returncode in fail_exit_codes:
+        msg = f"sensor entrypoint gave up (status {returncode}); no retry"
+        raise AirflowFailException(msg)
+    msg = f"sensor entrypoint exited with status {returncode}"
+    raise RuntimeError(msg)
+
+
+def _run_python(args: tuple[object, ...]) -> int:
+    command = ["python", *(str(arg) for arg in args)]
+    process = subprocess.Popen(command, cwd=REPO, start_new_session=True)
+    try:
+        return process.wait()
+    finally:
+        _stop_process_group(process)
 
 
 def _stop_process_group(process: subprocess.Popen[bytes]) -> None:
@@ -152,6 +199,8 @@ def python_task(
     skip_exit_code: int | None = None,
     trigger_rule: str | None = None,
     retries: int | None = None,
+    fail_exit_code: int | None = None,
+    execution_timeout: timedelta | None = None,
 ) -> PythonOperator:
     """Return a task that runs ``python`` with the rendered argument vector.
 
@@ -160,6 +209,8 @@ def python_task(
     extra: dict[str, object] = {}
     if retries is not None:
         extra["retries"] = retries
+    if execution_timeout is not None:
+        extra["execution_timeout"] = execution_timeout
     if pool is not None:
         extra["pool"] = pool
     if outlets:
@@ -170,10 +221,72 @@ def python_task(
         task_id=task_id,
         python_callable=run_python_args,
         op_args=op_args,
-        op_kwargs={"skip_exit_code": skip_exit_code},
+        op_kwargs={
+            "skip_exit_code": skip_exit_code,
+            **({"fail_exit_code": fail_exit_code} if fail_exit_code else {}),
+        },
         show_return_value_in_logs=False,
         **extra,
     )
+
+
+# A BioGuardia run's data interval is its export date; the empty bound of a run
+# without one fails the CLI before it reads anything.
+DROP_WINDOW_START = (
+    "{{ data_interval_start.isoformat() if data_interval_start else '' }}"
+)
+# Sensor pokes every five minutes; the CLI fails it at the release deadline,
+# and ``timeout`` is the hard backstop (36 hours after the first poke).
+DROP_POKE_INTERVAL = timedelta(minutes=5)
+DROP_SENSOR_TIMEOUT = timedelta(hours=36)
+# Verifying and landing a scale-1 drop, plus a version 2 from the lookback.
+DROP_LAND_TIMEOUT = timedelta(minutes=90)
+
+
+def bioguardia_landing_tasks(source_id: str) -> PythonOperator:
+    """``wait_for_drop >> land_drop`` for one BioGuardia source (ODP-94).
+
+    ``wait_for_drop`` pokes ``landing status``: done when the date's drop is
+    complete and released, failed without retries when the release deadline
+    passed (the date stays a gap in the coverage ledger). ``land_drop`` runs
+    ``landing land``; a drop that fails its manifest checks fails the task
+    without retries. Returns the landing task.
+    """
+    from airflow.providers.standard.sensors.python import PythonSensor
+
+    when = ["--source", source_id, "--window-start", DROP_WINDOW_START]
+    wait = PythonSensor(
+        task_id="wait_for_drop",
+        python_callable=poke_python_args,
+        op_args=["-m", BIOGUARDIA_LANDING, "status", *when],
+        op_kwargs={
+            "wait_exit_code": DROP_WAIT_EXIT_CODE,
+            "fail_exit_codes": (DROP_OVERDUE_EXIT_CODE, DROP_REJECTED_EXIT_CODE),
+        },
+        mode="reschedule",
+        poke_interval=DROP_POKE_INTERVAL,
+        timeout=DROP_SENSOR_TIMEOUT,
+    )
+    land = python_task(
+        "land_drop",
+        [
+            "-m",
+            BIOGUARDIA_LANDING,
+            "land",
+            *when,
+            "--dag-id",
+            "{{ dag.dag_id }}",
+            "--airflow-run-id",
+            "{{ run_id }}",
+            "--ingestion-ts",
+            RUN_INGESTION_TS,
+        ],
+        outlets=[raw_asset(source_id)],
+        fail_exit_code=DROP_REJECTED_EXIT_CODE,
+        execution_timeout=DROP_LAND_TIMEOUT,
+    )
+    wait >> land
+    return land
 
 
 def postgres_extract_task(
