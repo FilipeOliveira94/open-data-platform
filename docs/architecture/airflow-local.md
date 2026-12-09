@@ -422,6 +422,31 @@ Airflow 3.4 selects a past window only through `airflow backfill create`. `airfl
 
 Each backfill run emits the `raw_olist_synth_cdc` Asset. `transform_lakehouse` (`max_active_runs=1`, `batch_asset_events=True`) runs once for the first event, and one follow-up consumes every event queued meanwhile. A backfill of N windows therefore gives far fewer than N refreshes, and each refresh promotes only raw objects not promoted before (ADR-0024).
 
+## BioGuardia landing (ODP-94)
+
+`ingest_bioguardia_ops` and `ingest_bioguardia_finance` land the daily export drops of [`odp-landing`](../sources/bioguardia-ops-export.md) in raw. The work is `open_data_platform.ingestion.bioguardia.landing`; the DAG files only wire it (`ingest_common.bioguardia_landing_tasks`).
+
+| Setting | Value |
+| --- | --- |
+| Timetable | `CronDataIntervalTimetable("0 0 * * *", timezone="America/Sao_Paulo")`: the data interval is one export date, `[D 00:00-03:00, D+1 00:00-03:00)` |
+| Start, catchup | `start_date` 2026-11-26 00:00-03:00 (the first export date), `catchup=True`, `max_active_runs=1`, paused at creation |
+| `wait_for_drop` | `PythonSensor` in reschedule mode, poke every 5 minutes, running `landing status`. Done when the date has a complete (`_SUCCESS`), released (`released_at` not after now) drop. Fails without retries once the expected release (02:00 ops, 06:00 finance, local, the next day) is 12 hours past; a catchup run of an old missing date fails on its first poke. The 36-hour sensor `timeout` is a backstop |
+| `land_drop` | `landing land --source S --window-start <interval start>`, 90-minute timeout. Exit 77 (a drop that failed its checks) fails without retries; other failures retry twice |
+| Outlet | `raw_bioguardia_ops` or `raw_bioguardia_finance`. `transform_lakehouse` does not consume them yet (`LANDING_ONLY_RAW_SOURCES`); ODP-95 adds them |
+| Environment | `ODP_LANDING_BUCKET` and `ODP_BIOGUARDIA_LANDING_WORK_DIR` (`/opt/odp/work/bioguardia-landing`, on the lakehouse work volume) |
+
+What `land_drop` does, in order:
+
+1. Takes the newest version of the date that is complete and released. A newer version not released yet (written in advance with `--allow-future`) neither lands nor hides the released one.
+2. Checks `_SUCCESS` against the manifest's SHA-256, then the manifest against the path and the contracts. A manifest whose table schema the contract does not know (such as `devices` schema version 2 before ODP-95) fails the drop.
+3. Streams every file to the work directory and checks its bytes and SHA-256, then counts and classifies its records, streamed. The first failure rejects the drop: nothing is written to raw or the ledger, and the message names the file and the check, never a value.
+4. Writes each table file byte for byte, its quarantine sidecar and its `_COMPLETE`, then the manifest and the drop's `_COMPLETE`, then the coverage rows (one per table and one for `export_manifest`) in one transaction. The keys are in [raw storage layout](raw-storage-layout.md#bioguardia-drops-odp-94).
+5. Checks the previous seven export dates for a released version 2 that is not in raw yet, and lands it the same way. A version 2 released later than that is not picked up; `landing land --source S --export-date D --export-version 2` lands it by hand.
+
+A re-run of a date writes the same keys. `landing land --export-date D` (with `--export-version N` for one version, `--no-coverage` to leave the ledger alone) runs the same code outside Airflow.
+
+The coverage report reads the BioGuardia sources with `make coverage-report SOURCE=bioguardia_ops` (or `bioguardia_finance`). A window counts as covered when its `export_manifest` row exists, so `canopy_surveys`, which a drop holds only on the first day of a month, is never a gap. A window is due at its expected release plus the 12-hour deadline. A version 2 shows as a re-run of its date, not an overlap.
+
 ## Lakehouse refresh trigger (P3-13)
 
 Every ingestion DAG emits an Airflow Asset per raw source it lands, on the success of its ingest or extract task:

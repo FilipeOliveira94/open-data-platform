@@ -13,7 +13,7 @@ The directory and file stem must match `source_id` and `dataset`. Those identifi
 | Block | Fields | Meaning |
 | --- | --- | --- |
 | Identity | `contract_version`, `source_id`, `dataset`, `description`, `grain`, `primary_key` | What one record is, and which fields identify it |
-| Payload | `payload_format` (`csv`, `json`, or `jsonl`), optional `record_locator` + `envelope_fields` | How the raw object is shaped |
+| Payload | `payload_format` (`csv`, `json`, or `jsonl`), optional `record_locator` + `envelope_fields`, optional `compression` (`gzip`; absent means plain bytes) | How the raw object is shaped |
 | Schema | `fields[]` with `name`, `type`, `nullable`, `classification`, `description`; `precision` and `scale` on a `decimal` field | Expected columns or object keys |
 | Invalid rows | `on_invalid` (`quarantine_exclude`, `quarantine_flag`, or `fail_batch`) | Declared row-level policy: [Silver handling](#silver-handling-of-quarantined-records-p3-07) |
 | Volume guard | `volume_guard.min_row_ratio` (in `(0, 1]`) | Required on `snapshot` and `full_refresh`, rejected on the others: [volume guard](#volume-guard-p3-07) |
@@ -27,7 +27,7 @@ Logical types are `string`, `integer`, `number`, `decimal`, `boolean`, `timestam
 
 Field classification is `public`, `internal`, or `pii`. The dataset classification is the strictest of its fields (envelope included). It is computed by the loader and is not stored, so the rollup cannot drift from the fields.
 
-`governance.owner` is a role. Version 1 uses `platform`. `governance.source_family` is the ingest label: `olist_analysis` (Olist files, marketing funnel, IBGE, PostgreSQL) or `product_analysis` (DummyJSON, clickstream). It is not a Gold schema. Gold schemas are listed in [Gold model design](gold-model-design.md) and [ADR-0012](../decisions/0012-medallion-layers.md). One source family feeds several Gold schemas.
+`governance.owner` is a role. Version 1 uses `platform`. `governance.source_family` is the ingest label: `olist_analysis` (Olist files, marketing funnel, IBGE, PostgreSQL), `product_analysis` (DummyJSON, clickstream) or `conservation_analysis` (the BioGuardia exports, ODP-94). It is not a Gold schema. Gold schemas are listed in [Gold model design](gold-model-design.md) and [ADR-0012](../decisions/0012-medallion-layers.md). One source family feeds several Gold schemas.
 
 `provenance.system` is the static producer name: `kaggle`, `dummyjson`, `postgres`, `ibge`, or `generator`. `generator` is the in-repo demo storefront clickstream generator. Execution lineage stays on the raw object (`source_id`, `execution_id`, `_ingestion_ts` from P1-02). Job and column lineage is emitted later from real runs (OpenLineage and dbt, D-010). Contracts do not list downstream models.
 
@@ -189,6 +189,8 @@ Raise `contract_version` and append a `changelog` note in the same change as any
 | `olist_synth_cdc` | `sellers`, `customers`, `orders`, `order_items` | `incremental_window` | `postgres` |
 | `ibge_localidades` | `municipios` (`view=nivelado`) | `full_refresh` | `ibge` |
 | `demo_storefront` | `clickstream` (one user action per JSONL line) | `append_only` (contract version 3; `snapshot` before P3-12) | `generator` |
+| `bioguardia_ops` | 22 tables of the daily operations export (gzip CSV; `soil_lab_results` and `camera_trap_images` gzip JSONL) | `snapshot` (6 master tables), `incremental_window` on `updated_at` (7 change tables), `append_only` (9) | `generator` |
+| `bioguardia_finance` | `fine_payments` (gzip CSV) | `append_only` | `generator` |
 
 Olist column `product_name_lenght` and `product_description_lenght` keep the published spelling.
 
@@ -200,11 +202,13 @@ IBGE `municipios` is a JSON array. UF and macro-region attributes are columns on
 
 Demo storefront `clickstream` is JSONL: one user action per line, with no envelope. `event_time` is UTC with millisecond precision and a `Z` suffix. Actions are spaced at 500 per second of event time. `product_id` is null on some `page_view` rows. Identifiers are generated tokens and do not join Olist or DummyJSON. Daily batch, weekly batch, and CDC stay on PostgreSQL.
 
+The 23 BioGuardia contracts (ODP-94) are rendered from the generator's table specs by `python -m open_data_platform.simulators.bioguardia contracts --out config/contracts`; `tests/unit/contracts/test_bioguardia_contracts.py` fails when a committed contract drifts from the spec. Contract version 1 is schema version 1: `devices.power_source` (schema version 2, from `ODP_BIOGUARDIA_SCHEMA_V2_FROM`) waits for contract version 2 in ODP-95, and until then a drop whose manifest lists it fails its checks. `pii` marks every identity number (CPF, CNPJ), name, contact, personal coordinate and free-text field; surrogate ids such as `staff_id` and `citizen_id` stay `internal` (Filipe, 2026-12-09). Every table is `quarantine_flag`. The two sources are in `LANDING_ONLY_SOURCES` (`contracts/model.py`): they land in raw, and Bronze, Silver and the reconciliation checks skip them (`load_lakehouse_contracts`) until ODP-95 wires them.
+
 BrasilAPI CEP is not a contracted source ([ADR-0021](../decisions/0021-withdraw-brasilapi-cep.md)). IBGE and Olist geolocation cover the joinable geography.
 
 ## Package
 
-`open_data_platform.contracts` loads the YAML with PyYAML (`safe_load`) and rejects unknown keys, missing nullability, keys that are not fields, and `source_id` / `dataset` values that cannot appear in a raw object key. `contracts.records` classifies records after a writer has already accepted the payload shape. It does not open files or call a storage client.
+`open_data_platform.contracts` loads the YAML with PyYAML (`safe_load`) and rejects unknown keys, missing nullability, keys that are not fields, and `source_id` / `dataset` values that cannot appear in a raw object key. `contracts.records` classifies records after a writer has already accepted the payload shape. It does not open files or call a storage client. `contracts.stream` reads a plain or gzip CSV or JSONL payload one record at a time and classifies it with the same findings, keeping one 8-byte hash per key in a temporary SQLite file and confirming repeated hashes on a second pass (ODP-94), so a 19M-record table never sits in memory.
 
 `config/contracts` is a repository directory. The loader finds it by walking parents of the module. It is not installed as package data.
 

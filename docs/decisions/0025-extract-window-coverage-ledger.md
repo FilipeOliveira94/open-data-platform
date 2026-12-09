@@ -13,6 +13,8 @@
 
 > **R1-03 (2026-11-27):** the source `postgres_oltp` is now `olist_synth_cdc`, the PostgreSQL schema `oltp` is now `olist_synth`, and the Gold schema `oltp_operations` is now `olist_synth_operations` (with `_olist_synth_` model names). This record keeps the names of its date.
 
+> **ODP-94 (2026-12-09):** the BioGuardia export landing (`bioguardia_ops`, `bioguardia_finance`) writes the ledger too, with daily windows on the agency's day (`[D 00:00-03:00, D+1 00:00-03:00)`). `coverage.SOURCE_CADENCES` holds each source's cadences and `report --source` picks one (`make coverage-report SOURCE=bioguardia_ops`). A BioGuardia window counts as covered by its `export_manifest` row, one per drop, so a table that a drop may omit (`canopy_surveys`) is never a gap. A version 2 of a date records the same window again under its own execution id (`<date>-v2`); the report shows it as a re-run, not an overlap.
+
 ## Context / problem
 
 The daily and weekly PostgreSQL DAGs (P3-04, P3-05) take their window from the Airflow data interval and keep no watermark. Two questions had no answer outside the Airflow metadata database: which windows have been extracted successfully, and which are missing or overlap. Raw object keys carry the window in their name, but listing raw storage does not say whether all datasets of an execution finished, which Airflow run wrote them, or how many rows they held. P3-06 needs a queryable record that a gap report can compare with the expected windows of each cadence.
