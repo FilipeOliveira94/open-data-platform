@@ -257,6 +257,21 @@ def test_prune_keeps_the_newest_runs(tmp_path: Path) -> None:
     assert "latest/run.json" in _published(store)
 
 
+def test_prune_deletes_run_json_last(tmp_path: Path) -> None:
+    deleted: list[str] = []
+
+    class _Recording(FakeS3):
+        def delete_object(self, *, Bucket: str, Key: str) -> None:
+            deleted.append(Key)
+            super().delete_object(Bucket=Bucket, Key=Key)
+
+    store = _Recording()
+    _publish_runs(store, tmp_path, 2)
+    dbt_artifacts.prune_runs(store, BUCKET, keep=1)
+    assert len(deleted) == 3
+    assert deleted[-1].endswith("/run.json")
+
+
 def test_prune_never_deletes_the_run_latest_names(tmp_path: Path) -> None:
     store = FakeS3()
     target = _target(tmp_path)

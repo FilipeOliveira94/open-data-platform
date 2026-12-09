@@ -299,6 +299,7 @@ def prune_runs(client: BaseClient, bucket: str, keep: int) -> PruneResult:
     newest_first = sorted(by_prefix, reverse=True)
     drop = [p for p in newest_first[keep:] if p != protected]
     for prefix in drop:
-        for key in by_prefix[prefix]:
+        # run.json last: a run cut short by a failure does not look complete.
+        for key in sorted(by_prefix[prefix], key=lambda k: k.endswith(RUN_FILE)):
             client.delete_object(Bucket=bucket, Key=key)
     return PruneResult(deleted=tuple(drop), kept=len(by_prefix) - len(drop))
