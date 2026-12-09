@@ -89,7 +89,7 @@ The proposed design keeps three update paths apart, so streaming does not replac
 | --- | --- | --- |
 | Daily batch | Windowed PostgreSQL extract of the previous UTC day | Verified (Phase 3) |
 | Weekly batch | Re-extract of the previous week for late commits; Silver keeps one row per key | Verified (Phase 3) |
-| Streaming CDC | PostgreSQL logical replication, Debezium, Kafka, Spark Structured Streaming | **Planned (v0.2.0)** |
+| Streaming CDC | PostgreSQL logical replication, Debezium, Kafka, Spark Structured Streaming into stream tables | **Delivered (v0.2.0)**; no Gold mart reads them yet |
 
 The batch path cannot see a hard delete at the source: a deleted row is never extracted, so it stays in Silver and Gold. Capturing deletes is the job of the CDC path. No exactly-once claim is made for any path.
 

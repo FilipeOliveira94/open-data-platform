@@ -24,11 +24,13 @@ The volumes in this document are the design targets at scale 1. P11-02 and P11-0
 
 | Use case | Latency | Batch tables | Stream topics | Gold issue |
 | --- | --- | --- | --- | --- |
-| Early wildfire and illegal deforestation detection | Minutes | `fire_hotspots`, `deforestation_alerts`, `incidents`, `citizen_reports`, `acoustic_detections` (chainsaw, gunshot) | `readings` (smoke, heat, weather), `alerts` | P11-13 |
-| Wildlife biodiversity and acoustic monitoring | Daily, weekly | `acoustic_recordings`, `acoustic_detections`, `camera_trap_images`, `species` | `alerts` (human presence) | P11-14 |
-| Watershed flood and drought | Hourly | `zones`, `devices` | `readings` (river gauges, soil moisture, rain) | P11-13 |
-| Reforestation and carbon | Monthly, seasonal | `planting_lots`, `soil_lab_results`, `canopy_surveys`, `species` | — | P11-14 |
-| Field operations and enforcement | Daily | `patrols`, `patrol_track_points`, `incidents`, `infraction_notices`, `fine_payments`, `staff` | — | P11-14 |
+| Early wildfire and illegal deforestation detection | Minutes | `fire_hotspots`, `deforestation_alerts`, `incidents`, `citizen_reports`, `acoustic_detections` (chainsaw, gunshot) | `readings` (smoke, heat, weather), `alerts` | ODP-102 (wildfire, Stage 2), ODP-138 (deforestation response, Stage 1) |
+| Wildlife biodiversity and acoustic monitoring | Daily, weekly | `acoustic_recordings`, `acoustic_detections`, `camera_trap_images`, `species` | `alerts` (human presence) | ODP-103 (Stage 1) |
+| Watershed flood and drought | Hourly | `zones`, `devices` | `readings` (river gauges, soil moisture, rain) | ODP-102 (Stage 2) |
+| Reforestation and carbon | Monthly, seasonal | `planting_lots`, `soil_lab_results`, `canopy_surveys`, `species` | — | ODP-103 (Stage 1) |
+| Field operations and enforcement | Daily | `patrols`, `patrol_track_points`, `incidents`, `infraction_notices`, `fine_payments`, `staff` | — | ODP-103 (Stage 1) |
+
+The stages and the work order are in [`docs/BIOGUARDIA.md`](../BIOGUARDIA.md): batch Gold first (Stage 1), the telemetry stream after (Stage 2).
 
 Binary media (audio files, camera-trap images, satellite rasters, LiDAR point clouds) are represented by their metadata and derived products. Generating the binaries is a candidate in the roadmap, not an issue: it adds storage without exercising the four cases below.
 
@@ -138,7 +140,7 @@ A single world model drives both feeds. The device fleet in `devices` is the fle
 - Sensitive species: `species.sensitive_location` marks species whose observation coordinates must be generalized.
 - Erasure: `erasure_requests` names reporters whose personal data must leave every layer, including Silver history and old table snapshots. From the effective date the source itself anonymizes the reporter row.
 
-P11-08 builds the protection: keyed pseudonyms, a restricted namespace for raw identifiers, free-text scrubbing measured against the planted list, location generalization, exclusions, and erasure through history.
+ODP-97 builds the protection: keyed pseudonyms, a restricted namespace for raw identifiers, free-text scrubbing measured against the planted list, location generalization, exclusions, and erasure through history. It is deferred (2026-12-08) for all sources; until then Silver holds these values, and the Gold boundary in [`docs/BIOGUARDIA.md`](../BIOGUARDIA.md) keeps them out of Gold, checked by a test.
 
 ### Data skew
 
@@ -149,7 +151,7 @@ P11-08 builds the protection: keyed pseudonyms, a restricted namespace for raw i
 - Chattering devices: on some days a few devices send at 30 times their cadence for hours.
 - Fire hotspots follow the dry season (July to October peak, December to March low).
 
-P11-11 measures the task skew these produce and the effect of AQE skew handling or salting.
+ODP-100 measures the task skew these produce and the effect of AQE skew handling or salting.
 
 ### SCD Type 2
 
@@ -158,13 +160,13 @@ P11-11 measures the task skew these produce and the effect of AQE skew handling 
 - Deletes are rows that leave the snapshot. A version 2 re-delivery repeats a snapshot that must not create versions.
 - The stream carries raw sensor values. The calibrated value of a reading needs the device's calibration valid at `event_time`; using the current row gives a wrong value for older readings.
 
-P11-07 builds the Type 2 dimensions and the as-of join; P11-10 applies it to the stream.
+ODP-96 builds the Type 2 dimensions and the as-of join; ODP-99 applies it to the stream.
 
 ### Reconciliation
 
-- **R1, export control totals:** the manifest of each drop gives row counts, exact sums and SHA-256 per file. P11-05 checks files before they land in raw, and P11-12 checks Silver against the totals.
-- **R2, stream completeness:** for each device and UTC day the stream should carry `generated - dropped` events of each stream, from `device_daily_counters`. Each missing event is classified as dropped on the device (counters), skipped by the gateway (gateway topic), or unexplained (for example, Kafka retention expired before the consumer read it). Outside a drill, unexplained loss is zero. Duplicates are counted separately.
-- **R3, fines against payments:** infraction notices from the Operations Hub against payments from the finance system, in exact BRL. Cases: matched, partial, overpaid, unmatched payment, paid after cancellation (refund due), and in transit (paid but posted in a later drop).
+- **R1, export control totals:** the manifest of each drop gives row counts, exact sums and SHA-256 per file. ODP-94 checks files before they land in raw and lands the manifest beside them, and ODP-101 checks Silver against the totals.
+- **R2, stream completeness:** for each device and UTC day the stream should carry `generated - dropped` events of each stream, from `device_daily_counters`. Each missing event is classified as dropped on the device (counters), skipped by the gateway (gateway topic), or unexplained (for example, Kafka retention expired before the consumer read it). Outside a drill, unexplained loss is zero. Duplicates are counted separately. ODP-142 checks it.
+- **R3, fines against payments:** infraction notices from the Operations Hub against payments from the finance system, in exact BRL. Cases: matched, partial, overpaid, unmatched payment, paid after cancellation (refund due), and in transit (paid but posted in a later drop). ODP-101 checks it.
 
 ## Synthetic data safety
 
@@ -194,13 +196,14 @@ The quality, reconciliation and PII issues compare their findings to these lists
 
 ## Volumes and storage budget
 
-Scale 1. The landing and Kafka figures are measured (P11-02, P11-03); the lakehouse figure is an estimate that P11-15 replaces.
+Scale 1. The landing and Kafka figures are measured (P11-02, P11-03); the lakehouse figure is an estimate that ODP-104 replaces.
 
 | Store | Growth | Bound |
 | --- | --- | --- |
 | `odp-landing` (ops and finance drops) | 357 MB per day (measured; 3.2 GB uncompressed) | 2 GB of gzip per drop (`ODP_BIOGUARDIA_MAX_DROP_BYTES`); no retention at the source |
 | Kafka volume | 1.24 GB per day measured (about 51 bytes per message with zstd) | 72 hours of retention (about 3.7 GB) and a `retention.bytes` cap per partition |
-| Telemetry Bronze and Silver (P11-09, P11-10) | 0.5 to 1 GB per day per layer | Retention set by P11-15 from measured growth |
+| Telemetry Bronze and Silver (ODP-98, ODP-99) | 0.5 to 1 GB per day per layer | Retention set by ODP-104 from measured growth |
+| Daily-export Bronze and Silver (ODP-95) | Measured by ODP-95 over five drops | No snapshot expiry until ODP-60 (deferred); ODP-95 writes incrementally so storage follows the data |
 
 The host used for development has 16 CPUs, 23 GB of memory in WSL2, and 870 GB of free disk (2026-11-26).
 
@@ -217,12 +220,13 @@ flowchart LR
   fin -- daily drop 06:00 BRT --> landing
   ops -- planted list --> evaluation[(MinIO odp-evaluation)]
   gw -- 1M events/h --> kafka[(Kafka, 72 h)]
-  landing -- P11-05 ingestion DAG --> raw[(odp-raw)]
-  raw -- P11-06 --> silver[Bronze and Silver]
-  kafka -- P11-09 streaming service --> tbronze[Telemetry Bronze]
-  tbronze -- P11-10 --> tsilver[Telemetry Silver and hourly aggregates]
-  silver -- P11-07 SCD2, P11-08 PII --> gold[Gold P11-13, P11-14]
-  tsilver --> gold
-  silver -- P11-12 --> recon[Reconciliation]
-  tsilver --> recon
+  landing -- ODP-94 ingestion DAG --> raw[(odp-raw)]
+  raw -- ODP-95 --> silver[Bronze and Silver]
+  silver -- ODP-103, ODP-138, Gold boundary --> gold[Batch Gold, Stage 1]
+  silver -- ODP-101 R1, R3 --> recon[Reconciliation]
+  kafka -- ODP-98 streaming service --> tbronze[Telemetry Bronze]
+  silver -- ODP-96 SCD2 --> tsilver
+  tbronze -- ODP-99 --> tsilver[Telemetry Silver and hourly aggregates]
+  tsilver -- ODP-102 --> sgold[Stream Gold, Stage 2]
+  tsilver -- ODP-142 R2 --> recon
 ```

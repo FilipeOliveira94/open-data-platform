@@ -2,6 +2,17 @@
 
 Release notes, one entry per closed milestone, grouped by value. Written by the PR that closes the milestone.
 
+## v0.2.0 PostgreSQL changes stream into the lakehouse (2026-12-08)
+
+Value: PostgreSQL inserts, updates and deletes reach the lakehouse continuously, beside the daily and weekly batch, with their semantics written down.
+
+- The OLTP source runs logical replication on the shared PostgreSQL server, with least-privilege roles for the batch extract and for CDC, and a WAL cap so an abandoned slot cannot fill the disk ([ODP-43](https://github.com/FilipeOliveira94/open-data-platform/issues/43)).
+- Debezium Connect on the shared Kafka broker writes every `olist_synth` insert, update, delete and truncate to Kafka at least once, as JSON with exact decimals; `make cdc-demo` shows each change type ([ODP-44](https://github.com/FilipeOliveira94/open-data-platform/issues/44), [ODP-45](https://github.com/FilipeOliveira94/open-data-platform/issues/45)).
+- A Spark Structured Streaming consumer applies those changes, deletes included, to its own `stream.*` Iceberg tables, ordered and deduplicated per key, with a rebuild path when it falls behind the 72-hour retention ([ODP-46](https://github.com/FilipeOliveira94/open-data-platform/issues/46)).
+- The report site shows results from a fresh full lakehouse rebuild ([ODP-126](https://github.com/FilipeOliveira94/open-data-platform/issues/126)).
+
+Not in this release: no Gold mart reads the stream tables yet, and SCD Type 2, the resilience scenarios, the batch regression check and the CDC live run moved to later work when BioGuardia batch Gold became the priority ([`docs/epics/cdc-streaming.md`](docs/epics/cdc-streaming.md)).
+
 ## v0.1.0 Batch lakehouse and report site (2026-12-02)
 
 Value: the batch platform runs end to end on the local stack, and a public site reports its verified results.

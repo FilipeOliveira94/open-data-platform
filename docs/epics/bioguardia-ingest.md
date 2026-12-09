@@ -14,6 +14,7 @@ The BioGuardia daily exports and telemetry stream land in Bronze and Silver with
 - Every pipeline issue answers each row of the [pipeline design checklist](../pipeline-design-checklist.md) with its evidence, or "not applicable" with a reason. Ingestion never reads the `odp-evaluation` bucket; tests and evidence compare findings to it.
 - A drop lands in raw only after its manifest checks pass; a defective drop is reported and lands nothing; a version 2 supersedes version 1.
 - SCD Type 2 dimensions use business effective times; stream readings use the calibration valid at event time.
+- 2026-12-08 (Filipe, [`docs/BIOGUARDIA.md`](../BIOGUARDIA.md)): the daily exports go first. ODP-94 and ODP-95 are Stage 1 (milestone v0.3.0 BioGuardia batch Gold); ODP-96, ODP-98 and ODP-99 are Stage 2 (v0.4.0 BioGuardia telemetry in Gold); ODP-104 and ODP-105 stay unscheduled. ODP-94 also lands each drop's `_manifest.json` in raw, so reconciliation R1 has its control totals. ODP-95 adds the BioGuardia raw Assets to `transform_lakehouse` and writes append and change tables incrementally, because snapshot expiry (ODP-60) is deferred; if its storage over five drops grows with history, ODP-60 moves ahead of ODP-103.
 
 ## Reports
 
@@ -29,6 +30,8 @@ None recorded yet.
 - The shared Kafka broker also carries the CDC path.
 
 ## Limitations
+
+- Silver holds the synthetic direct identifiers and free text until PII protection (ODP-97), deferred on 2026-12-08.
 
 - Out of scope: binary media (audio, camera-trap images, rasters, LiDAR); Schema Registry and Avro; Kafka authentication, TLS and multi-broker replication; real personal data or real species data; an exactly-once claim without a written proof.
 

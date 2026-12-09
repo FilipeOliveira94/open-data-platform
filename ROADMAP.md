@@ -1,6 +1,6 @@
 # Roadmap
 
-Attributes only. Scope and acceptance live in each GitHub issue; order lives in milestones and issue dependencies (within a milestone: dependencies first, then issue number). Rules: `~/.agents/claude/frameworks/epics.md`. The phase-era roadmap, with its legacy IDs (P0-01 … P11-19, R1-01 …), is frozen in [`docs/history/ROADMAP-phases.md`](docs/history/ROADMAP-phases.md).
+Attributes only. Scope and acceptance live in each GitHub issue; order lives in milestones and issue dependencies (within a milestone: dependencies first, then issue number). Rules: `~/.agents/claude/frameworks/epics.md`. The phase-era roadmap, with its legacy IDs (P0-01 … P11-19, R1-01 …), is frozen in [`docs/history/ROADMAP-phases.md`](docs/history/ROADMAP-phases.md). The BioGuardia work order is in [`docs/BIOGUARDIA.md`](docs/BIOGUARDIA.md).
 
 ## Epics
 
@@ -18,54 +18,34 @@ Attributes only. Scope and acceptance live in each GitHub issue; order lives in 
 | report-site | [ODP-122](https://github.com/FilipeOliveira94/open-data-platform/issues/122) | [docs/epics/report-site.md](docs/epics/report-site.md) |
 | bioguardia-ingest | [ODP-123](https://github.com/FilipeOliveira94/open-data-platform/issues/123) | [docs/epics/bioguardia-ingest.md](docs/epics/bioguardia-ingest.md) |
 | bioguardia-gold | [ODP-124](https://github.com/FilipeOliveira94/open-data-platform/issues/124) | [docs/epics/bioguardia-gold.md](docs/epics/bioguardia-gold.md) |
+| metrics-access | [ODP-137](https://github.com/FilipeOliveira94/open-data-platform/issues/137) | [docs/epics/metrics-access.md](docs/epics/metrics-access.md) |
 
-## v0.2.0 Streaming CDC beside batch
+## v0.3.0 BioGuardia batch Gold
 
-Value: PostgreSQL inserts, updates and deletes reach the lakehouse continuously, with stated semantics, while the daily and weekly batch keep working.
-
-| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| [ODP-43](https://github.com/FilipeOliveira94/open-data-platform/issues/43) | PostgreSQL logical replication prerequisites | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Sm/- | Planned |
-| [ODP-44](https://github.com/FilipeOliveira94/open-data-platform/issues/44) | Debezium on the shared Kafka broker | cdc-streaming | infrastructure | v0.2.0 Streaming CDC beside batch | Med/- | Md/- | Planned |
-| [ODP-45](https://github.com/FilipeOliveira94/open-data-platform/issues/45) | CDC path for insert / update / delete | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Md/- | Planned |
-| [ODP-46](https://github.com/FilipeOliveira94/open-data-platform/issues/46) | Spark Structured Streaming consumer | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Lg/- | Planned |
-| [ODP-47](https://github.com/FilipeOliveira94/open-data-platform/issues/47) | Semantics documentation (batch vs stream) | cdc-streaming | maintenance | v0.2.0 Streaming CDC beside batch | Lo/- | Sm/- | Planned |
-| [ODP-48](https://github.com/FilipeOliveira94/open-data-platform/issues/48) | Streaming resilience scenarios | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Md/- | Planned |
-| [ODP-49](https://github.com/FilipeOliveira94/open-data-platform/issues/49) | Batch path regression check | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Med/- | Sm/- | Planned |
-| [ODP-50](https://github.com/FilipeOliveira94/open-data-platform/issues/50) | SCD Type 2 history | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Lg/- | Planned |
-| [ODP-51](https://github.com/FilipeOliveira94/open-data-platform/issues/51) | Site update: Phase 4 | report-site | visibility | v0.2.0 Streaming CDC beside batch | Med/- | Sm/- | Planned |
-| [ODP-52](https://github.com/FilipeOliveira94/open-data-platform/issues/52) | CDC live run and consistency check | cdc-streaming | research | v0.2.0 Streaming CDC beside batch | Med/- | Md/- | Planned |
-| [ODP-133](https://github.com/FilipeOliveira94/open-data-platform/issues/133) | Incremental MERGE for incremental_window Silver | lakehouse | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Md/- | Planned |
-| [ODP-134](https://github.com/FilipeOliveira94/open-data-platform/issues/134) | Gold marts over the CDC stream tables | cdc-streaming | planned | v0.2.0 Streaming CDC beside batch | Hi/- | Md/- | Planned |
-| [ODP-135](https://github.com/FilipeOliveira94/open-data-platform/issues/135) | Race in the interleaved-transactions CDC integration test | cdc-streaming | fix | v0.2.0 Streaming CDC beside batch | Lo/- | Sm/- | Planned |
-
-## v0.3.0 Measured, observable platform
-
-Value: An operator can diagnose a failed or slow run from logs, metrics and lineage, and knows what the local stack costs to run.
+Value: the 23 BioGuardia daily datasets reach reconciled Gold marts that `governed-metrics-mcp` reads through dbt semantic models, published build manifests and a read-only Trino user (Stage 1).
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [ODP-54](https://github.com/FilipeOliveira94/open-data-platform/issues/54) | Structured logging conventions | observability | infrastructure | v0.3.0 Measured, observable platform | Hi/- | Md/- | Planned |
-| [ODP-55](https://github.com/FilipeOliveira94/open-data-platform/issues/55) | Prometheus and Grafana local stack | observability | infrastructure | v0.3.0 Measured, observable platform | Med/- | Md/- | Planned |
-| [ODP-56](https://github.com/FilipeOliveira94/open-data-platform/issues/56) | Pipeline metrics and dashboards | observability | infrastructure | v0.3.0 Measured, observable platform | Med/- | Md/- | Planned |
-| [ODP-57](https://github.com/FilipeOliveira94/open-data-platform/issues/57) | OpenLineage where supported | observability | infrastructure | v0.3.0 Measured, observable platform | Med/- | Md/- | Planned |
-| [ODP-58](https://github.com/FilipeOliveira94/open-data-platform/issues/58) | Local resource footprint and cost to run | footprint | research | v0.3.0 Measured, observable platform | Med/- | Md/- | Planned |
-| [ODP-59](https://github.com/FilipeOliveira94/open-data-platform/issues/59) | Alerts and runbooks | observability | infrastructure | v0.3.0 Measured, observable platform | Med/- | Sm/- | Planned |
-| [ODP-60](https://github.com/FilipeOliveira94/open-data-platform/issues/60) | Expire Iceberg snapshots and delete orphan Parquet | footprint | optimization | v0.3.0 Measured, observable platform | Hi/- | Md/- | Planned |
-| [ODP-61](https://github.com/FilipeOliveira94/open-data-platform/issues/61) | Site update: Phase 5 | report-site | visibility | v0.3.0 Measured, observable platform | Hi/- | Sm/- | Planned |
-| [ODP-62](https://github.com/FilipeOliveira94/open-data-platform/issues/62) | Observability and footprint live run and consistency check | observability | research | v0.3.0 Measured, observable platform | Med/- | Md/- | Planned |
+| [ODP-94](https://github.com/FilipeOliveira94/open-data-platform/issues/94) | Contracts and landing ingestion of the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
+| [ODP-95](https://github.com/FilipeOliveira94/open-data-platform/issues/95) | Bronze and Silver for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
+| [ODP-101](https://github.com/FilipeOliveira94/open-data-platform/issues/101) | Reconciliation: export totals (R1) and fines (R3) | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
+| [ODP-103](https://github.com/FilipeOliveira94/open-data-platform/issues/103) | Gold: biodiversity, restoration and operations | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
+| [ODP-138](https://github.com/FilipeOliveira94/open-data-platform/issues/138) | Gold: deforestation alert response time | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
+| [ODP-139](https://github.com/FilipeOliveira94/open-data-platform/issues/139) | Publish dbt manifest.json and semantic_manifest.json per Gold build | metrics-access | infrastructure | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
+| [ODP-140](https://github.com/FilipeOliveira94/open-data-platform/issues/140) | dbt semantic models and metrics for BioGuardia Gold | metrics-access | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
+| [ODP-141](https://github.com/FilipeOliveira94/open-data-platform/issues/141) | Read-only Trino user for BioGuardia Gold | metrics-access | security | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
 
-## v0.4.0 BioGuardia feeds in Silver
+## v0.4.0 BioGuardia telemetry in Gold
 
-Value: The 24M-row daily exports and the 1M-events-an-hour telemetry stream land in Bronze and Silver with their change types, deletes and SCD Type 2 dimensions.
+Value: the 1M-events-an-hour telemetry stream reaches Silver, SCD Type 2 calibration and reconciled Gold for wildfire and watershed (Stage 2).
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [ODP-94](https://github.com/FilipeOliveira94/open-data-platform/issues/94) | Contracts and landing ingestion of the daily exports | bioguardia-ingest | planned | v0.4.0 BioGuardia feeds in Silver | Hi/- | Lg/- | Planned |
-| [ODP-95](https://github.com/FilipeOliveira94/open-data-platform/issues/95) | Bronze and Silver for the daily exports | bioguardia-ingest | planned | v0.4.0 BioGuardia feeds in Silver | Hi/- | Lg/- | Planned |
-| [ODP-96](https://github.com/FilipeOliveira94/open-data-platform/issues/96) | SCD Type 2 dimensions from daily snapshots | bioguardia-ingest | planned | v0.4.0 BioGuardia feeds in Silver | Hi/- | Md/- | Planned |
-| [ODP-98](https://github.com/FilipeOliveira94/open-data-platform/issues/98) | Telemetry stream to Bronze | bioguardia-ingest | planned | v0.4.0 BioGuardia feeds in Silver | Hi/- | Lg/- | Planned |
-| [ODP-99](https://github.com/FilipeOliveira94/open-data-platform/issues/99) | Telemetry Silver and hourly aggregates | bioguardia-ingest | planned | v0.4.0 BioGuardia feeds in Silver | Hi/- | Lg/- | Planned |
+| [ODP-96](https://github.com/FilipeOliveira94/open-data-platform/issues/96) | SCD Type 2 dimensions from daily snapshots | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
+| [ODP-98](https://github.com/FilipeOliveira94/open-data-platform/issues/98) | Telemetry stream to Bronze | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Lg/- | Planned |
+| [ODP-99](https://github.com/FilipeOliveira94/open-data-platform/issues/99) | Telemetry Silver and hourly aggregates | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Lg/- | Planned |
+| [ODP-102](https://github.com/FilipeOliveira94/open-data-platform/issues/102) | Gold: wildfire and watershed | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Lg/- | Planned |
+| [ODP-142](https://github.com/FilipeOliveira94/open-data-platform/issues/142) | Reconciliation: stream completeness (R2) | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
 
 ## Later
 
@@ -76,17 +56,15 @@ Unscheduled work, no milestone, by type.
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [ODP-129](https://github.com/FilipeOliveira94/open-data-platform/issues/129) | Fresh-stack bootstrap: Olist staged CSVs and the coverage ledger | ci-testing | fix | - | Med/- | Sm/- | Planned |
-
-### User Requested Features
-
-| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| [ODP-126](https://github.com/FilipeOliveira94/open-data-platform/issues/126) | Site results from a fresh Gold run | report-site | user-requested | - | Hi/- | Md/- | Planned |
+| [ODP-135](https://github.com/FilipeOliveira94/open-data-platform/issues/135) | Race in the interleaved-transactions CDC integration test | cdc-streaming | fix | - | Lo/- | Sm/- | Planned |
 
 ### Planned Features
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-48](https://github.com/FilipeOliveira94/open-data-platform/issues/48) | Streaming resilience scenarios | cdc-streaming | planned | - | Hi/- | Md/- | Planned |
+| [ODP-49](https://github.com/FilipeOliveira94/open-data-platform/issues/49) | Batch path regression check | cdc-streaming | planned | - | Med/- | Sm/- | Planned |
+| [ODP-50](https://github.com/FilipeOliveira94/open-data-platform/issues/50) | SCD Type 2 history | cdc-streaming | planned | - | Hi/- | Lg/- | Planned |
 | [ODP-69](https://github.com/FilipeOliveira94/open-data-platform/issues/69) | Write-audit-publish for Silver and Gold | lakehouse | planned | - | Hi/- | Lg/- | Planned |
 | [ODP-74](https://github.com/FilipeOliveira94/open-data-platform/issues/74) | JupyterLab exploration notebooks | exploration-bi | planned | - | Med/- | Md/- | Planned |
 | [ODP-76](https://github.com/FilipeOliveira94/open-data-platform/issues/76) | Dashboards as code on verified Gold marts | exploration-bi | planned | - | Hi/- | Md/- | Planned |
@@ -98,15 +76,15 @@ Unscheduled work, no milestone, by type.
 | [ODP-88](https://github.com/FilipeOliveira94/open-data-platform/issues/88) | `check_contracts` DAG | data-quality | planned | - | Med/- | Md/- | Planned |
 | [ODP-89](https://github.com/FilipeOliveira94/open-data-platform/issues/89) | Alerts and runbook | data-quality | planned | - | Med/- | Md/- | Planned |
 | [ODP-90](https://github.com/FilipeOliveira94/open-data-platform/issues/90) | Failure scenarios | data-quality | planned | - | Med/- | Md/- | Planned |
-| [ODP-101](https://github.com/FilipeOliveira94/open-data-platform/issues/101) | Reconciliation | bioguardia-gold | planned | - | Hi/- | Md/- | Planned |
-| [ODP-102](https://github.com/FilipeOliveira94/open-data-platform/issues/102) | Gold: wildfire and watershed | bioguardia-gold | planned | - | Hi/- | Lg/- | Planned |
-| [ODP-103](https://github.com/FilipeOliveira94/open-data-platform/issues/103) | Gold: biodiversity, restoration and operations | bioguardia-gold | planned | - | Hi/- | Lg/- | Planned |
 | [ODP-105](https://github.com/FilipeOliveira94/open-data-platform/issues/105) | Orchestration and outage drills | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
+| [ODP-133](https://github.com/FilipeOliveira94/open-data-platform/issues/133) | Incremental MERGE for incremental_window Silver | lakehouse | planned | - | Hi/- | Md/- | Planned |
+| [ODP-134](https://github.com/FilipeOliveira94/open-data-platform/issues/134) | Gold marts over the CDC stream tables | cdc-streaming | planned | - | Hi/- | Md/- | Planned |
 
 ### Optimizations
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-60](https://github.com/FilipeOliveira94/open-data-platform/issues/60) | Expire Iceberg snapshots and delete orphan Parquet | footprint | optimization | - | Hi/- | Md/- | Planned |
 | [ODP-100](https://github.com/FilipeOliveira94/open-data-platform/issues/100) | Data skew: measure and mitigate | footprint | optimization | - | Med/- | Md/- | Planned |
 | [ODP-104](https://github.com/FilipeOliveira94/open-data-platform/issues/104) | Telemetry storage maintenance | bioguardia-ingest | optimization | - | Hi/- | Md/- | Planned |
 
@@ -114,6 +92,11 @@ Unscheduled work, no milestone, by type.
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-54](https://github.com/FilipeOliveira94/open-data-platform/issues/54) | Structured logging conventions | observability | infrastructure | - | Hi/- | Md/- | Planned |
+| [ODP-55](https://github.com/FilipeOliveira94/open-data-platform/issues/55) | Prometheus and Grafana local stack | observability | infrastructure | - | Med/- | Md/- | Planned |
+| [ODP-56](https://github.com/FilipeOliveira94/open-data-platform/issues/56) | Pipeline metrics and dashboards | observability | infrastructure | - | Med/- | Md/- | Planned |
+| [ODP-57](https://github.com/FilipeOliveira94/open-data-platform/issues/57) | OpenLineage where supported | observability | infrastructure | - | Med/- | Md/- | Planned |
+| [ODP-59](https://github.com/FilipeOliveira94/open-data-platform/issues/59) | Alerts and runbooks | observability | infrastructure | - | Med/- | Sm/- | Planned |
 | [ODP-64](https://github.com/FilipeOliveira94/open-data-platform/issues/64) | CI: Python lint/tests hardening | ci-testing | infrastructure | - | Med/- | Sm/- | Planned |
 | [ODP-65](https://github.com/FilipeOliveira94/open-data-platform/issues/65) | CI: dbt checks | ci-testing | infrastructure | - | Med/- | Md/- | Planned |
 | [ODP-66](https://github.com/FilipeOliveira94/open-data-platform/issues/66) | Isolated integration test job | ci-testing | infrastructure | - | Med/- | Md/- | Planned |
@@ -132,6 +115,8 @@ Unscheduled work, no milestone, by type.
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-51](https://github.com/FilipeOliveira94/open-data-platform/issues/51) | Site update: Phase 4 | report-site | visibility | - | Med/- | Sm/- | Planned |
+| [ODP-61](https://github.com/FilipeOliveira94/open-data-platform/issues/61) | Site update: Phase 5 | report-site | visibility | - | Hi/- | Sm/- | Planned |
 | [ODP-70](https://github.com/FilipeOliveira94/open-data-platform/issues/70) | Site update: Phase 6 | report-site | visibility | - | Med/- | Sm/- | Planned |
 | [ODP-78](https://github.com/FilipeOliveira94/open-data-platform/issues/78) | Site update: Phase 8 | report-site | visibility | - | Hi/- | Sm/- | Planned |
 | [ODP-91](https://github.com/FilipeOliveira94/open-data-platform/issues/91) | Site update: Phase 10 | report-site | visibility | - | Med/- | Sm/- | Planned |
@@ -141,12 +126,16 @@ Unscheduled work, no milestone, by type.
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-47](https://github.com/FilipeOliveira94/open-data-platform/issues/47) | Semantics documentation (batch vs stream) | cdc-streaming | maintenance | - | Lo/- | Sm/- | Planned |
 | [ODP-77](https://github.com/FilipeOliveira94/open-data-platform/issues/77) | Exploration, BI, ops, and site boundaries | exploration-bi | maintenance | - | Lo/- | Sm/- | Planned |
 
 ### Research
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-52](https://github.com/FilipeOliveira94/open-data-platform/issues/52) | CDC live run and consistency check | cdc-streaming | research | - | Med/- | Md/- | Planned |
+| [ODP-58](https://github.com/FilipeOliveira94/open-data-platform/issues/58) | Local resource footprint and cost to run | footprint | research | - | Med/- | Md/- | Planned |
+| [ODP-62](https://github.com/FilipeOliveira94/open-data-platform/issues/62) | Observability and footprint live run and consistency check | observability | research | - | Med/- | Md/- | Planned |
 | [ODP-71](https://github.com/FilipeOliveira94/open-data-platform/issues/71) | CI and security live run and consistency check | ci-testing | research | - | Med/- | Sm/- | Planned |
 | [ODP-73](https://github.com/FilipeOliveira94/open-data-platform/issues/73) | Notebook and BI compatibility PoC | exploration-bi | research | - | Med/- | Md/- | Planned |
 | [ODP-79](https://github.com/FilipeOliveira94/open-data-platform/issues/79) | Exploration and BI live run and consistency check | exploration-bi | research | - | Med/- | Md/- | Planned |
@@ -158,6 +147,18 @@ Unscheduled work, no milestone, by type.
 ## Delivered
 
 One table per closed milestone, newest first.
+
+### v0.2.0 PostgreSQL changes stream into the lakehouse
+
+Value: PostgreSQL inserts, updates and deletes reach the lakehouse stream tables continuously through logical replication, Debezium and Kafka, with stated semantics, beside the daily and weekly batch. Closed on 2026-12-08 with the rest of the CDC work moved to Later, when BioGuardia batch Gold became the priority ([`docs/epics/cdc-streaming.md`](docs/epics/cdc-streaming.md)).
+
+| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-43](https://github.com/FilipeOliveira94/open-data-platform/issues/43) | PostgreSQL logical replication prerequisites | cdc-streaming | planned | v0.2.0 PostgreSQL changes stream into the lakehouse | Hi/Hi | Sm/Md | Delivered |
+| [ODP-44](https://github.com/FilipeOliveira94/open-data-platform/issues/44) | Debezium on the shared Kafka broker | cdc-streaming | infrastructure | v0.2.0 PostgreSQL changes stream into the lakehouse | Med/Hi | Md/Md | Delivered |
+| [ODP-45](https://github.com/FilipeOliveira94/open-data-platform/issues/45) | CDC path for insert / update / delete | cdc-streaming | planned | v0.2.0 PostgreSQL changes stream into the lakehouse | Hi/Hi | Md/Lg | Delivered |
+| [ODP-46](https://github.com/FilipeOliveira94/open-data-platform/issues/46) | Spark Structured Streaming consumer | cdc-streaming | planned | v0.2.0 PostgreSQL changes stream into the lakehouse | Hi/Hi | Lg/Lg | Delivered |
+| [ODP-126](https://github.com/FilipeOliveira94/open-data-platform/issues/126) | Site results from a fresh Gold run | report-site | user-requested | v0.2.0 PostgreSQL changes stream into the lakehouse | Hi/Hi | Md/Md | Delivered |
 
 ### v0.1.0 Batch lakehouse and report site
 

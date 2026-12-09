@@ -1,9 +1,9 @@
 ---
 title: Operations
-description: CI since Phase 0, secrets handling, and the verified Phase 3 quality gate; observability, lineage, and the resource footprint are planned for v0.3.0.
+description: CI since Phase 0, secrets handling, and the verified Phase 3 quality gate; observability, lineage, and the resource footprint are planned without a milestone (ODP-54 to ODP-59).
 ---
 
-CI and the Phase 3 quality gate are **verified**. Observability, lineage, and the resource footprint are **planned (v0.3.0)**. The pipeline steps these checks guard are on the [Pipeline](../pipeline/) page.
+CI and the Phase 3 quality gate are **verified**. Observability, lineage, and the resource footprint are **planned** without a milestone (ODP-54 to ODP-59). The pipeline steps these checks guard are on the [Pipeline](../pipeline/) page.
 
 ## Continuous integration
 
@@ -64,11 +64,11 @@ Detail: [catchup, gaps, and backfill](https://github.com/FilipeOliveira94/open-d
 
 | Item | Status |
 | --- | --- |
-| Structured logging, Prometheus and Grafana, pipeline dashboards, alerts and runbooks | Planned (v0.3.0: ODP-54 to ODP-56, ODP-59) |
-| Lineage through OpenLineage | Planned (v0.3.0: ODP-57) |
-| Resource footprint and cost to run, measured on a stated machine | Planned (v0.3.0: ODP-58) |
-| Iceberg snapshot expiry and orphan file cleanup | Planned (v0.3.0: ODP-60) |
-| The Grafana dashboard image on this page | Planned (v0.3.0: ODP-61) |
+| Structured logging, Prometheus and Grafana, pipeline dashboards, alerts and runbooks | Planned (ODP-54 to ODP-56, ODP-59) |
+| Lineage through OpenLineage | Planned (ODP-57) |
+| Resource footprint and cost to run, measured on a stated machine | Planned (ODP-58) |
+| Iceberg snapshot expiry and orphan file cleanup | Planned (ODP-60) |
+| The Grafana dashboard image on this page | Planned (ODP-61) |
 | CI hardening, dbt checks in CI, an isolated integration job, resilience evidence, security checks | Planned (ODP-64 to ODP-68) |
 | Write-audit-publish for Silver and Gold | Planned (ODP-69) |
 | Table contracts in ODCS, a check results table, and contract alerts | Planned (ODP-86 to ODP-89) |
