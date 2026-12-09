@@ -1,0 +1,493 @@
+{
+ "metadata": {
+  "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json",
+  "dbt_version": "1.12.6",
+  "generated_at": "2026-12-09T19:22:25.488982Z",
+  "invocation_id": "e978d38e-1f1f-4045-94a5-8d7bc0f64662",
+  "invocation_started_at": "2026-12-09T19:22:25.174760Z",
+  "env": {},
+  "project_name": "open_data_platform",
+  "project_id": "3f07552de28b98a9334a7d15ffd9bec3",
+  "user_id": null,
+  "send_anonymous_usage_stats": false,
+  "adapter_type": "trino",
+  "quoting": {
+   "database": true,
+   "schema": true,
+   "identifier": true,
+   "column": null
+  },
+  "run_started_at": "2026-12-09T19:22:25.174936+00:00"
+ },
+ "nodes": {
+  "model.open_data_platform.dim_customers": {
+   "database": "iceberg",
+   "schema": "customer_crm",
+   "name": "dim_customers",
+   "resource_type": "model",
+   "package_name": "open_data_platform",
+   "path": "customer_crm/dim_customers.sql",
+   "original_file_path": "models/customer_crm/dim_customers.sql",
+   "unique_id": "model.open_data_platform.dim_customers",
+   "fqn": [
+    "open_data_platform",
+    "customer_crm",
+    "dim_customers"
+   ],
+   "alias": "dim_customers",
+   "checksum": {
+    "name": "sha256",
+    "checksum": "90d9b66a5d8065eaf7db9ab244983ce9c6fbf014bb687864cc79bea711b5a9c3"
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": "customer_crm",
+    "database": null,
+    "tags": [],
+    "meta": {},
+    "group": null,
+    "static_analysis": null,
+    "materialized": "table",
+    "incremental_strategy": null,
+    "batch_size": null,
+    "lookback": 1,
+    "begin": null,
+    "persist_docs": {},
+    "post-hook": [],
+    "pre-hook": [],
+    "quoting": {},
+    "column_types": {},
+    "full_refresh": null,
+    "unique_key": null,
+    "on_schema_change": "ignore",
+    "on_configuration_change": "apply",
+    "grants": {},
+    "packages": [],
+    "docs": {
+     "show": true,
+     "node_color": null
+    },
+    "contract": {
+     "enforced": false,
+     "alias_types": true
+    },
+    "event_time": null,
+    "concurrent_batches": null,
+    "access": "protected",
+    "freshness": null,
+    "on_error": null,
+    "latest_version_pointer": {
+     "enabled": null,
+     "alias": null
+    },
+    "properties": {
+     "format": "'PARQUET'",
+     "location": "'s3a://odp-warehouse/gold/customer_crm/dim_customers'"
+    },
+    "on_table_exists": "replace"
+   },
+   "tags": [],
+   "description": "",
+   "columns": {
+    "customer_unique_id": {
+     "name": "customer_unique_id",
+     "description": "",
+     "meta": {},
+     "data_type": null,
+     "constraints": [],
+     "quote": null,
+     "config": {
+      "meta": {},
+      "tags": []
+     },
+     "tags": [],
+     "granularity": null,
+     "dimension": null,
+     "entity": null,
+     "doc_blocks": []
+    }
+   },
+   "meta": {},
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": "open_data_platform://models/customer_crm/schema.yml",
+   "build_path": null,
+   "unrendered_config": {
+    "materialized": "table",
+    "on_table_exists": "replace",
+    "properties": "{'format': \"'PARQUET'\", 'location': \"'\" ~ gold_location('customer_crm', 'dim_customers') ~ \"'\"}",
+    "schema": "customer_crm"
+   },
+   "created_at": 1796844147.7821429,
+   "relation_name": "\"iceberg\".\"customer_crm\".\"dim_customers\"",
+   "raw_code": "{{ config(\n    schema='customer_crm',\n    properties={\n      \"format\": \"'PARQUET'\",\n      \"location\": \"'\" ~ gold_location('customer_crm', 'dim_customers') ~ \"'\"\n    }\n) }}\n\nwith ranked as (\n  select\n    c.customer_unique_id,\n    c.customer_city as city,\n    c.customer_state as state_code,\n    c.customer_zip_code_prefix as zip_prefix,\n    o.order_id,\n    o.order_purchase_timestamp,\n    row_number() over (\n      partition by c.customer_unique_id\n      order by o.order_purchase_timestamp desc, o.order_id desc\n    ) as rn\n  from {{ source('silver', 'olist_brazilian_ecommerce__customers') }} c\n  join {{ source('silver', 'olist_brazilian_ecommerce__orders') }} o\n    on o.customer_id = c.customer_id\n)\nselect\n  r.customer_unique_id,\n  r.city,\n  r.state_code,\n  r.zip_prefix,\n  m.municipality_id,\n  m.municipality_name\nfrom ranked r\nleft join {{ ref('dim_municipality') }} m\n  on m.municipality_name_norm = {{ normalize_place('r.city') }}\n and m.state_code = r.state_code\nwhere r.rn = 1",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [
+    {
+     "name": "dim_municipality",
+     "package": null,
+     "version": null
+    }
+   ],
+   "sources": [
+    [
+     "silver",
+     "olist_brazilian_ecommerce__customers"
+    ],
+    [
+     "silver",
+     "olist_brazilian_ecommerce__orders"
+    ]
+   ],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [
+     "macro.open_data_platform.gold_location",
+     "macro.open_data_platform.normalize_place"
+    ],
+    "nodes": [
+     "source.open_data_platform.silver.olist_brazilian_ecommerce__customers",
+     "source.open_data_platform.silver.olist_brazilian_ecommerce__orders",
+     "model.open_data_platform.dim_municipality"
+    ]
+   },
+   "compiled_path": null,
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "access": "protected",
+   "constraints": [],
+   "version": null,
+   "latest_version": null,
+   "deprecation_date": null,
+   "primary_key": [
+    "customer_unique_id"
+   ],
+   "time_spine": null
+  },
+  "test.open_data_platform.not_null_dim_customers_customer_unique_id.e3fe18087d": {
+   "database": "iceberg",
+   "schema": "dbt_test__audit",
+   "name": "not_null_dim_customers_customer_unique_id",
+   "resource_type": "test",
+   "package_name": "open_data_platform",
+   "path": "not_null_dim_customers_customer_unique_id.sql",
+   "original_file_path": "models/customer_crm/schema.yml",
+   "unique_id": "test.open_data_platform.not_null_dim_customers_customer_unique_id.e3fe18087d",
+   "fqn": [
+    "open_data_platform",
+    "customer_crm",
+    "not_null_dim_customers_customer_unique_id"
+   ],
+   "alias": "not_null_dim_customers_customer_unique_id",
+   "checksum": {
+    "name": "none",
+    "checksum": ""
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": "dbt_test__audit",
+    "database": null,
+    "tags": [],
+    "meta": {},
+    "group": null,
+    "static_analysis": null,
+    "materialized": "test",
+    "severity": "ERROR",
+    "store_failures": null,
+    "store_failures_as": null,
+    "sql_header": null,
+    "where": null,
+    "limit": null,
+    "fail_calc": "count(*)",
+    "warn_if": "!= 0",
+    "error_if": "!= 0"
+   },
+   "tags": [],
+   "description": "",
+   "columns": {},
+   "meta": {},
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": null,
+   "build_path": null,
+   "unrendered_config": {},
+   "created_at": 1796844147.7868886,
+   "relation_name": null,
+   "raw_code": "{{ test_not_null(**_dbt_generic_test_kwargs) }}",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [
+    {
+     "name": "dim_customers",
+     "package": null,
+     "version": null
+    }
+   ],
+   "sources": [],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [
+     "macro.dbt.test_not_null"
+    ],
+    "nodes": [
+     "model.open_data_platform.dim_customers"
+    ]
+   },
+   "compiled_path": null,
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "column_name": "customer_unique_id",
+   "file_key_name": "models.dim_customers",
+   "attached_node": "model.open_data_platform.dim_customers",
+   "test_metadata": {
+    "name": "not_null",
+    "kwargs": {
+     "column_name": "customer_unique_id",
+     "model": "{{ get_where_subquery(ref('dim_customers')) }}"
+    },
+    "namespace": null
+   }
+  }
+ },
+ "sources": {
+  "source.open_data_platform.silver.olist_brazilian_ecommerce__customers": {
+   "database": "iceberg",
+   "schema": "silver",
+   "name": "olist_brazilian_ecommerce__customers",
+   "resource_type": "source",
+   "package_name": "open_data_platform",
+   "path": "models/sources.yml",
+   "original_file_path": "models/sources.yml",
+   "unique_id": "source.open_data_platform.silver.olist_brazilian_ecommerce__customers",
+   "fqn": [
+    "open_data_platform",
+    "silver",
+    "olist_brazilian_ecommerce__customers"
+   ],
+   "source_name": "silver",
+   "source_description": "Typed Spark Silver tables (P2-04). Gold reads these; it does not replace the writer.",
+   "loader": "",
+   "identifier": "olist_brazilian_ecommerce__customers",
+   "quoting": {
+    "database": null,
+    "schema": null,
+    "identifier": null,
+    "column": null
+   },
+   "loaded_at_field": null,
+   "loaded_at_query": null,
+   "freshness": {
+    "warn_after": {
+     "count": null,
+     "period": null
+    },
+    "error_after": {
+     "count": null,
+     "period": null
+    },
+    "filter": null
+   },
+   "external": null,
+   "description": "",
+   "columns": {},
+   "meta": {},
+   "source_meta": {},
+   "tags": [],
+   "config": {
+    "enabled": true,
+    "event_time": null,
+    "freshness": {
+     "warn_after": {
+      "count": null,
+      "period": null
+     },
+     "error_after": {
+      "count": null,
+      "period": null
+     },
+     "filter": null
+    },
+    "loaded_at_field": null,
+    "loaded_at_query": null,
+    "meta": {},
+    "tags": [],
+    "static_analysis": null
+   },
+   "patch_path": null,
+   "unrendered_config": {
+    "loaded_at_field": null,
+    "loaded_at_query": null,
+    "meta": {},
+    "tags": []
+   },
+   "relation_name": "\"iceberg\".\"silver\".\"olist_brazilian_ecommerce__customers\"",
+   "created_at": 1796844147.944704,
+   "unrendered_database": "iceberg",
+   "unrendered_schema": "silver",
+   "doc_blocks": []
+  }
+ },
+ "macros": {},
+ "docs": {
+  "doc.dbt.__overview__": {
+   "name": "__overview__",
+   "resource_type": "doc",
+   "package_name": "dbt",
+   "path": "overview.md",
+   "original_file_path": "docs/overview.md",
+   "unique_id": "doc.dbt.__overview__",
+   "block_contents": "### Welcome!\n\nWelcome to the auto-generated documentation for your dbt project!\n\n### Navigation\n\nYou can use the `Project` and `Database` navigation tabs on the left side of the window to explore the models\nin your project.\n\n#### Project Tab\nThe `Project` tab mirrors the directory structure of your dbt project. In this tab, you can see all of the\nmodels defined in your dbt project, as well as models imported from dbt packages.\n\n#### Database Tab\nThe `Database` tab also exposes your models, but in a format that looks more like a database explorer. This view\nshows relations (tables and views) grouped into database schemas. Note that ephemeral models are _not_ shown\nin this interface, as they do not exist in the database.\n\n### Graph Exploration\nYou can click the blue icon on the bottom-right corner of the page to view the lineage graph of your models.\n\nOn model pages, you'll see the immediate parents and children of the model you're exploring. By clicking the `Expand`\nbutton at the top-right of this lineage pane, you'll be able to see all of the models that are used to build,\nor are built from, the model you're exploring.\n\nOnce expanded, you'll be able to use the `--select` and `--exclude` model selection syntax to filter the\nmodels in the graph. For more information on model selection, check out the [dbt docs](https://docs.getdbt.com/docs/model-selection-syntax).\n\nNote that you can also right-click on models to interactively filter and explore the graph.\n\n---\n\n### More information\n\n- [What is dbt](https://docs.getdbt.com/docs/introduction)?\n- Read the [dbt viewpoint](https://docs.getdbt.com/docs/viewpoint)\n- [Installation](https://docs.getdbt.com/docs/installation)\n- Join the [dbt Community](https://www.getdbt.com/community/) for questions and discussion"
+  }
+ },
+ "exposures": {},
+ "metrics": {},
+ "groups": {},
+ "selectors": {},
+ "disabled": {},
+ "parent_map": {
+  "test.open_data_platform.not_null_dim_customers_customer_unique_id.e3fe18087d": [
+   "model.open_data_platform.dim_customers"
+  ],
+  "unit_test.open_data_platform.dim_customers.dim_customers_latest_purchase_tie_takes_greater_order_id": [
+   "model.open_data_platform.dim_customers"
+  ],
+  "model.open_data_platform.dim_customers": [
+   "source.open_data_platform.silver.olist_brazilian_ecommerce__customers"
+  ],
+  "source.open_data_platform.silver.olist_brazilian_ecommerce__customers": []
+ },
+ "child_map": {
+  "test.open_data_platform.not_null_dim_customers_customer_unique_id.e3fe18087d": [],
+  "unit_test.open_data_platform.dim_customers.dim_customers_latest_purchase_tie_takes_greater_order_id": [],
+  "model.open_data_platform.dim_customers": [
+   "test.open_data_platform.not_null_dim_customers_customer_unique_id.e3fe18087d",
+   "unit_test.open_data_platform.dim_customers.dim_customers_latest_purchase_tie_takes_greater_order_id"
+  ],
+  "source.open_data_platform.silver.olist_brazilian_ecommerce__customers": [
+   "model.open_data_platform.dim_customers"
+  ]
+ },
+ "group_map": {},
+ "saved_queries": {},
+ "semantic_models": {},
+ "unit_tests": {
+  "unit_test.open_data_platform.dim_customers.dim_customers_latest_purchase_tie_takes_greater_order_id": {
+   "model": "dim_customers",
+   "given": [
+    {
+     "input": "source('silver', 'olist_brazilian_ecommerce__customers')",
+     "rows": [
+      {
+       "customer_id": "c1",
+       "customer_unique_id": "u1",
+       "customer_city": "campinas",
+       "customer_state": "SP",
+       "customer_zip_code_prefix": "13000"
+      },
+      {
+       "customer_id": "c2",
+       "customer_unique_id": "u1",
+       "customer_city": "sao paulo",
+       "customer_state": "SP",
+       "customer_zip_code_prefix": "01001"
+      }
+     ],
+     "format": "dict",
+     "fixture": null
+    },
+    {
+     "input": "source('silver', 'olist_brazilian_ecommerce__orders')",
+     "rows": [
+      {
+       "order_id": "o1",
+       "customer_id": "c1",
+       "order_purchase_timestamp": "2018-01-02 10:00:00"
+      },
+      {
+       "order_id": "o2",
+       "customer_id": "c2",
+       "order_purchase_timestamp": "2018-01-02 10:00:00"
+      }
+     ],
+     "format": "dict",
+     "fixture": null
+    },
+    {
+     "input": "ref('dim_municipality')",
+     "rows": [
+      {
+       "municipality_id": 3550308,
+       "municipality_name": "S\u00e3o Paulo",
+       "municipality_name_norm": "sao paulo",
+       "state_code": "SP"
+      }
+     ],
+     "format": "dict",
+     "fixture": null
+    }
+   ],
+   "expect": {
+    "rows": [
+     {
+      "customer_unique_id": "u1",
+      "city": "sao paulo",
+      "state_code": "SP",
+      "zip_prefix": "01001",
+      "municipality_id": 3550308
+     }
+    ],
+    "format": "dict",
+    "fixture": null
+   },
+   "name": "dim_customers_latest_purchase_tie_takes_greater_order_id",
+   "resource_type": "unit_test",
+   "package_name": "open_data_platform",
+   "path": "customer_crm/unit_tests.yml",
+   "original_file_path": "models/customer_crm/unit_tests.yml",
+   "unique_id": "unit_test.open_data_platform.dim_customers.dim_customers_latest_purchase_tie_takes_greater_order_id",
+   "fqn": [
+    "open_data_platform",
+    "customer_crm",
+    "dim_customers",
+    "dim_customers_latest_purchase_tie_takes_greater_order_id"
+   ],
+   "description": "A person with two orders at the same purchase timestamp takes the address of the order with the greater order_id.",
+   "overrides": null,
+   "depends_on": {
+    "macros": [],
+    "nodes": [
+     "model.open_data_platform.dim_customers"
+    ]
+   },
+   "config": {
+    "tags": [],
+    "meta": {},
+    "enabled": true,
+    "static_analysis": null
+   },
+   "checksum": "6394e1901f9fcdc796b979f40689355857cf99624000aa06b559b52b856d8822",
+   "schema": "customer_crm",
+   "created_at": 1796844147.8490884,
+   "versions": null,
+   "version": null
+  }
+ },
+ "functions": {}
+}

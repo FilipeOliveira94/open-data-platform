@@ -360,6 +360,20 @@ class _Recorder:
         return self.statuses.pop(0) if self.statuses else 0
 
 
+_DBT_FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "dbt_artifacts"
+# dbt-build publishes the dbt artifacts after a successful build (ODP-139).
+_GOLD_ENV = {"ODP_DBT_ARTIFACTS_BUCKET": "odp-dbt-artifacts"}
+
+
+def _dbt_wrote_artifacts(work: Path) -> FakeS3:
+    """Put dbt's target files in ``work`` as a real build would."""
+    target = work / "dbt-target"
+    target.mkdir(parents=True, exist_ok=True)
+    for name in ("manifest.json", "semantic_manifest.json"):
+        (target / name).write_bytes((_DBT_FIXTURE / name).read_bytes())
+    return FakeS3()
+
+
 def test_gold_steps_run_only_while_gold_is_pending(tmp_path: Path) -> None:
     registry = InMemoryPromotionRegistry()
     recorder = _Recorder()
@@ -378,8 +392,14 @@ def test_gold_steps_run_only_while_gold_is_pending(tmp_path: Path) -> None:
             "dbt-build", tmp_path, {}, _Recorder([2]), registry=registry
         )
     assert refresh.gold_mark(registry) is not None
+    store = _dbt_wrote_artifacts(tmp_path)
     assert medallion_build.run_step(
-        "dbt-build", tmp_path, {}, recorder, registry=registry
+        "dbt-build",
+        tmp_path,
+        _GOLD_ENV,
+        recorder,
+        registry=registry,
+        artifact_client=store,
     )
     assert recorder.calls[0][1] == "build"
     assert refresh.gold_mark(registry) is None
@@ -564,7 +584,13 @@ def test_a_failed_silver_check_blocks_gold_until_it_passes(
     assert medallion_build.run_step(
         "silver-checks", tmp_path / "b", {}, recorder, registry=registry
     )
+    store = _dbt_wrote_artifacts(tmp_path / "b")
     assert medallion_build.run_step(
-        "dbt-build", tmp_path / "b", {}, recorder, registry=registry
+        "dbt-build",
+        tmp_path / "b",
+        _GOLD_ENV,
+        recorder,
+        registry=registry,
+        artifact_client=store,
     )
     assert recorder.calls[0][1] == "build"

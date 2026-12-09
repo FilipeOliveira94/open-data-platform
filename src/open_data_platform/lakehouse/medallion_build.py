@@ -400,11 +400,14 @@ def run_step(
     registry: PromotionRegistry | None = None,
     allow_volume_drop: frozenset[tuple[str, str]] = frozenset(),
     run_log: RunLog | None = None,
+    artifact_client: object | None = None,
 ) -> bool:
     """Run one named step with ``work`` as the scratch directory.
 
     Return ``False`` when the step had nothing to do and wrote nothing.
     ``allow_volume_drop`` applies to the ``silver`` step only.
+    ``artifact_client`` is the S3 client ``dbt-build`` publishes the dbt
+    artifacts with (default: built from ``env``).
 
     With a ``run_log``, the step records one ``step_runs`` row for this
     attempt (ran, skipped, or failed with the exception type and a one-line
@@ -449,6 +452,7 @@ def run_step(
             registry,
             allow_volume_drop,
             run_log,
+            artifact_client,
         )
     except (RefreshError, RegistryError) as exc:
         error = MedallionBuildError(f"{step}: {exc}")
@@ -570,6 +574,7 @@ def _run_step(
     registry: PromotionRegistry | None,
     allow_volume_drop: frozenset[tuple[str, str]] = frozenset(),
     run_log: RunLog | None = None,
+    artifact_client: object | None = None,
 ) -> bool:
     from open_data_platform.lakehouse import refresh
 
@@ -671,7 +676,11 @@ def _run_step(
                     work.name,
                     refresh.read_dbt_runs(work / "dbt-target" / "run_results.json"),
                 )
+        # Only a build that exited 0 reaches here. A publish error fails the
+        # step before Gold completes, so the retry builds and publishes again.
+        client = _publish_dbt_artifacts(work, env, artifact_client)
         refresh.complete_gold(registry, work.name, marked)
+        _prune_dbt_artifacts(client, env)
         return True
     if step in {"dbt-parse", "dbt-reconcile", "dbt-unit"}:
         _run_dbt(step, work, env, run_command)
@@ -727,6 +736,55 @@ def _bronze_partition_reader(
             raise RefreshError(str(exc)) from exc
 
     return read
+
+
+def _publish_dbt_artifacts(
+    work: Path, env: Mapping[str, str], client: object | None
+) -> object:
+    """Publish the build's dbt artifacts (ODP-139); return the S3 client used."""
+    from open_data_platform.lakehouse import dbt_artifacts
+    from open_data_platform.object_storage import client_from_env
+
+    bucket = env.get("ODP_DBT_ARTIFACTS_BUCKET", "").strip()
+    if not bucket:
+        msg = "ODP_DBT_ARTIFACTS_BUCKET is not set; dbt artifacts not published"
+        raise MedallionBuildError(msg)
+    dbt_artifacts.keep_runs(env)  # refuse a bad setting before writing
+    client = client or client_from_env(env)
+    try:
+        result = dbt_artifacts.publish(
+            client,  # type: ignore[arg-type]
+            bucket,
+            work / "dbt-target",
+            work.name,
+            env,
+        )
+    except dbt_artifacts.ArtifactPublishError as exc:
+        raise MedallionBuildError(f"dbt-build: {exc}") from exc
+    print(f"dbt-build: published dbt artifacts to {bucket}/{result.run_prefix}")
+    return client
+
+
+def _prune_dbt_artifacts(client: object, env: Mapping[str, str]) -> None:
+    """Keep the newest per-run copies; a failure warns and leaves Gold built."""
+    from open_data_platform.lakehouse import dbt_artifacts
+
+    bucket = env["ODP_DBT_ARTIFACTS_BUCKET"].strip()
+    keep = dbt_artifacts.keep_runs(env)
+    try:
+        result = dbt_artifacts.prune_runs(client, bucket, keep)  # type: ignore[arg-type]
+    except Exception as exc:  # noqa: BLE001 - housekeeping must not fail Gold
+        print(
+            f"dbt-build: warning: pruning dbt artifact runs failed "
+            f"({type(exc).__name__}); the next publish prunes again",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    print(
+        f"dbt-build: kept {result.kept} dbt artifact runs (limit {keep}), "
+        f"deleted {len(result.deleted)}"
+    )
 
 
 def _run_dbt(
