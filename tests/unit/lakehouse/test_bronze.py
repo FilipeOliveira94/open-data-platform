@@ -123,11 +123,13 @@ def test_bucket_name_rejects_path_characters() -> None:
 
 
 def test_shipped_contracts_keep_primary_keys_and_drop_the_page_array() -> None:
+    # 18 tables, plus 25 BioGuardia drop tables, which have Silver (ODP-149)
+    # but whose Bronze is bronze_drops; render_bronze_sql still renders them.
     loaded = load_lakehouse_contracts()
-    assert len(loaded) == 18
+    assert len(loaded) == 18 + 25
     sql = render_bronze_sql([(item, 1) for item in loaded], "odp-warehouse")
-    assert sql.count("CREATE OR REPLACE TABLE bronze.") == 18
-    assert sql.count("'format-version' = '2'") == 18
+    assert sql.count("CREATE OR REPLACE TABLE bronze.") == 43
+    assert sql.count("'format-version' = '2'") == 43
     assert "s3a://odp-warehouse/catalog" not in sql
     for contract in loaded:
         columns = bronze_columns(contract)

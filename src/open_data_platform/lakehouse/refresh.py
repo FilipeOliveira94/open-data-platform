@@ -240,12 +240,21 @@ def refresh_silver(
     A volume guard failure (P3-07) is such a failure. ``allow_volume_drop``
     names ``snapshot`` or ``full_refresh`` datasets whose guard this run
     skips, to accept a real shrink of the source.
+
+    Drop tables (ODP-149, ``silver.drop_plan``) are planned on every run,
+    pending or not: an object waits until its whole drop is in Bronze, and
+    the manifest that completes the drop marks only ``export_manifest``
+    pending. One with nothing to apply and no pending flag is left alone.
+    ``deleted_records`` is written before the change tables it deletes from
+    (``cli.selected_entries`` order), and a failure stops the refresh.
     """
     from open_data_platform.lakehouse.silver import cli as silver
     from open_data_platform.lakehouse.silver.common import (
         SilverError,
         render_source_scripts,
     )
+    from open_data_platform.lakehouse.silver.drop_plan import plan_drop_write
+    from open_data_platform.lakehouse.silver.drops import MANIFEST_DATASET
     from open_data_platform.lakehouse.silver.incremental import plan_silver_write
 
     pending = silver_pending(registry)
@@ -266,6 +275,7 @@ def refresh_silver(
             entry
             for entry in available
             if (entry[0].source_id, entry[0].dataset) in pending
+            or entry[1].drop is not None
         )
     unchecked = registry.open_checks(BRONZE)
     held = sorted(
@@ -280,8 +290,26 @@ def refresh_silver(
     done: list[tuple[str, str]] = []
     writes: dict[tuple[str, str], SilverWrite] = {}
     try:
+        manifests: dict[str, dict[str, str]] = {}
         for contract, policy in entries:
             identity = (contract.source_id, contract.dataset)
+            if policy.drop is not None:
+                if contract.source_id not in manifests:
+                    manifests[contract.source_id] = registry.promoted(
+                        contract.source_id, MANIFEST_DATASET
+                    )
+                write = plan_drop_write(
+                    contract,
+                    promoted=registry.promoted(*identity),
+                    applied=registry.applied(*identity),
+                    manifest=manifests[contract.source_id],
+                    full_rebuild=full_rebuild,
+                )
+                if write.apply is None and not write.runs_spark:
+                    if identity not in pending:
+                        continue
+                writes[identity] = write
+                continue
             writes[identity] = plan_silver_write(
                 *identity,
                 policy.write_mode,
@@ -289,6 +317,11 @@ def refresh_silver(
                 applied=registry.applied(*identity),
                 full_rebuild=full_rebuild,
             )
+        entries = tuple(
+            entry
+            for entry in entries
+            if (entry[0].source_id, entry[0].dataset) in writes
+        )
         written = tuple(
             entry
             for entry in entries
@@ -423,19 +456,8 @@ def gold_selection(
 
 
 def silver_pending(registry: PromotionRegistry) -> dict[tuple[str, str], datetime]:
-    """Datasets pending for Silver, without those of ``BRONZE_ONLY_SOURCES``.
-
-    Bronze marks every dataset it writes pending for Silver. A Bronze-only
-    dataset keeps that mark until its Silver issue builds it; until then it
-    is not downstream work, so it does not keep a refresh from skipping.
-    """
-    from open_data_platform.contracts.model import BRONZE_ONLY_SOURCES
-
-    return {
-        identity: marked
-        for identity, marked in registry.pending(SILVER).items()
-        if identity[0] not in BRONZE_ONLY_SOURCES
-    }
+    """Datasets pending for Silver: Bronze marks every dataset it writes."""
+    return registry.pending(SILVER)
 
 
 def open_checks_summary(registry: PromotionRegistry) -> tuple[str, ...]:

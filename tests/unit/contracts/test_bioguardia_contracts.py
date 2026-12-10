@@ -11,11 +11,7 @@ from open_data_platform.contracts.load import (
     load_contracts,
     load_lakehouse_contracts,
 )
-from open_data_platform.contracts.model import (
-    BRONZE_ONLY_SOURCES,
-    DROP_SOURCES,
-    ContractError,
-)
+from open_data_platform.contracts.model import DROP_SOURCES, ContractError
 from open_data_platform.ingestion.bioguardia import DROP_DATASET
 from open_data_platform.simulators.bioguardia.catalog import all_tables
 from open_data_platform.simulators.bioguardia.contracts import write_contracts
@@ -118,15 +114,14 @@ def test_devices_contract_version_2_accepts_schema_versions_1_and_2() -> None:
         assert contract.schema_versions == (1,), contract.dataset
 
 
-def test_bronze_only_sources_reach_bronze_but_not_silver() -> None:
-    assert BRONZE_ONLY_SOURCES == SOURCES
+def test_drop_sources_reach_bronze_and_silver() -> None:
+    # ODP-149: BioGuardia has Silver, so every contract is a lakehouse contract.
     assert DROP_SOURCES == SOURCES
-    bronze = {c.source_id for c in load_bronze_contracts()}
-    lakehouse = {c.source_id for c in load_lakehouse_contracts()}
-    assert bronze == {c.source_id for c in load_contracts()}
-    assert SOURCES <= bronze
-    assert not lakehouse & SOURCES
-    assert lakehouse == bronze - SOURCES
+    bronze = {(c.source_id, c.dataset) for c in load_bronze_contracts()}
+    lakehouse = {(c.source_id, c.dataset) for c in load_lakehouse_contracts()}
+    assert bronze == {(c.source_id, c.dataset) for c in load_contracts()}
+    assert lakehouse == bronze
+    assert {source for source, _d in lakehouse} >= SOURCES
 
 
 def test_each_source_has_an_export_manifest_contract() -> None:

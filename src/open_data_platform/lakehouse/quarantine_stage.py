@@ -223,19 +223,13 @@ def silver_actions() -> dict[tuple[str, str], str]:
 
 def sidecar_policy(
     key: str, actions: Mapping[tuple[str, str], str]
-) -> tuple[str, str, str] | None:
+) -> tuple[str, str, str]:
     """``(source_id, dataset, silver_action)`` of a sidecar to stage.
 
-    ``None`` for a Bronze-only source: it is not in Silver yet, so nothing
-    was excluded or flagged there; its Silver issue (BioGuardia: ODP-149)
-    stages these findings. A dataset without a quarantine policy fails with
-    its name, so no finding is dropped silently.
+    A dataset without a quarantine policy fails with its name, so no
+    finding is dropped silently.
     """
-    from open_data_platform.contracts.model import BRONZE_ONLY_SOURCES
-
     source_id, dataset = parse_quarantine_key(key)
-    if source_id in BRONZE_ONLY_SOURCES:
-        return None
     action = actions.get((source_id, dataset))
     if action is None:
         msg = f"{key}: no quarantine policy for {source_id}.{dataset}"
@@ -281,10 +275,7 @@ def iter_quarantine_rows(
     """
     known = silver_actions() if actions is None else actions
     for key in keys if keys is not None else list_quarantine_keys(client, bucket):
-        policy = sidecar_policy(key, known)
-        if policy is None:
-            continue
-        source_id, dataset, action = policy
+        source_id, dataset, action = sidecar_policy(key, known)
         body = client.get_object(Bucket=bucket, Key=key)["Body"].read()
         yield from parse_sidecar(
             body, key=key, source_id=source_id, dataset=dataset, silver_action=action
@@ -336,8 +327,6 @@ def plan_staging(
     eligible: dict[str, tuple[ListedSidecar, SidecarToRead]] = {}
     for item in listed:
         policy = sidecar_policy(item.key, actions)
-        if policy is None:
-            continue
         eligible[item.key] = (item, SidecarToRead(item.key, *policy))
     if full:
         return StagingPlan(

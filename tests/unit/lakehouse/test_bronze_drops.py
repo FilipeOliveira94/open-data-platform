@@ -34,7 +34,6 @@ from open_data_platform.lakehouse.bronze import (
 )
 from open_data_platform.lakehouse.iceberg_catalog import TableShape
 from open_data_platform.lakehouse.promotion_registry import (
-    SILVER,
     InMemoryPromotionRegistry,
 )
 from open_data_platform.lakehouse.quarantine_stage import iter_quarantine_rows
@@ -739,14 +738,18 @@ def test_a_failed_manifest_write_reruns_only_the_manifest(
     assert listed == [MANIFESTS]
 
 
-def test_bronze_only_datasets_are_not_silver_work(raw: FakeS3, tmp_path: Path) -> None:
+def test_drop_datasets_are_silver_work(raw: FakeS3, tmp_path: Path) -> None:
+    # ODP-149: a promoted drop table marks its Silver pending.
     registry = InMemoryPromotionRegistry()
     _refresh(raw, registry, tmp_path, "first", _Spark())
-    assert (OPS, "incidents") in registry.pending(SILVER)
-    assert refresh.silver_pending(registry) == {}
+    pending = refresh.silver_pending(registry)
+    assert (OPS, "incidents") in pending
+    assert (OPS, "export_manifest") in pending
 
 
-def test_quarantine_staging_skips_bronze_only_sidecars(raw: FakeS3) -> None:
-    _dataset, _execution_id, sidecar = _flagged(raw)
+def test_quarantine_staging_reads_drop_sidecars(raw: FakeS3) -> None:
+    dataset, _execution_id, sidecar = _flagged(raw)
     rows = list(iter_quarantine_rows(raw, RAW, keys=(sidecar,)))  # type: ignore[arg-type]
-    assert rows == []
+    assert rows
+    assert {(row.source_id, row.dataset) for row in rows} == {(OPS, dataset)}
+    assert {row.silver_action for row in rows} == {"flagged"}

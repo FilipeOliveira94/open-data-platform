@@ -164,8 +164,12 @@ def test_incremental_window_unions_every_window_and_ignores_markers() -> None:
 
 def test_silver_sql_carries_no_row_values() -> None:
     # Statement builders put names in SQL, never values (AGENTS.md §8).
+    # Drop tables have their own planted-value test (test_silver_drops).
     for contract in load_lakehouse_contracts():
-        sql = render_silver_sql(contract, "odp-warehouse", policy_for(contract))
+        policy = policy_for(contract)
+        if policy.drop is not None:
+            continue
+        sql = render_silver_sql(contract, "odp-warehouse", policy)
         assert "VALUES" not in sql.upper().replace("_VALUES", "")
 
 
@@ -288,7 +292,14 @@ def test_cli_writes_all_sources(tmp_path, monkeypatch: pytest.MonkeyPatch) -> No
     names = sorted(path.name for path in out.glob("*.sql"))
     assert "dummyjson_products__products.sql" in names
     assert "olist_brazilian_ecommerce__orders.sql" in names
-    assert len(names) == sum(len(policies) for policies in SOURCE_MODULES.values())
+    # Drop tables (ODP-149) are written by medallion_build silver only.
+    assert len(names) == sum(
+        1
+        for policies in SOURCE_MODULES.values()
+        for policy in policies.values()
+        if policy.drop is None
+    )
+    assert not any(name.startswith("bioguardia_") for name in names)
 
 
 def test_cli_writes_one_source(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:

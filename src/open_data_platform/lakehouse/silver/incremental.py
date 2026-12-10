@@ -55,8 +55,12 @@ class SilverWrite:
 
     @property
     def runs_spark(self) -> bool:
-        """``False`` for a merge with no new object."""
-        return self.batch is None or bool(self.batch.object_keys)
+        """``False`` for a merge with no new object (nor superseded one)."""
+        return (
+            self.batch is None
+            or bool(self.batch.object_keys)
+            or bool(self.batch.superseded_keys)
+        )
 
 
 def plan_silver_write(

@@ -15,6 +15,8 @@ from open_data_platform.lakehouse.reconciliation import (
     silver_live_checks,
 )
 from open_data_platform.lakehouse.silver import (
+    bioguardia_finance,
+    bioguardia_ops,
     demo_storefront,
     dummyjson_products,
     ibge_localidades,
@@ -28,6 +30,7 @@ from open_data_platform.lakehouse.silver.common import (
     render_source_scripts,
     require_bucket_name,
 )
+from open_data_platform.lakehouse.silver.drops import DELETES_DATASET
 
 if TYPE_CHECKING:
     from open_data_platform.contracts.model import DataContract
@@ -39,7 +42,19 @@ SOURCE_MODULES: Mapping[str, Mapping[str, DedupPolicy]] = {
     dummyjson_products.SOURCE_ID: dummyjson_products.POLICIES,
     demo_storefront.SOURCE_ID: demo_storefront.POLICIES,
     ibge_localidades.SOURCE_ID: ibge_localidades.POLICIES,
+    bioguardia_ops.SOURCE_ID: bioguardia_ops.POLICIES,
+    bioguardia_finance.SOURCE_ID: bioguardia_finance.POLICIES,
 }
+
+# Datasets written before the rest of their source in one run: the change
+# tables of a drop source read ``deleted_records`` from Silver (ODP-149).
+WRITE_FIRST: frozenset[str] = frozenset({DELETES_DATASET})
+
+
+def write_order(identity: tuple[str, str]) -> tuple[str, bool, str]:
+    """Sort key: by source, ``WRITE_FIRST`` datasets first, then by name."""
+    source_id, dataset = identity
+    return (source_id, dataset not in WRITE_FIRST, dataset)
 
 
 def policy_for(contract: DataContract) -> DedupPolicy:
@@ -69,21 +84,22 @@ def selected_entries(
             raise SilverError(msg)
         identities = tuple(
             sorted(
-                (source, dataset)
-                for source, policies in SOURCE_MODULES.items()
-                for dataset in policies
+                (
+                    (source, dataset)
+                    for source, policies in SOURCE_MODULES.items()
+                    for dataset in policies
+                ),
+                key=write_order,
             )
         )
     elif source_id:
         if source_id not in SOURCE_MODULES:
             msg = f"unknown source_id: {source_id}"
             raise SilverError(msg)
-        if datasets:
-            identities = tuple((source_id, name) for name in datasets)
-        else:
-            identities = tuple(
-                (source_id, name) for name in sorted(SOURCE_MODULES[source_id])
-            )
+        names = datasets or tuple(SOURCE_MODULES[source_id])
+        identities = tuple(
+            sorted(((source_id, name) for name in names), key=write_order)
+        )
     elif datasets:
         msg = "--dataset requires --source"
         raise SilverError(msg)
@@ -186,10 +202,19 @@ def main(argv: list[str] | None = None) -> int:
             datasets=args.dataset,
             all_sources=args.all,
         )
+        # A drop table is written from the objects the promotion registry
+        # says it has not applied (ODP-149): ``medallion_build silver``.
+        drops = [entry for entry in entries if entry[1].drop is not None]
+        entries = tuple(entry for entry in entries if entry[1].drop is None)
         scripts = render_source_scripts(entries, warehouse)
         write_scripts(Path(args.sql_out), scripts)
         for contract, _policy in entries:
             print(f"{contract.source_id}.{contract.dataset}")
+        for contract, _policy in drops:
+            print(
+                f"{contract.source_id}.{contract.dataset}: drop table, "
+                "written by medallion_build silver"
+            )
     except KeyError as exc:
         print(f"missing environment variable: {exc}", file=sys.stderr)
         return 1
