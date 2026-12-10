@@ -58,6 +58,9 @@ _FIELD_KEYS: frozenset[str] = frozenset(
 )
 # Required on a ``decimal`` field and rejected on every other type.
 _DECIMAL_KEYS: frozenset[str] = frozenset({"precision", "scale"})
+# Optional on a record field (not an envelope or key field): the source schema
+# version that added it; the field must be nullable (ODP-146).
+_SINCE_KEY = "since_schema_version"
 _GOVERNANCE_KEYS: frozenset[str] = frozenset({"source_family", "owner"})
 _PROVENANCE_KEYS: frozenset[str] = frozenset({"system"})
 _CHANGELOG_KEYS: frozenset[str] = frozenset({"version", "note"})
@@ -194,6 +197,10 @@ def contract_from_mapping(data: dict[str, Any], *, origin: str) -> DataContract:
 
     field_names = [field.name for field in fields]
     primary_key = _parse_primary_key(data["primary_key"], field_names, origin)
+    for field in fields:
+        if field.name in primary_key and field.since_schema_version is not None:
+            msg = f"{origin}: primary_key field {field.name!r} has {_SINCE_KEY}"
+            raise ContractError(msg)
     changelog = _parse_changelog(data["changelog"], origin)
     version = _positive_int(data["contract_version"], origin, "contract_version")
     if version not in {entry.version for entry in changelog}:
@@ -319,7 +326,10 @@ def _parse_fields(
     for index, item in enumerate(value):
         item_origin = f"{origin}: {label}[{index}]"
         mapping = _mapping(item, item_origin, "field")
-        _reject_unknown(mapping, _FIELD_KEYS | _DECIMAL_KEYS, item_origin, "field")
+        allowed = _FIELD_KEYS | _DECIMAL_KEYS
+        if label == "fields":
+            allowed |= {_SINCE_KEY}
+        _reject_unknown(mapping, allowed, item_origin, "field")
         missing = _FIELD_KEYS - mapping.keys()
         if missing:
             names = ", ".join(sorted(missing))
@@ -332,11 +342,19 @@ def _parse_fields(
         seen.add(name)
         field_type = _choice(mapping["type"], FIELD_TYPES, item_origin, "type")
         precision, scale = _decimal_bounds(mapping, field_type, item_origin)
+        nullable = _bool(mapping["nullable"], item_origin, "nullable")
+        since: int | None = None
+        if _SINCE_KEY in mapping:
+            since = _positive_int(mapping[_SINCE_KEY], item_origin, _SINCE_KEY)
+            if not nullable:
+                # Records of an earlier schema version have no value for it.
+                msg = f"{item_origin}: {_SINCE_KEY} requires nullable: true"
+                raise ContractError(msg)
         fields.append(
             ContractField(
                 name=name,
                 field_type=field_type,
-                nullable=_bool(mapping["nullable"], item_origin, "nullable"),
+                nullable=nullable,
                 classification=_choice(
                     mapping["classification"],
                     CLASSIFICATIONS,
@@ -348,6 +366,7 @@ def _parse_fields(
                 ),
                 precision=precision,
                 scale=scale,
+                since_schema_version=since,
             )
         )
     return tuple(fields)

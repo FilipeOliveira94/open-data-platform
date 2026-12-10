@@ -110,6 +110,7 @@ class ManifestTable:
     bytes: int
     sha256: str
     columns: tuple[str, ...]
+    schema_version: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,7 +356,9 @@ def verify_drop(
         _check_size(drop, entry, sizes.get(drop.prefix + entry.file))
     verified: list[VerifiedTable] = []
     for entry in drop.tables:
-        contract = contracts[entry.table]
+        # The fields of the file's schema version: the CSV header and JSONL
+        # keys of an earlier version lack the fields a later one added.
+        contract = contracts[entry.table].for_schema_version(entry.schema_version)
         path = work_dir / entry.file
         size, digest = _download(
             client, bucket, drop.prefix + entry.file, path, drop, entry
@@ -809,12 +812,22 @@ def _manifest_tables(
         ):
             msg = f"{label}: manifest columns of {name} are not a list of names"
             raise DropRejected(msg)
-        names = tuple(str(c["name"]) for c in columns)
-        if set(names) != {f.name for f in contract.fields} or len(names) != len(
-            set(names)
-        ):
+        version = item.get("schema_version")
+        if isinstance(version, bool) or not isinstance(version, int):
+            msg = f"{label}: {name} schema version is not an integer"
+            raise DropRejected(msg)
+        if version not in contract.schema_versions:
             msg = (
-                f"{label}: {name} schema version {item.get('schema_version')} "
+                f"{label}: {name} schema version {version} is not one contract "
+                f"version {contract.contract_version} accepts"
+            )
+            raise DropRejected(msg)
+        # A field added by a later schema version is absent from earlier files.
+        expected = {f.name for f in contract.for_schema_version(version).fields}
+        names = tuple(str(c["name"]) for c in columns)
+        if set(names) != expected or len(names) != len(set(names)):
+            msg = (
+                f"{label}: {name} schema version {version} "
                 f"does not match contract version {contract.contract_version}"
             )
             raise DropRejected(msg)
@@ -833,6 +846,7 @@ def _manifest_tables(
                 bytes=int(size),  # type: ignore[arg-type]
                 sha256=digest,
                 columns=names,
+                schema_version=version,
             )
         )
     return tuple(tables)

@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: devices
 description: "Field devices. The calibration applies to the type's primary metric: smoke_ppm, temp_c, water_level_cm, or vwc_pct; calibrated = raw * gain + offset. Each drop holds the full table; a row absent from a drop left it."
@@ -103,6 +103,12 @@ fields:
     nullable: true
     classification: internal
     description: "Decommission date; empty while in service."
+  - name: power_source
+    type: string
+    since_schema_version: 2
+    nullable: true
+    classification: internal
+    description: "From schema version 2 (ODP_BIOGUARDIA_SCHEMA_V2_FROM): solar, battery, solar_battery, grid."
   - name: updated_at
     type: timestamp
     nullable: false
@@ -111,3 +117,5 @@ fields:
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Schema version 2 adds power_source (from ODP_BIOGUARDIA_SCHEMA_V2_FROM). One contract version accepts files of schema versions 1 and 2: a field with since_schema_version is absent from earlier files and nullable (ODP-146)."
