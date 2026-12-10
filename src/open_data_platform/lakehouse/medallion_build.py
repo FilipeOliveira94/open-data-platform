@@ -614,7 +614,11 @@ def _drop_checks(
         latest_in_force,
         objects_in_force,
     )
-    from open_data_platform.lakehouse.silver.drops import APPEND, MANIFEST_DATASET
+    from open_data_platform.lakehouse.silver.drops import (
+        APPEND,
+        MANIFEST_DATASET,
+        object_execution,
+    )
 
     identity = (contract.source_id, contract.dataset)
     manifest = registry.promoted(contract.source_id, MANIFEST_DATASET)
@@ -627,7 +631,17 @@ def _drop_checks(
         f"{'full' if full else 'batch'} of {len(objects)} objects in force",
         flush=True,
     )
-    checks = tuple(drop_batch_checks(contract, policy, objects, latest_key=latest))
+    executions = sorted(
+        {
+            object_execution(contract, key)[1]
+            for key in objects_in_force(contract, applied, manifest)
+        }
+    )
+    checks = tuple(
+        drop_batch_checks(
+            contract, policy, objects, latest_key=latest, in_force=executions
+        )
+    )
     if full and contract.update_pattern == APPEND:
         checks += (("ok", full_key_check(contract, policy)),)
     return checks

@@ -245,18 +245,44 @@ def test_a_late_version_1_after_its_version_2_adds_no_row() -> None:
     assert not write.runs_spark
 
 
-def test_append_superseding_batch_names_no_executions() -> None:
+def test_append_superseding_batch_names_the_executions_in_force() -> None:
+    # The dropped keys re-rank over every execution in force (review, ODP-149).
     contract = _contract("acoustic_detections")
     v1, v2 = _key("acoustic_detections", 15), _key("acoustic_detections", 15, 2)
+    other = _key("acoustic_detections", 16)
     write = plan_drop_write(
         contract,
-        promoted={v1: "a", v2: "b"},
-        applied={v1: "a"},
-        manifest=_manifest((15, 1), (15, 2)),
+        promoted={v1: "a", v2: "b", other: "c"},
+        applied={v1: "a", other: "c"},
+        manifest=_manifest((15, 1), (15, 2), (16, 1)),
         full_rebuild=False,
     )
     assert write.batch.superseded_keys == (v1,)
-    assert write.batch.in_force_executions == ()
+    assert write.batch.in_force_executions == ("2026-10-15-v2", "2026-10-16-v1")
+
+
+def test_a_version_3_supersedes_both_earlier_versions() -> None:
+    contract = _contract("acoustic_detections")
+    v1, v2, v3 = (_key("acoustic_detections", 15, v) for v in (1, 2, 3))
+    write = plan_drop_write(
+        contract,
+        promoted={v1: "a", v2: "b", v3: "c"},
+        applied={v1: "a", v2: "b"},
+        manifest=_manifest((15, 1), (15, 2), (15, 3)),
+        full_rebuild=False,
+    )
+    assert write.batch.object_keys == (v3,)
+    assert write.batch.superseded_keys == (v1, v2)
+    sql = _render("acoustic_detections", write.batch)
+    # One drop row per key and day, whatever the number of superseded versions.
+    assert "SELECT DISTINCT t.`detection_id`, t.`_event_day`" in sql
+    assert "AND t.`execution_id` = s.`execution_id` THEN DELETE" not in sql
+
+
+def test_a_superseding_batch_must_name_its_executions_in_force() -> None:
+    v1, v2 = _key("acoustic_detections", 15), _key("acoustic_detections", 15, 2)
+    with pytest.raises(SilverError, match="every execution in force"):
+        _render("acoustic_detections", SilverBatch((v2,), superseded_keys=(v1,)))
 
 
 def test_a_snapshot_follows_export_date_and_version_not_landing_order() -> None:
@@ -362,9 +388,7 @@ def _batches(dataset: str, source: str = OPS) -> list[SilverBatch]:
             SilverBatch(
                 (key(15, 2),),
                 superseded_keys=(key(15),),
-                in_force_executions=("2026-10-14-v1", "2026-10-15-v2")
-                if contract.update_pattern == "incremental_window"
-                else (),
+                in_force_executions=("2026-10-14-v1", "2026-10-15-v2"),
             )
         )
     return batches
@@ -444,6 +468,17 @@ def test_append_merge_matches_on_key_and_event_day() -> None:
     assert "ORDER BY `dt` ASC NULLS LAST, `_export_version` DESC NULLS LAST" in sql
     assert "from_utc_timestamp(" in sql and "'-03:00'" in sql
     assert "WHEN NOT MATCHED BY SOURCE" not in sql
+    # Superseding: the keys of superseded rows re-rank over the executions
+    # in force, so a later date's copy of a key version 2 dropped comes in.
+    assert "WHERE `execution_id` IN ('2026-10-15-v1')" in sql
+    assert "AND `execution_id` IN ('2026-10-14-v1', '2026-10-15-v2')" in sql
+    assert "s.`_silver_op` = 'revert' THEN UPDATE SET" in sql
+    assert "s.`_silver_op` = 'drop' THEN DELETE" in sql
+
+
+def test_tombstone_revert_compares_the_deleted_at_too() -> None:
+    sql = _render("incidents", _batches("incidents")[2])
+    assert sql.count("SELECT `record_id`, `deleted_at` FROM") == 2
 
 
 def test_date_event_column_needs_no_timezone() -> None:
@@ -492,9 +527,33 @@ def test_snapshot_check_reads_its_latest_execution() -> None:
     contract = _contract("devices")
     latest = _key("devices", 16)
     checks = drop_batch_checks(contract, policy_for(contract), (), latest_key=latest)
-    assert len(checks) == 2
+    assert len(checks) == 3
     assert f"'{latest}'" in checks[0][1]
+    # Every row is the latest execution's row (a stale payload would not be).
+    assert "WHERE execution_id NOT IN ('2026-10-16-v1')" in checks[1][1]
     assert len(drop_batch_checks(contract, policy_for(contract), ())) == 1
+
+
+def test_no_silver_row_may_come_from_an_execution_out_of_force() -> None:
+    contract = _contract("acoustic_detections")
+    checks = drop_batch_checks(
+        contract,
+        policy_for(contract),
+        (),
+        in_force=("2026-10-15-v2", "2026-10-14-v1"),
+    )
+    assert len(checks) == 2
+    assert "rows_out_of_force" in checks[0][1]
+    assert "NOT IN ('2026-10-14-v1', '2026-10-15-v2')" in checks[0][1]
+
+
+def test_check_identifiers_are_quoted_for_reserved_words() -> None:
+    # export_manifest's key is ``table``, a reserved word in Trino.
+    contract = _contract(MANIFEST_DATASET)
+    key = _key(MANIFEST_DATASET, 15).replace(".csv.gz", ".json")
+    sql = drop_batch_checks(contract, policy_for(contract), (key,))[0][1]
+    assert 'SELECT DISTINCT "table"' in sql
+    assert '"table" IS NOT NULL' in sql
 
 
 def test_empty_batch_checks_the_quality_counts_only() -> None:

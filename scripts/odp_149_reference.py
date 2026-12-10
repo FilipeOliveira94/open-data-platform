@@ -65,7 +65,7 @@ def _in_force(source_id: str) -> str:
 def _instant(column: str) -> str:
     return (
         f"CASE WHEN regexp_like({column}, '{OFFSET}') "
-        f"THEN from_iso8601_timestamp({column}) END"
+        f"THEN try(from_iso8601_timestamp({column})) END"
     )
 
 

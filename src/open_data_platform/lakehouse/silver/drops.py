@@ -135,7 +135,6 @@ _UPSERTS = "drop_upserts"
 _REVERT_KEYS = "drop_revert_keys"
 _FALLBACK_TYPED = "drop_fallback_typed"
 _FALLBACK = "drop_fallback"
-_SUPERSEDED_TYPED = "drop_superseded_typed"
 _SOURCE = "drop_source"
 
 
@@ -393,6 +392,13 @@ class _Render:
             raise SilverError(msg)
         if batch.in_force_executions and not superseded:
             msg = f"{self.context}: in-force executions are for a superseding batch"
+            raise SilverError(msg)
+        missing = {e for _dt, e in objects} - set(batch.in_force_executions)
+        if superseded and missing:
+            msg = (
+                f"{self.context}: a superseding batch names every execution in "
+                f"force; missing {', '.join(sorted(missing))}"
+            )
             raise SilverError(msg)
 
     # -- statement pieces -------------------------------------------------
@@ -723,15 +729,15 @@ class _Render:
             revert.extend(
                 [
                     "UNION",
-                    "-- Keys a superseded version-1 tombstone deleted that version 2",
-                    "-- does not delete again.",
+                    "-- Keys a superseded tombstone deleted that version 2 does not",
+                    "-- delete again at the same time.",
                     f"SELECT CAST(`record_id` AS STRING) AS {key} FROM (",
-                    f"  SELECT `record_id` FROM {self.bronze_deletes}",
+                    f"  SELECT `record_id`, `deleted_at` FROM {self.bronze_deletes}",
                     f"  WHERE `dt` IN ({date_list}) AND `execution_id` IN ({old_list})",
                     f"    AND `table_name` = {_literal(self.contract.dataset)}",
                     "    AND `record_id` IS NOT NULL",
                     "  EXCEPT",
-                    f"  SELECT `record_id` FROM {self.bronze_deletes}",
+                    f"  SELECT `record_id`, `deleted_at` FROM {self.bronze_deletes}",
                     f"  WHERE `dt` IN ({date_list}) AND `execution_id` IN ({newer})",
                     f"    AND `table_name` = {_literal(self.contract.dataset)}",
                     "    AND `record_id` IS NOT NULL",
@@ -908,42 +914,45 @@ class _Render:
             f"FROM {_quote_ident(_RANKED)} u",
         ]
         lines: list[str] = []
-        if self.batch.superseded_keys:
-            join = " AND ".join(
-                [
-                    *(
-                        f"o.{_quote_ident(key)} = u.{_quote_ident(key)}"
-                        for key in self.keys
-                    ),
-                    f"o.{day} <=> u.{day}",
-                ]
-            )
+        superseding = bool(self.batch.superseded_keys)
+        if superseding:
+            # Keys with a Silver row from a superseded execution take the row
+            # a replace over the executions in force would keep, on whatever
+            # day it falls; their other rows leave (ODP-149).
+            lines.extend(self._revert())
             lines.extend(
                 [
-                    "-- Superseded rows that version 2 does not replace leave Silver.",
-                    "CREATE OR REPLACE TEMPORARY VIEW "
-                    f"{_quote_ident(_SUPERSEDED_TYPED)} AS",
-                    *self._typed_select(flags=False),
-                    *self._from_objects(self.batch.superseded_keys),
-                    ";",
+                    "-- Batch survivors whose key no superseded row holds.",
+                    f"CREATE OR REPLACE TEMPORARY VIEW {_quote_ident(_UPSERTS)} AS",
+                    f"SELECT r.* FROM {_quote_ident(_RANKED)} r",
+                    f"LEFT ANTI JOIN {_quote_ident(_REVERT_KEYS)} k",
+                    f"  ON {self._key_join('r', 'k')};",
                     "",
                 ]
             )
-            parts.extend(
-                [
-                    "UNION ALL",
-                    "SELECT",
-                    f"  '{OP_DROP}' AS {op},",
-                    self._null_columns([*keyed, "execution_id"], "o"),
-                    "FROM (",
-                    "  SELECT DISTINCT "
-                    + ", ".join(_quote_ident(n) for n in [*keyed, "execution_id"]),
-                    f"  FROM {_quote_ident(_SUPERSEDED_TYPED)}",
-                    f"  WHERE {self.pk_filter}",
-                    ") o",
-                    f"LEFT ANTI JOIN {_quote_ident(_RANKED)} u ON {join}",
-                ]
-            )
+            parts = [
+                "SELECT",
+                f"  '{OP_UPSERT}' AS {op},",
+                self._cast_columns("u"),
+                f"FROM {_quote_ident(_UPSERTS)} u",
+                "UNION ALL",
+                "SELECT",
+                f"  '{OP_REVERT}' AS {op},",
+                self._cast_columns("f"),
+                f"FROM {_quote_ident(_FALLBACK)} f",
+                "UNION ALL",
+                "SELECT",
+                f"  '{OP_DROP}' AS {op},",
+                self._null_columns(keyed, "o"),
+                "FROM (",
+                "  SELECT DISTINCT " + ", ".join(f"t.{_quote_ident(n)}" for n in keyed),
+                f"  FROM {self.table} t",
+                f"  LEFT SEMI JOIN {_quote_ident(_REVERT_KEYS)} k",
+                f"    ON {self._key_join('t', 'k')}",
+                ") o",
+                f"LEFT ANTI JOIN {_quote_ident(_FALLBACK)} f",
+                f"  ON {self._key_join('o', 'f')} AND o.{day} <=> f.{day}",
+            ]
         on = " AND ".join(
             [
                 *(
@@ -952,6 +961,15 @@ class _Render:
                 ),
                 f"t.{day} <=> s.{day}",
             ]
+        )
+        revert = (
+            [
+                f"WHEN MATCHED AND s.{op} = '{OP_DROP}' THEN DELETE",
+                f"WHEN MATCHED AND s.{op} = '{OP_REVERT}' THEN UPDATE SET",
+                self._set_columns(),
+            ]
+            if superseding
+            else []
         )
         guard = guard_greater(survivor_guard(self.contract))
         return [
@@ -968,11 +986,11 @@ class _Render:
             f"MERGE INTO {self.table} AS t",
             f"USING {_quote_ident(_SOURCE)} AS s",
             f"ON {on}",
-            f"WHEN MATCHED AND s.{op} = '{OP_DROP}'"
-            " AND t.`execution_id` = s.`execution_id` THEN DELETE",
+            *revert,
             f"WHEN MATCHED AND s.{op} = '{OP_UPSERT}' AND ({guard}) THEN UPDATE SET",
             self._set_columns(),
-            f"WHEN NOT MATCHED AND s.{op} = '{OP_UPSERT}' THEN INSERT",
+            f"WHEN NOT MATCHED AND s.{op} IN ('{OP_UPSERT}', '{OP_REVERT}')"
+            " THEN INSERT",
             *self._insert_columns(),
             ";",
             "",

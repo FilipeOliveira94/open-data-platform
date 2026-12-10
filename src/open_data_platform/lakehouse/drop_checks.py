@@ -32,7 +32,6 @@ from open_data_platform.lakehouse.reconciliation import (
     _qualified,
     _text,
     silver_quality_checks,
-    trino_ident,
 )
 from open_data_platform.lakehouse.silver.common import (
     SilverError,
@@ -68,11 +67,14 @@ def drop_batch_checks(
     object_keys: Sequence[str],
     *,
     latest_key: str | None = None,
+    in_force: Sequence[str] = (),
 ) -> tuple[tuple[str, str], ...]:
     """Checks of the batch ``object_keys`` (objects in force) of one table.
 
     ``latest_key`` is the snapshot's latest execution in force; a snapshot
-    without one checks the quality counts only.
+    without one checks the quality counts only. ``in_force`` are the
+    executions in force: no Silver row of a change or append table may come
+    from another one, which a superseded row left behind would.
     """
     try:
         rules = require_drop_policy(contract, policy)
@@ -83,23 +85,47 @@ def drop_batch_checks(
     if pattern == SNAPSHOT:
         if latest_key is None:
             return (quality,)
-        return (("ok", _snapshot_sql(contract, policy, latest_key)), quality)
-    if not object_keys:
-        return (quality,)
-    if pattern == APPEND:
-        return (("ok", _append_sql(contract, policy, object_keys)), quality)
-    if pattern == CHANGE:
+        latest = object_execution(contract, latest_key)[1]
         return (
-            ("ok", _change_sql(contract, policy, object_keys, rules.tombstones)),
+            ("ok", _snapshot_sql(contract, policy, latest_key)),
+            ("ok", _out_of_force_sql(contract, (latest,))),
             quality,
         )
-    msg = f"unsupported update_pattern: {pattern!r}"
-    raise ReconciliationError(msg)
+    if pattern not in (APPEND, CHANGE):
+        msg = f"unsupported update_pattern: {pattern!r}"
+        raise ReconciliationError(msg)
+    checks: list[tuple[str, str]] = []
+    if object_keys and pattern == APPEND:
+        checks.append(("ok", _append_sql(contract, policy, object_keys)))
+    if object_keys and pattern == CHANGE:
+        checks.append(
+            ("ok", _change_sql(contract, policy, object_keys, rules.tombstones))
+        )
+    if in_force:
+        checks.append(("ok", _out_of_force_sql(contract, in_force)))
+    return (*checks, quality)
+
+
+def _out_of_force_sql(contract: DataContract, executions: Sequence[str]) -> str:
+    """Trino: ``ok`` when every Silver row comes from ``executions``."""
+    label = f"{contract.source_id}.{contract.dataset}"
+    listed = ", ".join(_text(e) for e in sorted(set(executions)))
+    return _one_line(
+        "SELECT CASE WHEN stale = 0 THEN 'ok' "
+        f"ELSE 'mismatch {label} rows_out_of_force=' || CAST(stale AS varchar) END "
+        f"FROM (SELECT COUNT(*) AS stale FROM {_silver(contract)} "
+        f"WHERE execution_id NOT IN ({listed}))"
+    )
+
+
+def _ident(name: str) -> str:
+    """A quoted Trino identifier: drop columns include reserved words (``table``)."""
+    return '"' + name.replace('"', '""') + '"'
 
 
 def full_key_check(contract: DataContract, policy: DedupPolicy) -> str:
     """Trino: ``ok`` when the whole Silver table has one row per key."""
-    keys = [trino_ident(name) for name in partition_key_names(contract, policy)]
+    keys = [_ident(name) for name in partition_key_names(contract, policy)]
     silver = _silver(contract)
     label = f"{contract.source_id}.{contract.dataset}"
     return _one_line(
@@ -149,13 +175,13 @@ def _timestamp(column: str) -> str:
     """Trino: the Bronze text as an instant, NULL without an offset."""
     return (
         f"CASE WHEN regexp_like({column}, '{_OFFSET_TIMESTAMP}') "
-        f"THEN from_iso8601_timestamp({column}) END"
+        f"THEN try(from_iso8601_timestamp({column})) END"
     )
 
 
 def _event_day(contract: DataContract, column: str) -> str:
     """Trino: the local business day of a Bronze event column's text."""
-    quoted = trino_ident(column)
+    quoted = _ident(column)
     if _field_by_name(contract, column).field_type == "timestamp":
         return f"CAST(at_timezone({_timestamp(quoted)}, '{LOCAL_OFFSET}') AS date)"
     return f"try(CAST({quoted} AS date))"
@@ -168,9 +194,9 @@ def _append_sql(
     if rules.event_column is None:
         msg = f"{contract.source_id}.{contract.dataset}: append needs an event column"
         raise ReconciliationError(msg)
-    names = [trino_ident(name) for name in partition_key_names(contract, policy)]
+    names = [_ident(name) for name in partition_key_names(contract, policy)]
     key_list = ", ".join(names)
-    day = trino_ident(EVENT_DAY_COLUMN)
+    day = _ident(EVENT_DAY_COLUMN)
     label = f"{contract.source_id}.{contract.dataset}"
     silver = _silver(contract)
     return _one_line(
@@ -204,9 +230,9 @@ def _change_sql(
     object_keys: Sequence[str],
     tombstones: bool,
 ) -> str:
-    names = [trino_ident(name) for name in partition_key_names(contract, policy)]
+    names = [_ident(name) for name in partition_key_names(contract, policy)]
     key_list = ", ".join(names)
-    updated = trino_ident(UPDATED_AT)
+    updated = _ident(UPDATED_AT)
     label = f"{contract.source_id}.{contract.dataset}"
     silver = _silver(contract)
     ctes = [
@@ -258,7 +284,7 @@ def _change_sql(
 
 
 def _snapshot_sql(contract: DataContract, policy: DedupPolicy, latest_key: str) -> str:
-    names = [trino_ident(name) for name in partition_key_names(contract, policy)]
+    names = [_ident(name) for name in partition_key_names(contract, policy)]
     key_list = ", ".join(names)
     label = f"{contract.source_id}.{contract.dataset}"
     silver = _silver(contract)

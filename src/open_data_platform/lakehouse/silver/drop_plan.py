@@ -32,7 +32,6 @@ from typing import TYPE_CHECKING
 from open_data_platform.lakehouse.promotion_registry import AppliedObject, SilverApply
 from open_data_platform.lakehouse.silver.common import SilverBatch
 from open_data_platform.lakehouse.silver.drops import (
-    CHANGE,
     MANIFEST_DATASET,
     SNAPSHOT,
     export_version,
@@ -144,7 +143,7 @@ def plan_drop_write(
         and item.execution_id not in force
     )
     executions: tuple[str, ...] = ()
-    if superseded and contract.update_pattern == CHANGE:
+    if superseded:
         executions = tuple(sorted({item.execution_id for item in live.values()}))
     batch = SilverBatch(
         tuple(sorted(item.key for item in fresh)),

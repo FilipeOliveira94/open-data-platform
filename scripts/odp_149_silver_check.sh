@@ -1,25 +1,28 @@
 #!/usr/bin/env bash
 # ODP-149 live evidence: BioGuardia Silver on this checkout's own stack.
 #
-#   scripts/odp_149_silver_check.sh all|generate|rounds|rebuild|scale1
+#   scripts/odp_149_silver_check.sh all|generate|rounds|resume|rebuild|scale1
 #
-# generate  Writes drops 2026-10-01..07 and 2026-10-12 to the landing bucket
+# generate  Writes drops 2026-10-01..08 and 2026-10-12 to the landing bucket
 #           (scale 0.1, seed 7, schema 2 from 2026-10-04). Seed 7 gives
-#           2026-10-01 a version 2.
+#           2026-10-01 a version 2 and makes 2026-10-12 a defect day.
 # rounds    Lands drops in this order and runs bronze, bronze-checks, silver,
 #           silver-checks and storage after each round:
 #             r1 10-01 v1 | r2 10-02, 10-03 | r3 10-04, 10-05 (schema 2)
 #             r4 10-01 v2, late, after newer dates | r5 10-06, 10-07
 #             r6 nothing new (no Silver table may get a new version)
-#             r7 10-12, with the Silver step killed mid-MERGE under a Trino
+#             10-12 is rejected at landing (a missing file), so no round
+#             r7 10-08, with the Silver step killed mid-MERGE under a Trino
 #                reader loop, then the same refresh again
 #           After each round: the Silver count against an independent Trino
 #           reference over Bronze (scripts/odp_149_reference.py), one row per
 #           key in every append table, changed days, scans, storage.
+# resume    rounds from r1's silver-checks, for a stack whose r1 Silver step
+#           already ran.
 # rebuild   Fingerprints every Silver table, rebuilds the drop tables from the
 #           executions in force (--full-rebuild, BioGuardia sources only: this
 #           stack holds no other source), and compares the fingerprints.
-# scale1    One scale-1 drop (10-08) for the MERGE durations.
+# scale1    One scale-1 drop (10-09) for the MERGE durations.
 #
 # Output is names, counts, sizes, checksums and durations, never row values.
 # Logs go to .local/odp-149/.
@@ -112,7 +115,9 @@ client = client_from_env(os.environ)
 for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "ODP_WAREHOUSE_BUCKET"):
     ensure_bucket(client, os.environ[name])
 '
-  for range in "2026-10-01 2026-10-07" "2026-10-12 2026-10-12"; do
+  local ranges=("$@")
+  (( ${#ranges[@]} )) || ranges=("2026-10-01 2026-10-08" "2026-10-12 2026-10-12")
+  for range in "${ranges[@]}"; do
     set -- ${range}
     timed "generate-$1" uv run python -m open_data_platform.simulators.bioguardia \
       export generate --start "$1" --end "$2" --source all --workers 4 \
@@ -127,9 +132,18 @@ round() {  # round <label> <date:version>...
   refresh "${label}" && report "${label}"
 }
 
-kill_round() {  # 10-12: kill the Silver step mid-MERGE, read Silver meanwhile, re-run
+defect_day() {  # 10-12 has a missing file: the lander rejects it (exit 77)
+  local rc
+  "${LAND[@]}" python -m open_data_platform.ingestion.bioguardia.landing \
+    land --source bioguardia_ops --export-date 2026-10-12 --export-version 1 --no-coverage \
+    > "${OUT}/land-2026-10-12-v1-ops.out" 2>&1
+  rc=$?
+  check "10-12 (missing file) is rejected at landing: rc=${rc}" test "${rc}" -eq 77
+}
+
+kill_round() {  # 10-08: kill the Silver step mid-MERGE, read Silver meanwhile, re-run
   local label="r7" pid waited=0 reads=0 failed=0 table="iceberg.silver.bioguardia_ops__acoustic_detections"
-  land 2026-10-12 1
+  land 2026-10-08 1
   step "${label}" bronze && step "${label}" bronze-checks || return 1
   "${RUN[@]}" python -m open_data_platform.lakehouse.medallion_build silver --run-label "${label}" \
     > "${OUT}/${label}-killed-silver.out" 2>&1 &
@@ -154,11 +168,19 @@ kill_round() {  # 10-12: kill the Silver step mid-MERGE, read Silver meanwhile, 
   report "${label}"
 }
 
-rounds() {
+rounds() {  # rounds [resume]
   SCENARIO=rounds
-  : > "${REFERENCE}"; : > "${SUMMARY}"
-  step setup ensure-catalog
-  round r1 2026-10-01:1
+  if [[ "${1:-}" == resume ]]; then
+    log "resume from r1 silver-checks"
+    for s in silver-checks storage; do
+      step r1 "${s}" || { log "FAIL r1 ${s}"; FAILURES=$((FAILURES + 1)); return 1; }
+    done
+    report r1
+  else
+    : > "${REFERENCE}"; : > "${SUMMARY}"
+    step setup ensure-catalog
+    round r1 2026-10-01:1
+  fi
   log "  power_source before schema 2: $(trino "SELECT count(*), count(power_source) FROM iceberg.silver.bioguardia_ops__devices" | tr '\n' ' ')"
   round r2 2026-10-02:1 2026-10-03:1
   round r3 2026-10-04:1 2026-10-05:1
@@ -173,6 +195,7 @@ rounds() {
   silver_versions > "${OUT}/r6-after.txt"
   check "r6: nothing new, no Silver table gets a new version" diff -q "${OUT}/r6-before.txt" "${OUT}/r6-after.txt"
   check "r6: no Silver Spark script ran" test "$(grep -c '^spark silver:' "${OUT}/r6-silver.out")" -eq 0
+  defect_day
   kill_round
 }
 
@@ -208,17 +231,18 @@ sys.exit(medallion_build.main(["silver", "--run-label", "rebuild", "--full-rebui
 scale1() {
   SCENARIO=scale1
   ODP_BIOGUARDIA_SCALE=1 timed generate-scale1 uv run python -m open_data_platform.simulators.bioguardia \
-    export generate --start 2026-10-08 --end 2026-10-08 --source all --workers 4 || return 1
-  round r8 2026-10-08:1
+    export generate --start 2026-10-09 --end 2026-10-09 --source all --workers 4 || return 1
+  round r8 2026-10-09:1
 }
 
 case "${1:-all}" in
-  generate) generate ;;
+  generate) shift; generate "$@" ;;  # generate ["<start> <end>"...]
   rounds) rounds ;;
+  resume) rounds resume ;;
   rebuild) rebuild ;;
   scale1) scale1 ;;
   all) generate; rounds; rebuild; scale1 ;;
-  *) echo "usage: $0 all|generate|rounds|rebuild|scale1" >&2; exit 2 ;;
+  *) echo "usage: $0 all|generate|rounds|resume|rebuild|scale1" >&2; exit 2 ;;
 esac
 log "failures: ${FAILURES}"
 [[ "${FAILURES}" -eq 0 ]]

@@ -244,10 +244,11 @@ def _change_scenario(source_id: str) -> tuple[list[str], list[str]]:
                 _incident("i2", T1),
                 _incident("i3", T1),
                 _incident("i4", T1),
+                _incident("i8", T1),
             ],
         ),
         2: (
-            [_tombstone("i3", T2), _tombstone("i9", T2)],
+            [_tombstone("i3", T2), _tombstone("i9", T2), _tombstone("i8", T2)],
             [
                 _incident("i1", T2, "closed"),
                 _incident("i2", T0, "late"),
@@ -260,7 +261,8 @@ def _change_scenario(source_id: str) -> tuple[list[str], list[str]]:
         ),
     }
     late = (
-        [_tombstone("i9", T2)],
+        # v2 corrects i8's tombstone to before its row: the row survives.
+        [_tombstone("i9", T2), _tombstone("i8", T0)],
         [_incident("i5", T2, "changed"), _incident("i7", T2)],
     )
     executions = ("2026-10-01-v1", "2026-10-02-v2", "2026-10-03-v1")
@@ -274,7 +276,9 @@ def _change_scenario(source_id: str) -> tuple[list[str], list[str]]:
         ]
     lines += [deletes.load(2, 2, late[0]), incidents.load(2, 2, late[1])]
     superseding_deletes = SilverBatch(
-        (deletes.key(2, 2),), superseded_keys=(deletes.key(2),)
+        (deletes.key(2, 2),),
+        superseded_keys=(deletes.key(2),),
+        in_force_executions=executions,
     )
     superseding = SilverBatch(
         (incidents.key(2, 2),),
@@ -323,27 +327,55 @@ def _append_scenario(source_id: str) -> tuple[list[str], list[str]]:
             _detection("a4", T2),
             _detection("a6", T2),
         ],
+        3: [
+            _detection("a6", T2, "later"),  # ignored while 10-02 holds a6
+            _detection("a9", T3),
+        ],
     }
     for day, rows in batches.items():
         lines += [
             table.load(day, 1, rows),
             table.write(SilverBatch((table.key(day),), replace=day == 1)),
         ]
+    keys = _result(
+        "append.keys",
+        "SELECT concat_ws(',', sort_array(collect_list(concat(detection_id, ':', "
+        "sound_class, ':', coalesce(CAST(_event_day AS STRING), 'none'))))) "
+        f"FROM {table.silver}",
+    )
+    # v2 of 10-02 changes a4, adds a5 and drops a1's copy and a6.
     lines.append(
         table.load(2, 2, [_detection("a4", T2, "changed"), _detection("a5", T2)])
     )
-    superseding = SilverBatch((table.key(2, 2),), superseded_keys=(table.key(2),))
+    superseding = SilverBatch(
+        (table.key(2, 2),),
+        superseded_keys=(table.key(2),),
+        in_force_executions=("2026-10-01-v1", "2026-10-02-v2", "2026-10-03-v1"),
+    )
     lines += [
         table.write(superseding),
         table.write(superseding),  # re-run
-        _result(
-            "append.keys",
-            "SELECT concat_ws(',', sort_array(collect_list(concat(detection_id, ':', "
-            "sound_class, ':', coalesce(CAST(_event_day AS STRING), 'none'))))) "
-            f"FROM {table.silver}",
-        ),
+        keys.replace("'append.keys'", "'append.v2_keys'"),
     ]
-    rebuild = table.write(SilverBatch((table.key(1), table.key(2, 2)), replace=True))
+    # v3 of 10-02 changes a4 again and drops a5.
+    lines.append(table.load(2, 3, [_detection("a4", T2, "third")]))
+    lines += [
+        table.write(
+            SilverBatch(
+                (table.key(2, 3),),
+                superseded_keys=(table.key(2), table.key(2, 2)),
+                in_force_executions=(
+                    "2026-10-01-v1",
+                    "2026-10-02-v3",
+                    "2026-10-03-v1",
+                ),
+            )
+        ),
+        keys,
+    ]
+    rebuild = table.write(
+        SilverBatch((table.key(1), table.key(2, 3), table.key(3)), replace=True)
+    )
     lines += _compare(table, rebuild, "append")
     return lines, table.cleanup()
 
@@ -474,14 +506,23 @@ def test_drop_tables_merge_to_the_replace_of_the_executions_in_force() -> None:
         assert found[f"{label}.rows"] == found[f"{label}.merged_rows"], label
     # i1 reverts to 10-01 (v2 of 10-02 lacks it); i2's late older row is
     # ignored; i3 comes back (v2 drops its tombstone); i4's 10-03 row is
-    # newer than its tombstone; i5 changed and i7 is new in v2.
+    # newer than its tombstone; i5 changed and i7 is new in v2; i8 survives
+    # once v2 moves its tombstone before its row.
     assert found["change.keys"] == (
-        "i1:open,i2:open,i3:open,i4:reopened,i5:changed,i6:open,i7:open"
+        "i1:open,i2:open,i3:open,i4:reopened,i5:changed,i6:open,i7:open,i8:open"
     )
     assert int(found["change.delete_files"]) > 0
+    # a6 comes back from 10-03 once v2 of 10-02 drops it.
+    assert found["append.v2_keys"] == (
+        "a1:bird:2026-10-01,a2:first:2026-10-01,a3:bird:none,"
+        "a4:changed:2026-10-02,a5:bird:2026-10-02,a6:later:2026-10-02,"
+        "a8:bird:2026-10-01,a9:bird:2026-10-03"
+    )
+    # v3 drops a5, which no other execution holds.
     assert found["append.keys"] == (
         "a1:bird:2026-10-01,a2:first:2026-10-01,a3:bird:none,"
-        "a4:changed:2026-10-02,a5:bird:2026-10-02,a8:bird:2026-10-01"
+        "a4:third:2026-10-02,a6:later:2026-10-02,"
+        "a8:bird:2026-10-01,a9:bird:2026-10-03"
     )
     assert found["snapshot.keys"] == "dev1,dev21"
     assert found["snapshot.dev1"] == "retired"
