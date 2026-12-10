@@ -212,9 +212,9 @@ def test_timestamp_sql_helpers_are_reusable() -> None:
     assert "yyyy-MM-dd HH:mm:ss" in olist
 
 
-def test_incremental_write_mode_is_a_placeholder() -> None:
+def test_incremental_merge_rejects_a_pattern_other_than_incremental_window() -> None:
     contract = _by_identity()[("demo_storefront", "clickstream")]
-    with pytest.raises(SilverError, match="placeholder"):
+    with pytest.raises(SilverError, match="needs update_pattern incremental_window"):
         render_silver_sql(
             contract,
             "odp-warehouse",

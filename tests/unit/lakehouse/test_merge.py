@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from open_data_platform.lakehouse.merge import (
+    GuardColumn,
     MergeError,
     guard_greater,
     render_guarded_merge_sql,
@@ -53,6 +54,40 @@ def test_composite_keys_match_on_every_column() -> None:
 
 def test_single_column_guard_is_a_plain_comparison() -> None:
     assert guard_greater(("updated_at",)) == "s.`updated_at` > t.`updated_at`"
+
+
+def test_a_plain_guard_column_renders_as_a_string_guard() -> None:
+    plain = ("_cdc_commit_lsn", "_cdc_lsn")
+    columns = tuple(GuardColumn(name) for name in plain)
+    assert guard_greater(columns) == guard_greater(plain)
+
+
+def test_nulls_low_guard_orders_a_null_below_any_value() -> None:
+    guard = guard_greater(
+        (
+            GuardColumn("updated_at", nulls_low=True),
+            GuardColumn("record_index", cast="BIGINT", nulls_low=True),
+        )
+    )
+    assert guard == (
+        "((s.`updated_at` > t.`updated_at`"
+        " OR (s.`updated_at` IS NOT NULL AND t.`updated_at` IS NULL)))"
+        " OR (s.`updated_at` IS NOT DISTINCT FROM t.`updated_at`"
+        " AND (CAST(s.`record_index` AS BIGINT) > CAST(t.`record_index` AS BIGINT)"
+        " OR (CAST(s.`record_index` AS BIGINT) IS NOT NULL"
+        " AND CAST(t.`record_index` AS BIGINT) IS NULL)))"
+    )
+
+
+@pytest.mark.parametrize("cast", ["BIGINT) OR (1=1", "bigint", "DECIMAL(12,2", ""])
+def test_a_guard_cast_must_be_a_plain_type(cast: str) -> None:
+    with pytest.raises(MergeError, match="guard cast"):
+        guard_greater((GuardColumn("record_index", cast=cast),))
+
+
+def test_a_guard_column_name_is_checked() -> None:
+    with pytest.raises(MergeError, match="guard"):
+        guard_greater((GuardColumn("a` OR 1=1 --"),))
 
 
 @pytest.mark.parametrize(

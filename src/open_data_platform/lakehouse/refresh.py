@@ -70,6 +70,7 @@ if TYPE_CHECKING:
 
     from open_data_platform.contracts.model import DataContract
     from open_data_platform.lakehouse.iceberg_catalog import TableShape
+    from open_data_platform.lakehouse.silver.incremental import SilverWrite
 
 # Run one Spark SQL file and return what it measured; raise when Spark fails.
 # A runner that measures nothing may return ``None``.
@@ -225,11 +226,15 @@ def refresh_silver(
     allow_volume_drop: frozenset[tuple[str, str]] = frozenset(),
     run_log: RunLog | None = None,
 ) -> tuple[tuple[str, str], ...]:
-    """Rebuild the Silver tables pending for Silver. Return the datasets.
+    """Write the Silver tables pending for Silver. Return the datasets written.
 
-    Each dataset is one ``CREATE OR REPLACE`` (P3-11). Its pending flag is
+    Each dataset is one ``CREATE OR REPLACE`` (P3-11), or, for an
+    ``INCREMENTAL_MERGE`` dataset, one ``MERGE`` of the Bronze objects it has
+    not applied yet (ODP-133, ``silver.incremental``). Its pending flag is
     cleared only after its Spark script succeeds, in the same transaction
-    that marks Gold pending, so a failure leaves it pending for the next run.
+    that records the applied objects and marks Gold pending, so a failure
+    leaves it pending and its objects unapplied for the next run. A merge
+    with no new object runs no Spark and does not mark Gold.
     A volume guard failure (P3-07) is such a failure. ``allow_volume_drop``
     names ``snapshot`` or ``full_refresh`` datasets whose guard this run
     skips, to accept a real shrink of the source.
@@ -239,6 +244,7 @@ def refresh_silver(
         SilverError,
         render_source_scripts,
     )
+    from open_data_platform.lakehouse.silver.incremental import plan_silver_write
 
     pending = silver_pending(registry)
     available = silver.selected_entries(source_id=None, datasets=(), all_sources=True)
@@ -270,21 +276,60 @@ def refresh_silver(
         raise RefreshError(msg)
     sql_dir = work / "silver-sql"
     done: list[tuple[str, str]] = []
+    writes: dict[tuple[str, str], SilverWrite] = {}
     try:
+        for contract, policy in entries:
+            identity = (contract.source_id, contract.dataset)
+            writes[identity] = plan_silver_write(
+                *identity,
+                policy.write_mode,
+                promoted=registry.promoted(*identity),
+                applied=registry.applied(*identity),
+                full_rebuild=full_rebuild,
+            )
+        written = tuple(
+            entry
+            for entry in entries
+            if writes[(entry[0].source_id, entry[0].dataset)].runs_spark
+        )
         scripts = render_source_scripts(
-            entries,
+            written,
             warehouse_bucket,
             run_label=run_label,
             allow_volume_drop=allow_volume_drop,
+            batches={
+                identity: write.batch
+                for identity, write in writes.items()
+                if write.batch is not None
+            },
         )
     except SilverError as exc:
         raise RefreshError(f"silver render failed: {exc}") from exc
     _write_scripts(sql_dir, scripts)
-    for (contract, _policy), (name, _sql) in zip(entries, scripts, strict=True):
-        if (contract.source_id, contract.dataset) in allow_volume_drop:
+    for identity, write in writes.items():
+        objects = "-" if write.apply is None else len(write.apply.objects)
+        print(
+            f"silver {identity[0]}.{identity[1]}: mode={write.mode.value} "
+            f"reason={write.reason} objects={objects}",
+            flush=True,
+        )
+        if not write.runs_spark:
+            # Nothing new to merge: clear the flag; Silver and Gold are as
+            # they were.
+            registry.complete(
+                SILVER,
+                identity,
+                pending.get(identity),
+                run_label=run_label,
+                mark_next=None,
+                silver_apply=write.apply,
+            )
+    for (contract, _policy), (name, _sql) in zip(written, scripts, strict=True):
+        identity = (contract.source_id, contract.dataset)
+        write = writes[identity]
+        if identity in allow_volume_drop:
             print(f"silver volume guard skipped: {name}", flush=True)
         print(f"spark silver: {name}", flush=True)
-        identity = (contract.source_id, contract.dataset)
         started = time.monotonic()
         try:
             metrics = run_spark(sql_dir / name) or SparkMetrics()
@@ -297,6 +342,7 @@ def refresh_silver(
                             identity,
                             _failure_metrics(exc),
                             time.monotonic() - started,
+                            write.mode,
                             failed=True,
                         )
                     ],
@@ -308,11 +354,16 @@ def refresh_silver(
             pending.get(identity),
             run_label=run_label,
             mark_next=GOLD,
+            silver_apply=write.apply,
         )
         if run_log is not None:
             run_log.record_datasets(
                 run_label,
-                [_silver_run(identity, metrics, time.monotonic() - started)],
+                [
+                    _silver_run(
+                        identity, metrics, time.monotonic() - started, write.mode
+                    )
+                ],
             )
         done.append(identity)
     (work / SILVER_DATASETS_FILE).write_text(
@@ -479,6 +530,7 @@ def _silver_run(
     identity: tuple[str, str],
     metrics: SparkMetrics,
     seconds: float,
+    mode: WriteMode,
     *,
     failed: bool = False,
 ) -> DatasetRun:
@@ -493,7 +545,7 @@ def _silver_run(
         source_id=source_id,
         dataset=dataset,
         status=DATASET_FAILED if failed else DATASET_RAN,
-        mode=WriteMode.FULL_OVERWRITE.value,
+        mode=mode.value,
         seconds=seconds,
         rows_read=None if bronze is None else bronze.rows_scanned,
         rows_written=None if silver is None else silver.added_rows,

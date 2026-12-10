@@ -143,7 +143,7 @@ From [Phase 3 orchestration](https://github.com/FilipeOliveira94/open-data-platf
 
 - A hard delete at the source is invisible on the batch path; the row stays in Silver and Gold.
 - A row committed after the weekly run that covers its `updated_at` is missed until a backfill of that window.
-- A refresh still lists every raw key, and a pending `incremental_window` or `append_only` Silver dataset re-reads its whole Bronze table.
+- A refresh still lists every raw key, and a pending `append_only` Silver dataset re-reads its whole Bronze table. An `incremental_window` dataset merges only the newly promoted Bronze objects.
 - An empty window still promotes empty raw objects and rebuilds Silver and Gold.
 - Daily `MERGE`s add small files; nothing compacts them yet (ODP-60).
 - Spark runs `local[*]` inside the Airflow scheduler container, capped by environment variables.

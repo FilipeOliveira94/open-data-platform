@@ -23,6 +23,7 @@ from open_data_platform.lakehouse.silver.common import (
     AUDIT_TABLE,
     QUARANTINED_COLUMN,
     DedupPolicy,
+    batch_partitions,
     partition_key_names,
     quality_metrics,
     silver_table_name,
@@ -191,6 +192,129 @@ def silver_relation_sql(contract: DataContract, policy: DedupPolicy) -> str:
         ")) AS bronze_groups)"
     )
     return _one_line(sql)
+
+
+def silver_snapshot_sql(contract: DataContract) -> str:
+    """Trino: the current snapshot id of a Silver table, as text."""
+    history = _qualified(
+        "silver",
+        trino_ident(
+            f"{silver_table_name(contract.source_id, contract.dataset)}$history"
+        ),
+    )
+    return _one_line(
+        f"SELECT CAST(snapshot_id AS varchar) FROM {history} "
+        "WHERE is_current_ancestor ORDER BY made_current_at DESC LIMIT 1"
+    )
+
+
+def silver_snapshot_exists_sql(contract: DataContract, snapshot_id: int) -> str:
+    """Trino: ``1`` when the Silver table still has ``snapshot_id``, else ``0``."""
+    snapshots = _qualified(
+        "silver",
+        trino_ident(
+            f"{silver_table_name(contract.source_id, contract.dataset)}$snapshots"
+        ),
+    )
+    return _one_line(
+        f"SELECT CAST(COUNT(*) AS varchar) FROM {snapshots} "
+        f"WHERE snapshot_id = {_snapshot(snapshot_id)}"
+    )
+
+
+def silver_batch_checks(
+    contract: DataContract,
+    policy: DedupPolicy,
+    object_keys: Sequence[str],
+    *,
+    snapshot_id: int,
+    baseline_snapshot_id: int,
+) -> tuple[tuple[str, str], ...]:
+    """Silver checks of merged batches (ODP-133). Expected value is ``ok``.
+
+    ``object_keys`` are the Bronze objects merged since the check that read
+    ``baseline_snapshot_id`` passed. Each check reads Silver at
+    ``snapshot_id``, the Silver baseline, and those objects' Bronze rows in
+    their ``dt`` partitions; never the rest of Bronze history:
+
+    - keys: Silver has one row per key; its keys are the baseline's keys
+      plus the batch's present keys; and each batch key is in Silver once.
+      A lost row, a duplicate key or a batch key that never arrived fails.
+    - the latest run's quality counts (as for a full check);
+    - ``quarantine_exclude``: no Silver row of a batch object is quarantined.
+
+    A Silver key is compared as text with the Bronze text, as the full check
+    counts distinct Bronze text.
+    """
+    label = f"{contract.source_id}.{contract.dataset}"
+    keys = partition_key_names(contract, policy)
+    names = [trino_ident(name) for name in keys]
+    as_text = ", ".join(f"CAST({name} AS varchar) AS {name}" for name in names)
+    present = " AND ".join(f"{name} IS NOT NULL" for name in names)
+    if contract.on_invalid == QUARANTINE_EXCLUDE:
+        present += f" AND {trino_ident(QUARANTINE_COLUMN)} IS NULL"
+    bronze = _qualified(
+        "bronze", bronze_table_name(contract.source_id, contract.dataset)
+    )
+    silver = _qualified(
+        "silver", silver_table_name(contract.source_id, contract.dataset)
+    )
+    now = f"{silver} FOR VERSION AS OF {_snapshot(snapshot_id)}"
+    base = f"{silver} FOR VERSION AS OF {_snapshot(baseline_snapshot_id)}"
+    in_batch = "FALSE"
+    if object_keys:
+        dates, objects = batch_partitions(contract, object_keys)
+        in_batch = (
+            f"dt IN ({', '.join(_text(value) for value in dates)}) "
+            f"AND raw_object_key IN ({', '.join(_text(key) for key in objects)})"
+        )
+    join = " AND ".join(f"n.{name} = b.{name}" for name in names)
+    key_list = ", ".join(names)
+    relation = (
+        f"WITH batch AS (SELECT DISTINCT {key_list} FROM {bronze} "
+        f"WHERE {in_batch} AND {present}), "
+        f"now_keys AS (SELECT {as_text} FROM {now}), "
+        f"base_keys AS (SELECT {as_text} FROM {base}) "
+        "SELECT CASE WHEN silver_rows = silver_keys "
+        "AND silver_keys = expected_keys AND batch_found = batch_keys THEN 'ok' "
+        f"ELSE 'mismatch {label} silver_rows=' || CAST(silver_rows AS varchar) "
+        "|| ' silver_keys=' || CAST(silver_keys AS varchar) "
+        "|| ' expected_keys=' || CAST(expected_keys AS varchar) "
+        "|| ' batch_keys=' || CAST(batch_keys AS varchar) "
+        "|| ' batch_found=' || CAST(batch_found AS varchar) END "
+        "FROM (SELECT "
+        "(SELECT COUNT(*) FROM now_keys) AS silver_rows, "
+        "(SELECT COUNT(*) FROM (SELECT DISTINCT * FROM now_keys)) AS silver_keys, "
+        "(SELECT COUNT(*) FROM (SELECT * FROM base_keys UNION SELECT * FROM batch))"
+        " AS expected_keys, "
+        "(SELECT COUNT(*) FROM batch) AS batch_keys, "
+        f"(SELECT COUNT(*) FROM now_keys n JOIN batch b ON {join}) AS batch_found)"
+    )
+    checks = [("ok", _one_line(relation)), silver_quality_checks(contract, policy)[0]]
+    if contract.on_invalid == QUARANTINE_EXCLUDE and object_keys:
+        excluded = (
+            "SELECT CASE WHEN kept = 0 THEN 'ok' "
+            f"ELSE 'mismatch {label} quarantined_in_silver=' "
+            "|| CAST(kept AS varchar) END "
+            f"FROM (SELECT COUNT(*) AS kept FROM {now} "
+            f"WHERE {trino_ident(QUARANTINED_COLUMN)} AND {in_batch})"
+        )
+        checks.append(("ok", _one_line(excluded)))
+    return tuple(checks)
+
+
+def _snapshot(snapshot_id: int) -> str:
+    if isinstance(snapshot_id, bool) or not isinstance(snapshot_id, int):
+        msg = f"snapshot id must be an integer: {snapshot_id!r}"
+        raise ReconciliationError(msg)
+    return str(snapshot_id)
+
+
+def _text(value: str) -> str:
+    if "'" in value or "\\" in value:
+        msg = f"value cannot be a SQL literal: {value!r}"
+        raise ReconciliationError(msg)
+    return f"'{value}'"
 
 
 def _bronze_scope(update_pattern: str, bronze: str) -> str:

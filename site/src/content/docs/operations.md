@@ -40,7 +40,7 @@ The Phase 3 gate keeps a failed check from reaching the next layer ([Phase 3 orc
 
 Detail: [data contracts](https://github.com/FilipeOliveira94/open-data-platform/blob/main/docs/architecture/data-contracts.md#quality-counts-p3-07).
 
-- **Counts.** Each Silver build records, per dataset and column, the values a typed cast turned into NULL (`cast_null`), the rows dropped for a null key (`null_key_dropped`), and the rows with a finding (`quarantine_excluded` or `quarantine_flagged`) in `iceberg.silver_audit.quality_counts`. Zero counts are recorded. The Silver check fails when the latest run is missing a metric.
+- **Counts.** Each Silver build records, per dataset and column, the values a typed cast turned into NULL (`cast_null`), the rows dropped for a null key (`null_key_dropped`), and the rows with a finding (`quarantine_excluded` or `quarantine_flagged`) in `iceberg.silver_audit.quality_counts`. Zero counts are recorded. A merge run records the counts of the batch it read. The Silver check fails when the latest run is missing a metric.
 - **Volume guard.** A `snapshot` or `full_refresh` dataset fails Silver when its latest execution holds fewer Bronze rows than `min_row_ratio` of the previous one: 1.0 for the Olist releases, 0.9 for DummyJSON, 0.99 for IBGE. `make live-refresh REFRESH_FLAGS="--allow-volume-drop SOURCE.DATASET"` accepts a real shrink for one run.
 - **Findings in Gold.** Each finding reaches the Gold quality facts with its `silver_action`, `excluded` or `flagged`, so a dropped record is still counted.
 

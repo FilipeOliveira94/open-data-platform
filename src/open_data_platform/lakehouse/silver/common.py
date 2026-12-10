@@ -7,7 +7,7 @@ talk to MinIO or Spark.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -16,15 +16,21 @@ from open_data_platform.contracts.model import QUARANTINE_EXCLUDE, QUARANTINE_FL
 from open_data_platform.lakehouse.bronze import (
     METADATA_COLUMNS,
     QUARANTINE_COLUMN,
+    BronzeParseError,
     bronze_table_name,
+    raw_key_partition,
+)
+from open_data_platform.lakehouse.merge import (
+    GuardColumn,
+    MergeError,
+    render_guarded_merge_sql,
 )
 from open_data_platform.lakehouse.write_mode import (
     SILVER_WRITE_MODE,
+    SILVER_WRITE_MODES,
     WriteMode,
     WriteModeError,
-    render_append_only_sql,
-    render_incremental_merge_sql,
-    require_implemented,
+    require_mode,
 )
 
 if TYPE_CHECKING:
@@ -124,7 +130,11 @@ class DedupPolicy:
     rows (geolocation). ``order_by`` lists columns available after the typed
     select; later columns in ``DEFAULT_ORDER`` are appended when missing.
     ``json_expansions`` flatten selected Bronze JSON strings into columns.
-    ``write_mode`` defaults to full overwrite, the only Silver mode (ADR-0024).
+    ``write_mode`` defaults to full overwrite (ADR-0024). ``INCREMENTAL_MERGE``
+    makes the scheduled refresh merge the Bronze objects Silver has not
+    applied yet (ODP-133); a rebuild still replaces the table.
+    ``table_properties`` are Iceberg table properties set when the table is
+    created or replaced, such as ``write.merge.mode``.
     """
 
     partition_keys: tuple[str, ...] | None = None
@@ -133,6 +143,19 @@ class DedupPolicy:
     timestamp_style: TimestampStyle = TimestampStyle.OLIST_CSV
     json_expansions: tuple[JsonExpansion, ...] = ()
     write_mode: WriteMode = SILVER_WRITE_MODE
+    table_properties: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SilverBatch:
+    """The Bronze objects one incremental Silver write merges.
+
+    ``object_keys`` are raw object keys of the dataset, as the promotion
+    registry holds them. The merge reads only their rows, in their ``dt``
+    partitions.
+    """
+
+    object_keys: tuple[str, ...]
 
 
 def require_bucket_name(bucket: str) -> str:
@@ -338,35 +361,41 @@ def render_silver_sql(
     *,
     run_label: str = "adhoc",
     allow_volume_drop: bool = False,
+    batch: SilverBatch | None = None,
 ) -> str:
-    """Spark SQL that replaces one Silver table from Bronze in one commit.
+    """Spark SQL that writes one Silver table from Bronze in one commit.
 
-    Only ``WriteMode.FULL_OVERWRITE`` is implemented. The table is replaced by
-    ``CREATE OR REPLACE TABLE ... AS SELECT``: one Iceberg commit, so readers
-    see the previous snapshot or the new one, never a missing or empty table.
-    A failed write leaves the previous snapshot. A new contract schema lands
-    in the same commit. Incremental modes branch to placeholders in
-    ``lakehouse.write_mode``.
+    Without ``batch`` the table is replaced by ``CREATE OR REPLACE TABLE ...
+    AS SELECT``: one Iceberg commit, so readers see the previous snapshot or
+    the new one, never a missing or empty table. A failed write leaves the
+    previous snapshot. A new contract schema lands in the same commit. This
+    is every ``FULL_OVERWRITE`` write, and the rebuild or bootstrap of an
+    ``INCREMENTAL_MERGE`` dataset.
+
+    With ``batch`` (``INCREMENTAL_MERGE`` only, ODP-133) the script reads
+    only the batch's objects in their ``dt`` partitions, ranks them as the
+    replace ranks every row, and merges one survivor per key with a guard on
+    that same order. The merged table then equals a replace over the same
+    Bronze rows. The table must exist; the ``MERGE`` is one commit.
 
     P3-07: a row with a quarantine finding is dropped (``quarantine_exclude``)
     or kept with ``_quarantined = true`` (``quarantine_flag``). A ``snapshot``
     or ``full_refresh`` execution below ``min_row_ratio`` of the previous
     complete execution fails before the replace, unless ``allow_volume_drop``.
-    After the replace, one ``MERGE`` records this run's counts of cast NULLs,
-    null-key drops, and quarantined rows in ``silver_audit.quality_counts``.
+    After the write, one ``MERGE`` records this run's counts of cast NULLs,
+    null-key drops, and quarantined rows in ``silver_audit.quality_counts``,
+    over the Bronze rows the write read (the batch, for a merge).
     The statements name tables, columns, paths, and the run label only.
     """
     context = f"{contract.source_id}.{contract.dataset}"
     try:
-        if policy.write_mode is WriteMode.INCREMENTAL_MERGE:
-            return render_incremental_merge_sql(context=context)
-        if policy.write_mode is WriteMode.APPEND_ONLY:
-            return render_append_only_sql(context=context)
-        require_implemented(policy.write_mode, context=context)
+        require_mode(policy.write_mode, SILVER_WRITE_MODES, context=context)
     except WriteModeError as exc:
         raise SilverError(str(exc)) from exc
-    if policy.write_mode is not WriteMode.FULL_OVERWRITE:
-        msg = f"{context}: Silver implements only full_overwrite per dataset"
+    if policy.write_mode is WriteMode.INCREMENTAL_MERGE:
+        _require_mergeable(contract, policy, context)
+    elif batch is not None:
+        msg = f"{context}: a batch needs write_mode incremental_merge"
         raise SilverError(msg)
     if contract.on_invalid not in {*QUARANTINE_METRICS, "fail_batch"}:
         msg = f"{context}: unsupported on_invalid {contract.on_invalid!r}"
@@ -401,10 +430,6 @@ def render_silver_sql(
     survivor_filter = pk_filter
     if contract.on_invalid == QUARANTINE_EXCLUDE:
         survivor_filter = f"{pk_filter} AND NOT {_quote_ident(QUARANTINED_COLUMN)}"
-    guard, source_lines = _bronze_selection(pattern, quoted_bronze, context)
-    volume = _volume_guard(
-        contract, quoted_bronze, context, allow_volume_drop=allow_volume_drop
-    )
     names = tuple(col.name for col in columns)
     outer_select = ",\n".join(
         f"  CAST({_quote_ident(col.name)} AS {col.iceberg_type})"
@@ -412,26 +437,7 @@ def render_silver_sql(
         for col in columns
     )
     inner_select = ",\n".join(f"    {_quote_ident(name)}" for name in names)
-    lines = [
-        f"-- {source_id}.{dataset}",
-        f"-- write_mode={policy.write_mode.value} (full load, one atomic replace)",
-        f"-- update_pattern={pattern}: {_SELECTION_NOTES[pattern]}",
-        f"-- on_invalid={contract.on_invalid}: {_INVALID_NOTES[contract.on_invalid]}",
-        "CREATE NAMESPACE IF NOT EXISTS silver;",
-        "",
-        *guard,
-        *volume,
-        "-- Typed Bronze rows read once by the replace and by the quality counts.",
-        f"CREATE OR REPLACE TEMPORARY VIEW {quoted_view} AS",
-        "SELECT",
-        typed_select,
-        *source_lines,
-        ";",
-        "",
-        f"CREATE OR REPLACE TABLE silver.{quoted_silver}",
-        "USING iceberg",
-        f"LOCATION '{location}'",
-        "TBLPROPERTIES ('format-version' = '2')",
+    survivors = [
         "AS SELECT",
         outer_select,
         "FROM (",
@@ -445,6 +451,64 @@ def render_silver_sql(
         f"  WHERE {survivor_filter}",
         ") ranked",
         "WHERE _silver_rn = 1;",
+    ]
+    header = [
+        f"-- {source_id}.{dataset}",
+        f"-- on_invalid={contract.on_invalid}: {_INVALID_NOTES[contract.on_invalid]}",
+    ]
+    if batch is None:
+        guard, source_lines = _bronze_selection(pattern, quoted_bronze, context)
+        volume = _volume_guard(
+            contract, quoted_bronze, context, allow_volume_drop=allow_volume_drop
+        )
+        write = [
+            f"-- write_mode={policy.write_mode.value}: full load, one atomic replace",
+            f"-- update_pattern={pattern}: {_SELECTION_NOTES[pattern]}",
+            *header[1:],
+            "CREATE NAMESPACE IF NOT EXISTS silver;",
+            "",
+            *guard,
+            *volume,
+            "-- Typed Bronze rows read once by the replace and by the quality counts.",
+            f"CREATE OR REPLACE TEMPORARY VIEW {quoted_view} AS",
+            "SELECT",
+            typed_select,
+            *source_lines,
+            ";",
+            "",
+            f"CREATE OR REPLACE TABLE silver.{quoted_silver}",
+            "USING iceberg",
+            f"LOCATION '{location}'",
+            f"TBLPROPERTIES ({_table_properties_sql(policy, context)})",
+            *survivors,
+        ]
+    else:
+        write = [
+            f"-- write_mode={policy.write_mode.value}: "
+            f"{len(batch.object_keys)} Bronze objects, one MERGE by primary key",
+            f"-- update_pattern={pattern}: the new windows only, "
+            "latest row per key by the rebuild's order",
+            *header[1:],
+            "",
+            "-- Typed Bronze rows of the batch, read once by the merge and by the",
+            "-- quality counts.",
+            f"CREATE OR REPLACE TEMPORARY VIEW {quoted_view} AS",
+            "SELECT",
+            typed_select,
+            *_batch_selection(contract, quoted_bronze, batch),
+            ";",
+            "",
+            "-- One survivor per key, ranked as the replace ranks every row.",
+            f"CREATE OR REPLACE TEMPORARY VIEW {_quote_ident(SURVIVORS_VIEW)}",
+            *survivors,
+            "",
+            "-- The guard is that same order, so the merge keeps the row a replace",
+            "-- over the same Bronze rows would keep.",
+            _merge_sql(table, keys, policy, context) + ";",
+        ]
+    lines = [
+        header[0],
+        *write,
         "",
         *_quality_counts_sql(
             contract,
@@ -653,11 +717,15 @@ def render_source_scripts(
     *,
     run_label: str = "adhoc",
     allow_volume_drop: frozenset[tuple[str, str]] = frozenset(),
+    batches: Mapping[tuple[str, str], SilverBatch] | None = None,
 ) -> tuple[tuple[str, str], ...]:
     """One ``(filename, sql)`` pair per dataset.
 
     ``allow_volume_drop`` names the datasets whose volume guard this run skips.
+    ``batches`` names the datasets this run merges, with their objects; every
+    other dataset is replaced.
     """
+    merged = batches or {}
     return tuple(
         (
             dataset_sql_name(contract),
@@ -668,6 +736,7 @@ def render_source_scripts(
                 run_label=run_label,
                 allow_volume_drop=(contract.source_id, contract.dataset)
                 in allow_volume_drop,
+                batch=merged.get((contract.source_id, contract.dataset)),
             ),
         )
         for contract, policy in entries
@@ -810,7 +879,8 @@ def _bronze_selection(
     )
 
 
-def _order_by_sql(policy: DedupPolicy, *, ascending: bool = False) -> str:
+def _order_columns(policy: DedupPolicy) -> tuple[str, ...]:
+    """The survivor order: the policy's columns, then ``DEFAULT_ORDER``."""
     seen: set[str] = set()
     ordered: list[str] = []
     for name in (*policy.order_by, *DEFAULT_ORDER):
@@ -818,14 +888,137 @@ def _order_by_sql(policy: DedupPolicy, *, ascending: bool = False) -> str:
             continue
         seen.add(name)
         ordered.append(name)
+    return tuple(ordered)
+
+
+def _order_by_sql(policy: DedupPolicy, *, ascending: bool = False) -> str:
     direction = "ASC" if ascending else "DESC"
     chunks: list[str] = []
-    for name in ordered:
+    for name in _order_columns(policy):
         if name == "record_index":
             chunks.append(f"CAST(`record_index` AS BIGINT) {direction}")
         else:
             chunks.append(f"{_quote_ident(name)} {direction}")
     return ", ".join(chunks)
+
+
+# Temporary view of the batch survivors that the Silver ``MERGE`` reads.
+SURVIVORS_VIEW = "silver_batch_survivors"
+# Key column types the merge and its batch checks support: a Trino check
+# compares the Silver key, cast to text, with the Bronze text.
+_MERGE_KEY_TYPES = frozenset({"string", "integer"})
+_PROPERTY_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+_PROPERTY_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def merge_guard(policy: DedupPolicy) -> tuple[GuardColumn, ...]:
+    """The merge guard: the replace's survivor order, NULLs lowest.
+
+    The replace keeps, per key, the first row in ``_order_by_sql`` descending
+    order; Spark puts NULLs last in a descending sort. ``raw_object_key`` and
+    ``record_index`` identify one Bronze row, so two rows tie only when they
+    are the same row.
+    """
+    return tuple(
+        GuardColumn(
+            name=name,
+            cast="BIGINT" if name == "record_index" else None,
+            nulls_low=True,
+        )
+        for name in _order_columns(policy)
+    )
+
+
+def _require_mergeable(
+    contract: DataContract, policy: DedupPolicy, context: str
+) -> None:
+    """``INCREMENTAL_MERGE`` covers ``incremental_window`` keyed tables only."""
+    if contract.update_pattern != "incremental_window":
+        msg = (
+            f"{context}: incremental_merge needs update_pattern incremental_window, "
+            f"not {contract.update_pattern!r}"
+        )
+        raise SilverError(msg)
+    if policy.partition_payload_fields:
+        msg = f"{context}: incremental_merge needs a primary key, not payload rows"
+        raise SilverError(msg)
+    for key in partition_key_names(contract, policy):
+        kind = _field_by_name(contract, key).field_type
+        if kind not in _MERGE_KEY_TYPES:
+            msg = f"{context}: incremental_merge key {key!r} has type {kind!r}"
+            raise SilverError(msg)
+
+
+def batch_partitions(
+    contract: DataContract, object_keys: Sequence[str]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Sorted ``dt`` values and object keys of a batch, each key checked.
+
+    A key outside the raw layout of the dataset fails, so only object paths
+    and dates reach SQL text (AGENTS.md section 8).
+    """
+    context = f"{contract.source_id}.{contract.dataset}"
+    if not object_keys:
+        msg = f"{context}: a merge batch names no Bronze object"
+        raise SilverError(msg)
+    dates: set[str] = set()
+    for key in object_keys:
+        try:
+            dt, _execution = raw_key_partition(
+                key, contract.source_id, contract.dataset
+            )
+        except BronzeParseError as exc:
+            raise SilverError(f"{context}: {exc}") from exc
+        dates.add(dt)
+    return tuple(sorted(dates)), tuple(sorted(set(object_keys)))
+
+
+def _batch_selection(
+    contract: DataContract,
+    quoted_bronze: str,
+    batch: SilverBatch,
+) -> tuple[str, ...]:
+    """``FROM`` lines of the typed select: the batch's partitions and objects."""
+    dates, keys = batch_partitions(contract, batch.object_keys)
+    date_list = ", ".join(_literal(value) for value in dates)
+    return (
+        f"    FROM bronze.{quoted_bronze}",
+        f"    WHERE `dt` IN ({date_list})",
+        "      AND `raw_object_key` IN (",
+        ",\n".join(f"        {_literal(key)}" for key in keys),
+        "      )",
+    )
+
+
+def _merge_sql(
+    table: str, keys: Sequence[str], policy: DedupPolicy, context: str
+) -> str:
+    try:
+        return render_guarded_merge_sql(
+            target=f"silver.{table}",
+            source_view=SURVIVORS_VIEW,
+            keys=keys,
+            guard=merge_guard(policy),
+        )
+    except MergeError as exc:
+        raise SilverError(f"{context}: {exc}") from exc
+
+
+def _table_properties_sql(policy: DedupPolicy, context: str) -> str:
+    """``TBLPROPERTIES`` items: format version 2, then the policy's."""
+    items = ["'format-version' = '2'"]
+    for key, value in policy.table_properties:
+        if key == "format-version":
+            msg = f"{context}: table_properties cannot set format-version"
+            raise SilverError(msg)
+        if _PROPERTY_KEY_RE.fullmatch(key) is None:
+            msg = f"{context}: table property name is not plain: {key!r}"
+            raise SilverError(msg)
+        if _PROPERTY_VALUE_RE.fullmatch(value) is None:
+            msg = f"{context}: table property {key} value is not plain"
+            raise SilverError(msg)
+        items.append(f"'{key}' = '{value}'")
+    return ", ".join(items)
 
 
 def _payload_column_names(contract: DataContract) -> tuple[str, ...]:

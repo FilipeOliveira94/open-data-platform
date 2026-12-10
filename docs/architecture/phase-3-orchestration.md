@@ -97,7 +97,7 @@ Failure paths (missed day, retries, failed `reconcile_gold`, a killed Silver wri
 
 - Hard deletes are invisible on the batch path; the row stays in Silver and Gold. CDC (Phase 4) handles deletes.
 - A row committed after the weekly run that covers its `updated_at` is missed until a backfill of that window.
-- A refresh still lists every raw key, and a pending `incremental_window` or `append_only` Silver dataset re-reads its whole Bronze table (ADR-0024, P4-04).
+- A refresh still lists every raw key, and a pending `append_only` Silver dataset re-reads its whole Bronze table (ADR-0024, P4-04). Since ODP-133 an `incremental_window` dataset merges only the Bronze objects promoted since its last Silver run.
 - An empty window still promotes empty raw objects and rebuilds Silver and Gold (P3-14 observation; Phase 5 cost work).
 - Daily `MERGE`s add small files; nothing compacts them yet (P5-07).
 - Spark runs `local[*]` inside the Airflow scheduler container, capped by environment variables ([Spark resource caps (P3-10)](airflow-local.md#spark-resource-caps-p3-10)).

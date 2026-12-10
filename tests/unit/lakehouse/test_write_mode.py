@@ -1,4 +1,4 @@
-"""Write-mode defaults per layer and incremental placeholders (ADR-0024)."""
+"""Write-mode defaults and the modes each layer implements (ADR-0024, ODP-133)."""
 
 from __future__ import annotations
 
@@ -6,14 +6,13 @@ import pytest
 
 from open_data_platform.lakehouse.write_mode import (
     BRONZE_WRITE_MODE,
-    IMPLEMENTED_WRITE_MODES,
+    BRONZE_WRITE_MODES,
     REBUILD_WRITE_MODE,
     SILVER_WRITE_MODE,
+    SILVER_WRITE_MODES,
     WriteMode,
     WriteModeError,
-    render_append_only_sql,
-    render_incremental_merge_sql,
-    require_implemented,
+    require_mode,
 )
 
 
@@ -21,21 +20,27 @@ def test_layer_defaults() -> None:
     assert BRONZE_WRITE_MODE is WriteMode.INCREMENTAL_APPEND
     assert SILVER_WRITE_MODE is WriteMode.FULL_OVERWRITE
     assert REBUILD_WRITE_MODE is WriteMode.FULL_OVERWRITE
-    assert IMPLEMENTED_WRITE_MODES == {
+
+
+def test_each_layer_implements_its_modes_and_no_placeholder_is_left() -> None:
+    assert {mode.value for mode in WriteMode} == {
+        "full_overwrite",
+        "incremental_append",
+        "incremental_merge",
+    }
+    assert BRONZE_WRITE_MODES == {
         WriteMode.FULL_OVERWRITE,
         WriteMode.INCREMENTAL_APPEND,
     }
+    assert SILVER_WRITE_MODES == {
+        WriteMode.FULL_OVERWRITE,
+        WriteMode.INCREMENTAL_MERGE,
+    }
 
 
-def test_require_implemented_accepts_the_implemented_modes() -> None:
-    require_implemented(WriteMode.FULL_OVERWRITE, context="demo.table")
-    require_implemented(WriteMode.INCREMENTAL_APPEND, context="demo.table")
-
-
-def test_incremental_placeholders_fail_loudly() -> None:
-    with pytest.raises(WriteModeError, match="placeholder"):
-        require_implemented(WriteMode.INCREMENTAL_MERGE, context="demo.table")
-    with pytest.raises(WriteModeError, match="placeholder"):
-        render_incremental_merge_sql(context="demo.table")
-    with pytest.raises(WriteModeError, match="placeholder"):
-        render_append_only_sql(context="demo.table")
+def test_a_mode_outside_the_layer_fails_loudly() -> None:
+    require_mode(WriteMode.INCREMENTAL_MERGE, SILVER_WRITE_MODES, context="a.b")
+    with pytest.raises(WriteModeError, match=r"a\.b: write_mode 'incremental_merge'"):
+        require_mode(WriteMode.INCREMENTAL_MERGE, BRONZE_WRITE_MODES, context="a.b")
+    with pytest.raises(WriteModeError, match="incremental_append"):
+        require_mode(WriteMode.INCREMENTAL_APPEND, SILVER_WRITE_MODES, context="a.b")
