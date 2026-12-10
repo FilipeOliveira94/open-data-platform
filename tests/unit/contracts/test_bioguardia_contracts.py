@@ -18,10 +18,7 @@ from open_data_platform.contracts.model import (
 )
 from open_data_platform.ingestion.bioguardia import DROP_DATASET
 from open_data_platform.simulators.bioguardia.catalog import all_tables
-from open_data_platform.simulators.bioguardia.contracts import (
-    contract_columns,
-    write_contracts,
-)
+from open_data_platform.simulators.bioguardia.contracts import write_contracts
 
 SOURCES = {"bioguardia_ops", "bioguardia_finance"}
 # Identity numbers, names, contacts, personal coordinates and free text
@@ -78,9 +75,12 @@ def test_23_contracts_with_their_change_types() -> None:
         assert contract.compression == "gzip"
         assert contract.source_family == "conservation_analysis"
         assert contract.provenance_system == "generator"
-        assert [f.name for f in contract.fields] == [
-            c.name for c in contract_columns(spec)
-        ]
+        assert [f.name for f in contract.fields] == [c.name for c in spec.columns]
+        assert {
+            f.name: f.since_schema_version
+            for f in contract.fields
+            if f.since_schema_version is not None
+        } == {name: int(v) for name, v in spec.since_version.items()}
         if spec.change_type == "change":
             assert "updated_at" in {f.name for f in contract.fields}
             assert "incremental_window on updated_at" in contract.description
@@ -103,10 +103,19 @@ def test_pii_is_every_identity_number_name_contact_and_free_text() -> None:
                 )
 
 
-def test_schema_v2_columns_wait_for_a_new_contract_version() -> None:
-    devices = next(c for c in _bioguardia() if c.dataset == "devices")
-    assert devices.contract_version == 1
-    assert "power_source" not in {f.name for f in devices.fields}
+def test_devices_contract_version_2_accepts_schema_versions_1_and_2() -> None:
+    contracts = {c.dataset: c for c in _bioguardia()}
+    devices = contracts.pop("devices")
+    assert devices.contract_version == 2
+    assert [entry.version for entry in devices.changelog] == [1, 2]
+    assert "power_source" in devices.changelog[-1].note
+    power = next(f for f in devices.fields if f.name == "power_source")
+    assert (power.since_schema_version, power.nullable) == (2, True)
+    assert devices.schema_versions == (1, 2)
+    assert "power_source" not in {f.name for f in devices.for_schema_version(1).fields}
+    for contract in contracts.values():
+        assert contract.contract_version == 1, contract.dataset
+        assert contract.schema_versions == (1,), contract.dataset
 
 
 def test_bronze_only_sources_reach_bronze_but_not_silver() -> None:

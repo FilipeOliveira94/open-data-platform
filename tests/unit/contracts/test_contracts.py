@@ -304,6 +304,70 @@ def test_decimal_precision_and_scale_are_checked(
         contract_from_mapping(_with_field(**field), origin="test")
 
 
+def test_a_field_added_by_a_later_schema_version_is_filtered_by_version() -> None:
+    contract = contract_from_mapping(
+        _with_field(type="string", nullable=True, since_schema_version=2),
+        origin="test",
+    )
+    assert contract.fields[1].since_schema_version == 2
+    assert contract.fields[0].since_schema_version is None
+    assert contract.schema_versions == (1, 2)
+    assert [f.name for f in contract.for_schema_version(1).fields] == ["id"]
+    assert [f.name for f in contract.for_schema_version(2).fields] == ["id", "price"]
+    assert contract.for_schema_version(2).contract_version == contract.contract_version
+    for unknown in (0, 3):
+        with pytest.raises(ContractError, match=f"schema version {unknown}"):
+            contract.for_schema_version(unknown)
+
+
+def test_a_contract_without_the_attribute_accepts_schema_version_1_only() -> None:
+    contract = contract_from_mapping(_minimal_mapping(), origin="test")
+    assert contract.schema_versions == (1,)
+    assert contract.for_schema_version(1) == contract
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ({"nullable": False, "since_schema_version": 2}, "requires nullable: true"),
+        ({"nullable": True, "since_schema_version": 0}, "since_schema_version must"),
+        ({"nullable": True, "since_schema_version": -1}, "since_schema_version must"),
+        ({"nullable": True, "since_schema_version": "2"}, "since_schema_version must"),
+        ({"nullable": True, "since_schema_version": True}, "since_schema_version must"),
+    ],
+)
+def test_since_schema_version_is_checked(
+    field: dict[str, object],
+    expected: str,
+) -> None:
+    with pytest.raises(ContractError, match=expected):
+        contract_from_mapping(_with_field(type="string", **field), origin="test")
+
+
+def test_since_schema_version_is_rejected_on_a_primary_key_field() -> None:
+    data = _with_field(type="string", nullable=True, since_schema_version=2)
+    data["primary_key"] = ["id", "price"]
+    with pytest.raises(ContractError, match="primary_key field 'price'"):
+        contract_from_mapping(data, origin="test")
+
+
+def test_since_schema_version_is_rejected_on_an_envelope_field() -> None:
+    data = _minimal_mapping()
+    data["record_locator"] = "products"
+    data["envelope_fields"] = [
+        {
+            "name": "total",
+            "type": "integer",
+            "nullable": True,
+            "classification": "public",
+            "description": "Count.",
+            "since_schema_version": 2,
+        }
+    ]
+    with pytest.raises(ContractError, match="unknown field keys"):
+        contract_from_mapping(data, origin="test")
+
+
 def test_money_fields_are_exact_decimals() -> None:
     contracts = {(item.source_id, item.dataset): item for item in load_contracts()}
     money = {

@@ -314,13 +314,127 @@ def test_corrupt_gzip_with_a_matching_manifest_fails_as_unreadable(
     _assert_rejected(store, Ledger(), "species.csv.gz", "unreadable")
 
 
-def test_a_schema_the_contract_does_not_know_fails_the_drop(store: FakeS3) -> None:
+@pytest.fixture(scope="module")
+def generated_v2(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A clean ops drop of DAY with ``devices`` schema version 2 (ODP-146)."""
+    root = tmp_path_factory.mktemp("bioguardia_v2")
+    world = build_world(WorldConfig(seed=11, scale=0.003, schema_v2_from=DAY))
+    summary = generate_drop(
+        world,
+        OPS,
+        DAY,
+        1,
+        DirectoryTarget(root / "landing"),
+        DirectoryTarget(root / "evaluation"),
+    )
+    assert summary.file_defects == []
+    return root
+
+
+@pytest.fixture
+def store_v2(generated_v2: Path) -> FakeS3:
+    s3 = FakeS3()
+    _upload(s3, generated_v2 / "landing", LANDING, None)
+    s3.buckets.add(RAW)
+    s3.calls.clear()
+    return s3
+
+
+def _devices(manifest: dict) -> dict:
+    return next(t for t in manifest["tables"] if t["table"] == "devices")
+
+
+def test_a_schema_version_1_drop_lands_under_devices_contract_version_2(
+    store: FakeS3,
+) -> None:
+    entry = _devices(_manifest(store))
+    assert entry["schema_version"] == 1
+    assert "power_source" not in {c["name"] for c in entry["columns"]}
+    assert _land(store, Ledger(), lookback_days=0).landed == ("2026-12-02-v1",)
+
+
+def test_a_schema_version_2_drop_lands_with_power_source(store_v2: FakeS3) -> None:
+    entry = _devices(_manifest(store_v2))
+    assert entry["schema_version"] == 2
+    assert "power_source" in {c["name"] for c in entry["columns"]}
+
+    ledger = Ledger()
+    assert _land(store_v2, ledger, lookback_days=0).landed == ("2026-12-02-v1",)
+
+    folder = f"raw/{OPS}/devices/dt=2026-12-02/execution_id=2026-12-02-v1/"
+    body = gzip.decompress(store_v2.objects[(RAW, folder + entry["file"])]["Body"])
+    assert "power_source" in body.split(b"\n", 1)[0].decode().split(",")
+    by_dataset = {r.dataset: r for r in ledger.records}
+    assert by_dataset["devices"].row_count == entry["rows"]
+
+
+def test_a_schema_version_2_manifest_without_power_source_fails_the_drop(
+    store: FakeS3,
+) -> None:
     manifest = _manifest(store)
-    entry = next(t for t in manifest["tables"] if t["table"] == "devices")
-    entry["columns"].append({"name": "power_source", "type": "string"})
-    entry["schema_version"] = 2
+    _devices(manifest)["schema_version"] = 2
     _put_manifest(store, manifest)
-    _assert_rejected(store, Ledger(), "devices", "schema version 2")
+    _assert_rejected(
+        store, Ledger(), "devices", "schema version 2", "contract version 2"
+    )
+
+
+def test_a_schema_version_1_manifest_with_power_source_fails_the_drop(
+    store: FakeS3,
+) -> None:
+    manifest = _manifest(store)
+    _devices(manifest)["columns"].append({"name": "power_source", "type": "string"})
+    _put_manifest(store, manifest)
+    _assert_rejected(
+        store, Ledger(), "devices", "schema version 1", "contract version 2"
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "phrase"),
+    [
+        (3, "schema version 3 is not one contract version 2 accepts"),
+        (0, "schema version 0 is not one contract version 2 accepts"),
+        ("2", "schema version is not an integer"),
+        (True, "schema version is not an integer"),
+        (None, "schema version is not an integer"),
+    ],
+)
+def test_an_unknown_schema_version_fails_the_drop(
+    store: FakeS3, version: object, phrase: str
+) -> None:
+    manifest = _manifest(store)
+    if version is None:
+        del _devices(manifest)["schema_version"]
+    else:
+        _devices(manifest)["schema_version"] = version
+    _put_manifest(store, manifest)
+    _assert_rejected(store, Ledger(), "devices", phrase)
+
+
+@pytest.mark.parametrize("field", ["schema_version", "columns"])
+def test_a_schema_mismatch_message_holds_no_manifest_value(
+    store: FakeS3, field: str
+) -> None:
+    planted = "PLANTED-SCHEMA-VALUE-4821"
+    manifest = _manifest(store)
+    if field == "schema_version":
+        _devices(manifest)["schema_version"] = planted
+    else:
+        _devices(manifest)["columns"].append({"name": planted, "type": "string"})
+    _put_manifest(store, manifest)
+    with pytest.raises(landing.DropRejected) as caught:
+        _land(store, Ledger(), lookback_days=0)
+    assert planted not in str(caught.value)
+
+
+def test_another_table_with_schema_version_2_fails_the_drop(store: FakeS3) -> None:
+    manifest = _manifest(store)
+    next(t for t in manifest["tables"] if t["table"] == "species")["schema_version"] = 2
+    _put_manifest(store, manifest)
+    _assert_rejected(
+        store, Ledger(), "species", "schema version 2 is not one contract version 1"
+    )
 
 
 def test_a_manifest_without_an_expected_table_fails_the_drop(store: FakeS3) -> None:

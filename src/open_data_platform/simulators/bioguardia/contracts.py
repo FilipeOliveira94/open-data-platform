@@ -3,8 +3,9 @@
 The generator's table specs are the source system's schema. The contracts under
 ``config/contracts/bioguardia_*`` are rendered from them once and committed; a
 unit test fails when a committed contract drifts from the spec. A column that a
-later schema version adds (``since_version``) is not in contract version 1:
-ODP-95 adds it through a new contract version (P3-11).
+later schema version adds (``since_version``) carries ``since_schema_version``
+and is nullable, and its table's contract is version 2, which accepts files of
+both schema versions (ODP-146).
 """
 
 from __future__ import annotations
@@ -37,11 +38,14 @@ _CHANGE_NOTES = {
 
 
 def contract_document(spec: TableSpec) -> str:
-    """The YAML text of contract version 1 for ``spec``."""
+    """The YAML text of the contract for ``spec``.
+
+    Version 1, or version 2 when a later schema version adds columns.
+    """
     lines = [
         "# Rendered from the generator spec by",
         "# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).",
-        "contract_version: 1",
+        f"contract_version: {2 if spec.since_version else 1}",
         f"source_id: {spec.source}",
         f"dataset: {spec.name}",
         f"description: {_quote(_description(spec))}",
@@ -64,8 +68,8 @@ def contract_document(spec: TableSpec) -> str:
         "  system: generator",
         "fields:",
     ]
-    for column in contract_columns(spec):
-        lines += _field_lines(column)
+    for column in spec.columns:
+        lines += _field_lines(column, spec.since_version.get(column.name))
     lines += [
         "changelog:",
         "  - version: 1",
@@ -75,12 +79,19 @@ def contract_document(spec: TableSpec) -> str:
             "quarantine_flag: Silver keeps a quarantined record marked."
         ),
     ]
+    if spec.since_version:
+        added = ", ".join(sorted(spec.since_version))
+        lines += [
+            "  - version: 2",
+            "    note: "
+            + _quote(
+                f"Schema version 2 adds {added} (from ODP_BIOGUARDIA_SCHEMA_V2_FROM). "
+                "One contract version accepts files of schema versions 1 and 2: "
+                "a field with since_schema_version is absent from earlier files "
+                "and nullable (ODP-146)."
+            ),
+        ]
     return "\n".join(lines) + "\n"
-
-
-def contract_columns(spec: TableSpec) -> tuple[Column, ...]:
-    """The columns of contract version 1 (schema version 1 of the table)."""
-    return tuple(c for c in spec.columns if c.name not in spec.since_version)
 
 
 def render_contracts(root: Path) -> dict[Path, str]:
@@ -110,18 +121,22 @@ def _description(spec: TableSpec) -> str:
     return f"{spec.description} {_CHANGE_NOTES[spec.change_type]}"
 
 
-def _field_lines(column: Column) -> list[str]:
+def _field_lines(column: Column, since: str | None) -> list[str]:
     field_type = column.type
     extra: list[str] = []
     if field_type.startswith("decimal("):
         precision, scale = field_type[len("decimal(") : -1].split(",")
         field_type = "decimal"
         extra = [f"    precision: {int(precision)}", f"    scale: {int(scale)}"]
+    if since is not None:
+        extra.append(f"    since_schema_version: {int(since)}")
+    # Records of an earlier schema version have no value for a later column.
+    nullable = column.nullable or since is not None
     return [
         f"  - name: {column.name}",
         f"    type: {field_type}",
         *extra,
-        f"    nullable: {'true' if column.nullable else 'false'}",
+        f"    nullable: {'true' if nullable else 'false'}",
         f"    classification: {column.classification}",
         f"    description: {_quote(column.description)}",
     ]

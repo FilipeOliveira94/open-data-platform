@@ -6,7 +6,7 @@ They do not validate source payloads and they do not store a lineage graph.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 FIELD_TYPES: frozenset[str] = frozenset(
     {"string", "integer", "number", "decimal", "boolean", "timestamp", "date", "json"}
@@ -60,6 +60,8 @@ class ContractField:
 
     ``precision`` and ``scale`` are set only on a ``decimal`` field: at most
     ``precision`` digits, ``scale`` of them after the decimal point.
+    ``since_schema_version`` is set on a record field that the source added in
+    that schema version: files of an earlier version do not have it (ODP-146).
     """
 
     name: str
@@ -69,6 +71,7 @@ class ContractField:
     description: str
     precision: int | None = None
     scale: int | None = None
+    since_schema_version: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,3 +118,26 @@ class DataContract:
             field.classification for field in (*self.envelope_fields, *self.fields)
         ]
         return max(present, key=CLASSIFICATION_RANK.__getitem__)
+
+    @property
+    def schema_versions(self) -> tuple[int, ...]:
+        """Source schema versions this contract accepts: 1 to the latest field's."""
+        latest = max((f.since_schema_version or 1 for f in self.fields), default=1)
+        return tuple(range(1, latest + 1))
+
+    def for_schema_version(self, version: int) -> DataContract:
+        """This contract with only the fields a file of ``version`` has."""
+        if version not in self.schema_versions:
+            msg = (
+                f"{self.source_id}/{self.dataset}: schema version {version} is not "
+                f"one contract version {self.contract_version} accepts"
+            )
+            raise ContractError(msg)
+        return replace(
+            self,
+            fields=tuple(
+                f
+                for f in self.fields
+                if f.since_schema_version is None or f.since_schema_version <= version
+            ),
+        )
