@@ -41,7 +41,7 @@ The `dbt-build` step of `medallion_build` (the `dbt_build` task of `transform_la
 1. Read both files from the run's `dbt-target/`, sanitize the manifest, and scan both for secrets. Nothing is written until both pass.
 2. Write the three files under `runs/<stamp>__<run label>/`.
 3. Copy `manifest.json` and `semantic_manifest.json` to `latest/`, then write `latest/run.json` last.
-4. Clear the Gold flag, then prune old runs.
+4. Clear the Gold marks read before the build (one per Silver dataset since ODP-147), then prune old runs. A build selects only the models downstream of the pending Silver datasets, so `run.json` and `run_results.json` cover those models; `manifest.json` always describes the whole project.
 
 | Case | Result |
 | --- | --- |

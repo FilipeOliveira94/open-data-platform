@@ -30,6 +30,16 @@ from open_data_platform.lakehouse.write_mode import WriteMode
 RAW = "odp-raw"
 WAREHOUSE = "odp-warehouse"
 DATASET = ("demo_storefront", "clickstream")
+REPO = Path(__file__).resolve().parents[3]
+
+
+@pytest.fixture(autouse=True)
+def _gold_selection_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """dbt-build reads the repo's dbt sources and asks Trino about gold_shared."""
+    monkeypatch.setattr(medallion_build, "DEFAULT_REPO", str(REPO))
+    monkeypatch.setattr(medallion_build, "gold_static_missing", lambda _env: False)
+
+
 PLANTED = "planted-event-value-xyz"
 
 
@@ -324,7 +334,7 @@ def test_silver_rebuilds_only_pending_datasets_and_marks_gold(tmp_path: Path) ->
             run_spark=failing,
         )
     assert set(registry.pending(SILVER)) == {DATASET}
-    assert refresh.gold_mark(registry) is None
+    assert not refresh.gold_marks(registry)
 
     done = refresh.refresh_silver(
         registry=registry,
@@ -336,7 +346,9 @@ def test_silver_rebuilds_only_pending_datasets_and_marks_gold(tmp_path: Path) ->
     assert done == (DATASET,)
     assert spark.files == ["demo_storefront__clickstream.sql"]
     assert registry.pending(SILVER) == {}
-    assert set(registry.pending(GOLD)) == {GOLD_DATASET}
+    # Gold is pending for the dataset Silver wrote, not one flag (ODP-147).
+    assert set(registry.pending(GOLD)) == {DATASET}
+    assert GOLD_DATASET not in registry.pending(GOLD)
     assert refresh.read_silver_datasets(work) == (DATASET,)
 
 
@@ -391,7 +403,7 @@ def test_gold_steps_run_only_while_gold_is_pending(tmp_path: Path) -> None:
         medallion_build.run_step(
             "dbt-build", tmp_path, {}, _Recorder([2]), registry=registry
         )
-    assert refresh.gold_mark(registry) is not None
+    assert refresh.gold_marks(registry)
     store = _dbt_wrote_artifacts(tmp_path)
     assert medallion_build.run_step(
         "dbt-build",
@@ -402,7 +414,7 @@ def test_gold_steps_run_only_while_gold_is_pending(tmp_path: Path) -> None:
         artifact_client=store,
     )
     assert recorder.calls[0][1] == "build"
-    assert refresh.gold_mark(registry) is None
+    assert not refresh.gold_marks(registry)
 
 
 def test_bronze_checks_skip_only_when_no_bronze_check_is_open(tmp_path: Path) -> None:
@@ -533,7 +545,7 @@ def test_a_failed_check_blocks_silver_and_gold_on_the_next_refresh(
     with pytest.raises(refresh.RefreshError, match="silver blocked"):
         _silver(registry, tmp_path / "second")
     assert set(registry.pending(SILVER)) == {DATASET}
-    assert refresh.gold_mark(registry) is None
+    assert not refresh.gold_marks(registry)
     registry.complete(SILVER, ("other", "dataset"), None, run_label="x", mark_next=GOLD)
     _pass_checks(registry, SILVER)
     with pytest.raises(MedallionBuildError, match="gold blocked"):
@@ -563,7 +575,7 @@ def test_a_failed_silver_check_blocks_gold_until_it_passes(
     registry.record_promotion(*DATASET, (), run_label="a", replace_dataset=False)
     _pass_checks(registry, BRONZE)
     assert _silver(registry, tmp_path / "a")
-    assert refresh.gold_mark(registry) is not None
+    assert refresh.gold_marks(registry)
 
     answers = {"value": "mismatch"}
     monkeypatch.setattr(
