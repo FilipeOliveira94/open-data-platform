@@ -172,6 +172,47 @@ def test_every_silver_source_a_model_reads_is_declared() -> None:
     assert sorted(used - medallion_build.dbt_silver_sources(ENV)) == []
 
 
+_MODELS = {path.stem: path for path in (REPO / "dbt" / "models").rglob("*.sql")}
+
+
+def _silver_ancestors(model: str, seen: set[str] | None = None) -> set[str]:
+    """Silver tables a model reaches through ``ref`` and ``source`` calls."""
+    seen = set() if seen is None else seen
+    if model in seen:
+        return set()
+    seen.add(model)
+    text = _MODELS[model].read_text(encoding="utf-8")
+    found = set(re.findall(r"source\('silver',\s*'([a-z0-9_]+)'\)", text))
+    for parent in re.findall(r"ref\('([a-z0-9_]+)'\)", text):
+        found |= _silver_ancestors(parent, seen)
+    return found
+
+
+def _filtered_datasets(text: str) -> set[str]:
+    """``source.dataset`` names a quality-findings model reads from quarantine."""
+    found = set(re.findall(r"'([a-z0-9_]+\.[a-z0-9_]+)'", text))
+    for source, datasets in re.findall(
+        r"source_id = '([a-z0-9_]+)'\s+and dataset in \(([^)]*)\)", text
+    ):
+        found |= {f"{source}.{d}" for d in re.findall(r"'([a-z0-9_]+)'", datasets)}
+    return found
+
+
+@pytest.mark.parametrize(
+    "model", sorted(m for m in _MODELS if m.endswith("_quality_findings"))
+)
+def test_a_quality_findings_model_descends_from_every_dataset_it_reads(
+    model: str,
+) -> None:
+    """Otherwise a refresh of that dataset alone leaves its findings stale."""
+    text = _MODELS[model].read_text(encoding="utf-8")
+    quarantine = text.split("source('gold_staging', 'quarantine_findings')", 1)[1]
+    filtered = _filtered_datasets(quarantine.split("\n),", 1)[0])
+    assert filtered, "no quarantine filter found"
+    ancestors = {t.replace("__", ".", 1) for t in _silver_ancestors(model)}
+    assert sorted(filtered - ancestors) == []
+
+
 def test_only_gold_shared_models_have_no_silver_parent() -> None:
     project = yaml.safe_load((REPO / "dbt" / "dbt_project.yml").read_text())
     shared = project["models"]["open_data_platform"]["gold_shared"]

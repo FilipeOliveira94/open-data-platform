@@ -6,6 +6,11 @@
     }
 ) }}
 
+-- Findings of ibge_localidades.municipios come from gold_staging, not from a
+-- Silver parent. This edge makes `dbt-build`'s per-source selection (ODP-147)
+-- rebuild the model when that dataset is pending; it reads no column.
+-- depends_on: {{ source('silver', 'ibge_localidades__municipios') }}
+
 with contract_violations as (
   select
     {{ finding_id("array[source_dataset, reason, coalesce(field_name, ''), business_key, cast(record_index as varchar), 'contract_violation']") }} as finding_id,

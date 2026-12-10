@@ -14,6 +14,9 @@
 #         1. olist_synth_cdc re-extract, refresh: only olist_synth_operations
 #            Gold tables change.
 #         2. demo_storefront new batch, refresh: only storefront_behavior.
+#         2b. ibge_localidades re-extract: the changed Gold tables equal the
+#            models `dbt ls` selects downstream of IBGE (several schemas),
+#            the geography findings model included.
 #         3. olist_synth_cdc re-extract, dbt fails (ODP_DBT_BIN=/bin/false):
 #            the Gold marks stay and no Gold table changes; the retry builds
 #            olist_synth_operations and clears them.
@@ -56,6 +59,11 @@ refresh() {  # refresh <label>: the live-refresh steps in order, stop at a failu
   done
 }
 snapshot() { catalog_versions > "${OUT}/$1.txt"; }
+dbt_ls() {  # dbt_ls <selector>: schema.model of each model dbt selects, sorted
+  "${COMPOSE[@]}" --profile lakehouse run --rm -T spark bash -c \
+    'cd /opt/odp/repo/dbt && "${ODP_DBT_BIN:-/opt/dbt-venv/bin/dbt}" ls --project-dir . --profiles-dir . --target-path /tmp/odp147-ls --log-path /tmp/odp147-ls --resource-type model --quiet --select "$0"' "$1" 2>/dev/null \
+    | grep '^open_data_platform\.' | awk -F. '{print $(NF-1) "." $NF}' | sort
+}
 changed() {  # changed <before> <after>: tables whose metadata location changed
   join -j 1 <(sort "${OUT}/$1.txt") <(sort "${OUT}/$2.txt") \
     | awk '$2 != $3 {print $1}' | sort
@@ -116,12 +124,32 @@ scenario_source() {  # scenario_source <name> <expected schema> <land command...
   check "no Gold mark left" test -z "$(gold_marks)"
 }
 
+# IBGE feeds several schemas (dim_municipality and its descendants). Its
+# quality findings model reads IBGE only from quarantine, so it needs the
+# explicit dbt edge to be selected (code-reviewer round 1).
+scenario_ibge() {
+  SCENARIO=ibge
+  log "### ibge_localidades re-extract"
+  snapshot ibge-before
+  timed ibge-2 "${RUN[@]}" open_data_platform.ingestion.ibge_localidades --execution-id "odp147-ibge-$TAG"
+  refresh "odp147-ibge-$TAG"
+  snapshot ibge-after
+  report ibge-before ibge-after
+  changed ibge-before ibge-after | in_schema "${GOLD_SCHEMAS}" > "${OUT}/ibge-changed.txt"
+  dbt_ls source:silver.ibge_localidades__municipios+ > "${OUT}/ibge-selected.txt"
+  log "  selected by dbt ls: $(grep -c . "${OUT}/ibge-selected.txt"), changed: $(grep -c . "${OUT}/ibge-changed.txt")"
+  check "the changed Gold tables are exactly the models dbt selects" \
+    diff -q "${OUT}/ibge-selected.txt" "${OUT}/ibge-changed.txt"
+  check "fct_geography_quality_findings changed" grep -qx "brazil_geography.fct_geography_quality_findings" "${OUT}/ibge-changed.txt"
+  check "no Gold mark left" test -z "$(gold_marks)"
+}
+
 scenario_failed_build() {
   SCENARIO=failed-build
   log "### failed dbt build keeps the marks"
   local label="odp147-failed-$TAG"
   snapshot failed-before
-  synth_extract "odp147-synth-3"
+  synth_extract "odp147-synth-3-$TAG"
   for s in bronze bronze-checks silver silver-checks stage-quarantine; do step "${label}" "${s}"; done
   log "  gold marks before dbt: $(gold_marks | tr '\n' ' ')"
   local marks_before
@@ -162,10 +190,13 @@ scenario_full() {
 }
 
 check_all() {
-  scenario_source olist-synth olist_synth_operations synth_extract odp147-synth-2
+  # Execution ids carry the run tag: a reused id overwrites the same raw keys
+  # and lands no new object, so nothing would be pending.
+  scenario_source olist-synth olist_synth_operations synth_extract "odp147-synth-2-$TAG"
   scenario_source storefront storefront_behavior \
     timed storefront-2 "${RUN[@]}" open_data_platform.ingestion.demo_storefront \
-    --execution-id odp147-storefront-2 --seed 148 --count 50 --event-time-start 2026-12-02T00:00:00Z
+    --execution-id "odp147-storefront-2-$TAG" --seed 148 --count 50 --event-time-start 2026-12-02T00:00:00Z
+  scenario_ibge
   scenario_failed_build
   scenario_noop
   scenario_full

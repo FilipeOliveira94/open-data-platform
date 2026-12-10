@@ -108,7 +108,7 @@ Integration test `tests/integration/lakehouse/test_silver_incremental_merge.py` 
 Points 5 and 7 change. With BioGuardia in the lakehouse, one Gold flag meant that a refresh of any source rebuilt every Gold model.
 
 - **Pending state.** Completing a Silver dataset marks `(gold, source_id, dataset)` in `pending_layers`, in the transaction that clears its Silver flag. The single `(gold, dbt, gold)` row is no longer written. A stack that still has it pending builds every model once and clears it.
-- **Selection.** `dbt-build` reads every Gold mark, then runs `dbt build --select source:silver.<table>+ …` for the pending datasets, which builds each model downstream of them and its tests. Reconciliation and dbt unit tests stay excluded. A model with no pending input gets no new Iceberg snapshot. Each `fct_*_quality_findings` model has a parent built from its source, so its source selects it. A model that reads several sources is rebuilt when any of them is pending. `--full-rebuild` builds every model.
+- **Selection.** `dbt-build` reads every Gold mark, then runs `dbt build --select source:silver.<table>+ …` for the pending datasets, which builds each model downstream of them and its tests. Reconciliation and dbt unit tests stay excluded. A model with no pending input gets no new Iceberg snapshot. A `fct_*_quality_findings` model must descend from every Silver dataset whose quarantine findings it reads, or a refresh of that dataset alone leaves its findings stale. Six models do through their facts. `fct_geography_quality_findings` reads `ibge_localidades.municipios` findings with no IBGE parent, so it carries a `-- depends_on:` edge to that source. A unit test checks the rule for every findings model. A model that reads several sources is rebuilt when any of them is pending. `--full-rebuild` builds every model.
 - **Models with no Silver parent.** `gold_shared` models (`dim_date`) carry the tag `gold_static`. `dbt-build` adds `tag:gold_static` only while `gold_shared` has no table (one Trino `information_schema` count) or on `--full-rebuild`, so a fresh stack builds them and a normal refresh leaves them alone.
 - **Completion.** After a build that exits 0 and the artifact publish, each mark read before the build is cleared if it was not re-marked meanwhile. A failed build clears none. A pending dataset that no dbt source declares (BioGuardia until ODP-103) builds nothing and its mark clears; the step names it. The dbt source names are read from `dbt/models/sources.yml`; an unreadable file fails the step instead of clearing marks.
 - **Unchanged.** `stage-quarantine` still runs while any Gold mark is pending and rewrites `gold_staging.quarantine_findings` from every source; the P3-16 gate still blocks Gold on any open Bronze or Silver check.
@@ -118,11 +118,12 @@ Evidence, 2026-12-10, on a worktree stack seeded with every batch source (Olist 
 | Run | `dbt build` | Gold tables with a new version |
 | --- | --- | --- |
 | Bootstrap on empty Gold (every dataset pending) | 18 sources plus `tag:gold_static`, 294 nodes passed, 96 s | all 55 created, `dim_date` included |
-| `olist_synth_cdc` re-extract | 4 sources, 62 nodes, 13 s | 13 of 13 `olist_synth_operations`; 0 of the other 42 |
-| `demo_storefront` new batch | 1 source, 39 nodes, 8 s | 7 of 7 `storefront_behavior`; 0 of the other 48 |
-| `olist_synth_cdc` re-extract, dbt exits 1 | step failed | none; the 4 marks stayed pending. The retry: 13 of 13 `olist_synth_operations`, marks cleared |
+| `olist_synth_cdc` re-extract | 4 sources, 62 nodes, 11 s | 13 of 13 `olist_synth_operations`; 0 of the other 42 |
+| `demo_storefront` new batch | 1 source, 39 nodes, 9 s | 7 of 7 `storefront_behavior`; 0 of the other 48 |
+| `ibge_localidades` re-extract | 1 source, 175 nodes, 29 s | 34, exactly the models `dbt ls` selects downstream of IBGE in five schemas, `fct_geography_quality_findings` included; 0 of the other 21 |
+| `olist_synth_cdc` re-extract, dbt exits 1 | step failed | none; the 4 marks stayed pending. The retry (62 nodes, 9 s): 13 of 13 `olist_synth_operations`, marks cleared |
 | Nothing new | skipped | no Iceberg table changed |
-| `dbt-build --full-rebuild` | every model, 294 nodes, 32 s | all 55 |
+| `dbt-build --full-rebuild` | every model, 294 nodes, 31 s | all 55 |
 
 Unit tests: `tests/unit/lakehouse/test_gold_selection.py` (selector, command vector, dbt source name parity, `gold_static`, legacy row, failed build, a mark written during the build, unread datasets, Trino error), `test_refresh.py`, `test_dbt_artifacts.py`, `test_silver_incremental.py`.
 
