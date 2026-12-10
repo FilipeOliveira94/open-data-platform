@@ -13,7 +13,7 @@ Typed, deduplicated Iceberg tables built from [Bronze](bronze-layer.md). Decisio
 - **Write properties.** `DedupPolicy.table_properties` sets Iceberg table properties (for example `write.merge.mode=merge-on-read`) when the table is created or replaced.
 - **Quality counts.** A merge records the counts of the batch rows it read, not of the whole selection.
 
-A table that does not exist, or whose schema differs from the contract, makes the `MERGE` fail; the dataset stays pending and `make live-rebuild` recreates it. CDC is Phase 4.
+A table that does not exist, or whose schema differs from the contract, makes the `MERGE` fail; the dataset stays pending and `make live-rebuild` recreates it. A change to a merged dataset's casts, filters or survivor order does not fail: rows merged before and after it would mix, so such a change ships with `make live-rebuild`. The applied-object record carries no fingerprint of the SQL. CDC is Phase 4.
 
 ## Split by source
 
