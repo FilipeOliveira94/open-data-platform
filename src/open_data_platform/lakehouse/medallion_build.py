@@ -498,9 +498,21 @@ def _bronze_checks(
 def _silver_checks(
     work: Path, env: Mapping[str, str], registry: PromotionRegistry
 ) -> bool:
-    """Run every open Silver check; record each result; fail if any failed."""
-    from open_data_platform.lakehouse.promotion_registry import SILVER
-    from open_data_platform.lakehouse.reconciliation import silver_live_checks
+    """Run every open Silver check; record each result; fail if any failed.
+
+    A ``batch`` check (ODP-133) covers the objects merged since the last
+    passed check, against the Silver snapshot that check read. Without that
+    snapshot (first check, or the snapshot expired) it runs the full check.
+    Each check pins the Silver snapshot it read; a pass stores it as the
+    next baseline.
+    """
+    from open_data_platform.lakehouse.promotion_registry import SCOPE_BATCH, SILVER
+    from open_data_platform.lakehouse.reconciliation import (
+        silver_batch_checks,
+        silver_live_checks,
+        silver_snapshot_exists_sql,
+        silver_snapshot_sql,
+    )
     from open_data_platform.lakehouse.silver import cli as silver
 
     open_checks = registry.open_checks(SILVER)
@@ -513,14 +525,43 @@ def _silver_checks(
             source_id=None, datasets=(), all_sources=True
         )
     }
+    snapshots: dict[tuple[str, str], int | None] = {}
 
     def checks_for(dataset: tuple[str, str]) -> Sequence[tuple[str, str]]:
         if dataset not in entries:
             msg = f"silver check of {dataset[0]}.{dataset[1]} has no silver contract"
             raise MedallionBuildError(msg)
+        contract, policy = entries[dataset]
+        current = trino_scalar(silver_snapshot_sql(contract), env)
+        snapshot = int(current) if current.isdecimal() else None
+        snapshots[dataset] = snapshot
+        check = open_checks[dataset]
+        baseline = check.baseline_snapshot_id
+        if (
+            check.scope == SCOPE_BATCH
+            and baseline is not None
+            and snapshot is not None
+            and trino_scalar(silver_snapshot_exists_sql(contract, baseline), env) == "1"
+        ):
+            objects = registry.unchecked_applied(*dataset, check.marked_at)
+            print(
+                f"silver check {dataset[0]}.{dataset[1]}: batch of "
+                f"{len(objects)} objects since snapshot {baseline}",
+                flush=True,
+            )
+            return silver_batch_checks(
+                contract,
+                policy,
+                objects,
+                snapshot_id=snapshot,
+                baseline_snapshot_id=baseline,
+            )
+        print(f"silver check {dataset[0]}.{dataset[1]}: full table", flush=True)
         return silver_live_checks((entries[dataset],))
 
-    return _record_checks(SILVER, open_checks, checks_for, work.name, env, registry)
+    return _record_checks(
+        SILVER, open_checks, checks_for, work.name, env, registry, snapshots
+    )
 
 
 def _record_checks(
@@ -530,7 +571,9 @@ def _record_checks(
     run_label: str,
     env: Mapping[str, str],
     registry: PromotionRegistry,
+    snapshots: Mapping[tuple[str, str], int | None] | None = None,
 ) -> bool:
+    """Run and record each open check. ``snapshots``: Silver snapshots read."""
     failed: list[str] = []
     passed = 0
     for dataset in sorted(open_checks):
@@ -556,6 +599,7 @@ def _record_checks(
             open_checks[dataset].marked_at,
             passed=True,
             run_label=run_label,
+            snapshot_id=None if snapshots is None else snapshots.get(dataset),
         )
         passed += count
         print(f"{layer} check passed: {name} ({count} checks)", flush=True)

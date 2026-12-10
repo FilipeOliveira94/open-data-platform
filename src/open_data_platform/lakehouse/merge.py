@@ -10,26 +10,42 @@ One statement upserts the rows of a source view into a target table:
 - with ``delete_unmatched``, target rows whose key is not in the source are
   deleted in the same commit.
 
-The CDC stream sink uses it with the event position as the guard. The batch
-Silver path can use it with ``updated_at`` (ODP-133).
+The CDC stream sink uses it with the event position as the guard. Batch
+Silver (ODP-133) uses it with the whole order its rebuild ranks rows by, so
+a merge keeps the same row per key that a rebuild would pick.
 
 The statement names tables, a view and columns only. Rows reach it through
-the source view, never as literals (AGENTS.md section 8). The guard columns
-must be non-null on both sides: a null comparison is not true, so the row
-would never be replaced.
+the source view, never as literals (AGENTS.md section 8). A plain guard
+column must be non-null on both sides: a null comparison is not true, so the
+row would never be replaced. A ``GuardColumn`` with ``nulls_low`` orders a
+NULL below every value instead, as ``ORDER BY ... DESC`` does in Spark.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 _TABLE_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_CAST_RE = re.compile(r"^[A-Z]+(\([0-9]+(,[0-9]+)?\))?$")
 
 
 class MergeError(ValueError):
     """A ``MERGE`` that cannot be rendered. The message names the argument."""
+
+
+@dataclass(frozen=True, slots=True)
+class GuardColumn:
+    """One guard column, compared after an optional ``CAST``.
+
+    ``nulls_low``: a NULL is lower than any value, and two NULLs are equal.
+    """
+
+    name: str
+    cast: str | None = None
+    nulls_low: bool = False
 
 
 def render_guarded_merge_sql(
@@ -37,7 +53,7 @@ def render_guarded_merge_sql(
     target: str,
     source_view: str,
     keys: Sequence[str],
-    guard: Sequence[str],
+    guard: Sequence[str | GuardColumn],
     delete_unmatched: bool = False,
 ) -> str:
     """Spark SQL ``MERGE`` of ``source_view`` into ``target``.
@@ -56,7 +72,7 @@ def render_guarded_merge_sql(
         msg = "guard must name at least one column"
         raise MergeError(msg)
     key_names = [_name("key", key) for key in keys]
-    guard_names = [_name("guard", name) for name in guard]
+    guard_names = [column.name for column in _guard_columns(guard)]
     overlap = sorted(set(key_names) & set(guard_names))
     if overlap:
         msg = f"guard repeats key columns: {', '.join(overlap)}"
@@ -66,7 +82,7 @@ def render_guarded_merge_sql(
         f"MERGE INTO {table} AS t",
         f"USING `{view}` AS s",
         f"ON {match}",
-        f"WHEN MATCHED AND ({guard_greater(guard_names)}) THEN UPDATE SET *",
+        f"WHEN MATCHED AND ({guard_greater(guard)}) THEN UPDATE SET *",
         "WHEN NOT MATCHED THEN INSERT *",
     ]
     if delete_unmatched:
@@ -74,22 +90,55 @@ def render_guarded_merge_sql(
     return "\n".join(lines)
 
 
-def guard_greater(guard: Sequence[str], source: str = "s", target: str = "t") -> str:
+def guard_greater(
+    guard: Sequence[str | GuardColumn], source: str = "s", target: str = "t"
+) -> str:
     """``source`` guard tuple greater than ``target``'s, compared left to right.
 
-    ``(a, b)`` gives ``s.a > t.a OR (s.a = t.a AND s.b > t.b)``.
+    ``(a, b)`` gives ``s.a > t.a OR (s.a = t.a AND s.b > t.b)``. A
+    ``nulls_low`` column compares with ``IS NOT DISTINCT FROM`` for equality
+    and counts a value above a NULL as greater.
     """
-    names = [_name("guard", name) for name in guard]
-    if not names:
-        msg = "guard must name at least one column"
-        raise MergeError(msg)
+    columns = _guard_columns(guard)
     terms: list[str] = []
-    for index, name in enumerate(names):
-        equal = [f"{source}.`{prior}` = {target}.`{prior}`" for prior in names[:index]]
-        terms.append(" AND ".join([*equal, f"{source}.`{name}` > {target}.`{name}`"]))
+    for index, column in enumerate(columns):
+        equal = [_equal(prior, source, target) for prior in columns[:index]]
+        terms.append(" AND ".join([*equal, _greater(column, source, target)]))
     if len(terms) == 1:
         return terms[0]
     return " OR ".join(f"({term})" for term in terms)
+
+
+def _guard_columns(guard: Sequence[str | GuardColumn]) -> list[GuardColumn]:
+    if not guard:
+        msg = "guard must name at least one column"
+        raise MergeError(msg)
+    columns: list[GuardColumn] = []
+    for item in guard:
+        column = GuardColumn(item) if isinstance(item, str) else item
+        _name("guard", column.name)
+        if column.cast is not None and _CAST_RE.fullmatch(column.cast) is None:
+            msg = f"guard cast is not a plain type: {column.cast!r}"
+            raise MergeError(msg)
+        columns.append(column)
+    return columns
+
+
+def _ref(column: GuardColumn, alias: str) -> str:
+    ref = f"{alias}.`{column.name}`"
+    return ref if column.cast is None else f"CAST({ref} AS {column.cast})"
+
+
+def _equal(column: GuardColumn, source: str, target: str) -> str:
+    operator = "IS NOT DISTINCT FROM" if column.nulls_low else "="
+    return f"{_ref(column, source)} {operator} {_ref(column, target)}"
+
+
+def _greater(column: GuardColumn, source: str, target: str) -> str:
+    left, right = _ref(column, source), _ref(column, target)
+    if not column.nulls_low:
+        return f"{left} > {right}"
+    return f"({left} > {right} OR ({left} IS NOT NULL AND {right} IS NULL))"
 
 
 def _table(value: str) -> str:

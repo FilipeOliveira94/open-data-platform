@@ -13,6 +13,7 @@ Bronze, Silver and Gold tables are written and refreshed so that a reader never 
 - One Iceberg commit replaces a table that readers use (P3-11). The refresh is incremental and reads new raw objects only ([ADR-0024](../decisions/0024-incremental-lakehouse-refresh.md)); Bronze is partitioned by `dt` ([ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md)).
 - Every pipeline issue answers the [pipeline design checklist](../pipeline-design-checklist.md) in its plan and acceptance.
 - 2026-12-02: write-audit-publish (from the 2026-11-21 review) stays its own epic instead of joining `data-quality` (Filipe: an epic never mixes two clearly distinct objectives).
+- 2026-12-09 (ODP-133): an `incremental_window` Silver dataset merges the Bronze objects promoted since its last Silver run, by primary key, with a guard on the rebuild's full survivor order (`updated_at`, `_ingestion_ts`, `execution_id`, `raw_object_key`, `record_index`), so a merge equals a replace and a re-run changes nothing. `silver_applied_objects` records each applied raw key and ETag. A bootstrap, `--full-rebuild`, or a changed or missing applied object replaces the table instead. Silver stays unpartitioned: event-day partitioning and dynamic partition overwrite go to the BioGuardia Silver issue (ODP-149), which reuses the batch, the guard and the per-policy `table_properties`. The `APPEND_ONLY` placeholder was removed ([ADR-0024](../decisions/0024-incremental-lakehouse-refresh.md#amendment-2026-12-09-incremental-merge-odp-133)).
 
 ### Target update patterns
 
@@ -58,6 +59,8 @@ None recorded yet.
 
 - Silver and Gold tables are visible to readers before their checks run, until write-audit-publish lands.
 - Silver and Gold have no Iceberg partition spec; file size is the engine default ([`phase-2-lakehouse.md`](../architecture/phase-2-lakehouse.md)). A per-table spec is a new design and waits for an issue that needs it.
+- A Silver merge prunes Bronze to the `dt` partitions of its batch; within a day it opens every file, because Iceberg truncates the `raw_object_key` bounds to 16 characters, and keeps only the batch rows. The `MERGE` still scans the Silver target to join on the key; copy-on-write rewrites each data file a matched key lives in (ODP-133).
+- The Silver check of a merge run checks the batch against a baseline snapshot: key count equals the baseline's keys plus the batch's new keys, every batch key is present, and no excluded batch row reached Silver. It does not recheck rows outside the batch; it falls back to the full check when no baseline exists or the baseline snapshot expired (ODP-133).
 
 ## Risks
 

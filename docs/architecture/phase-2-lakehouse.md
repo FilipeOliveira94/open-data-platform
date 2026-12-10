@@ -77,7 +77,7 @@ The PostgreSQL extract is the only windowed incremental landing. Bronze and Silv
 | Silver | `FULL_OVERWRITE`: one `CREATE OR REPLACE TABLE … AS SELECT` from all Bronze rows, then dedup (P3-11; before it, `DROP TABLE`, `CREATE TABLE`, `INSERT OVERWRITE`). | The whole Bronze table |
 | Gold | dbt `materialized: table` and `on_table_exists: replace`. | The Silver input of each model |
 
-`INCREMENTAL_MERGE` and `APPEND_ONLY` are placeholders in `open_data_platform.lakehouse.write_mode`. Selecting either raises `WriteModeError` before SQL is rendered. A windowed or CDC commit in Bronze or Silver is not implemented. Schedules and backfills are Phase 3. CDC is Phase 4.
+This table is the Phase 2 state. Since P3-13 Bronze appends new objects (`INCREMENTAL_APPEND`), and since ODP-133 `incremental_window` Silver datasets merge their new objects (`INCREMENTAL_MERGE`, [Silver layer](silver-layer.md)). The `APPEND_ONLY` placeholder was removed; a mode a layer does not implement raises `WriteModeError` before SQL is rendered.
 
 A second Bronze or Silver run with the same raw objects produces the same rows. Several `execution_id` values in the prefix all remain in the table, subject to Silver dedup. There is no `MERGE` and no exactly-once claim.
 

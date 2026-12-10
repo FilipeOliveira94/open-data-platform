@@ -22,6 +22,16 @@ catalog, schema ``lakehouse_state``:
   check is open: the check step runs it again on the next refresh, and no
   write step builds the next layer on it. A dataset with no row has never
   been written since the gate existed and has no open check.
+- ``silver_applied_objects`` (ODP-133): the Bronze objects (key, ETag, and
+  the ``dt`` and ``execution_id`` of the key) that an ``INCREMENTAL_MERGE``
+  Silver table has applied, written in the transaction that clears its
+  Silver flag. The next merge reads only the promoted objects not in it. A
+  replace rewrites the dataset's rows. ``checked_at`` is set when a Silver
+  check that covered the object passes.
+- A Silver check has a ``scope``: ``full`` after a replace, ``batch`` after a
+  merge (unless a ``full`` check is still open). ``baseline_snapshot_id`` is
+  the Silver snapshot the last passed check read; a batch check compares
+  the table with it. Marking a check again keeps the baseline.
 
 The registry is written only after Spark has committed the Bronze table. A
 crash between the commit and the registry write leaves the objects
@@ -56,6 +66,9 @@ CHECK_LAYERS = (BRONZE, SILVER)
 CHECK_PENDING = "pending"
 CHECK_FAILED = "failed"
 CHECK_PASSED = "passed"
+# What a Silver check covers: the whole table, or the merged batches.
+SCOPE_FULL = "full"
+SCOPE_BATCH = "batch"
 
 _IDENTIFIER = re.compile(r"^[a-z0-9_]+$")
 
@@ -105,6 +118,25 @@ DDL = (
         checked_at timestamptz,
         PRIMARY KEY (layer, source_id, dataset)
     )""",
+    f"""ALTER TABLE {SCHEMA}.layer_checks
+        ADD COLUMN IF NOT EXISTS scope text
+        CHECK (scope IN ('{SCOPE_FULL}', '{SCOPE_BATCH}'))""",
+    f"""ALTER TABLE {SCHEMA}.layer_checks
+        ADD COLUMN IF NOT EXISTS baseline_snapshot_id bigint""",
+    f"""CREATE TABLE IF NOT EXISTS {SCHEMA}.silver_applied_objects (
+        source_id text NOT NULL,
+        dataset text NOT NULL,
+        raw_object_key text NOT NULL,
+        etag text NOT NULL,
+        dt date NOT NULL,
+        execution_id text NOT NULL,
+        run_label text NOT NULL,
+        applied_at timestamptz NOT NULL,
+        checked_at timestamptz,
+        PRIMARY KEY (source_id, dataset, raw_object_key)
+    )""",
+    f"""CREATE INDEX IF NOT EXISTS silver_applied_objects_partition
+        ON {SCHEMA}.silver_applied_objects (source_id, dataset, dt, execution_id)""",
 )
 
 
@@ -119,6 +151,32 @@ class PromotedObject:
     raw_object_key: str
     etag: str
     row_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class AppliedObject:
+    """One Bronze object that a Silver write applied.
+
+    ``dt`` and ``execution_id`` are the partition values of its raw key.
+    """
+
+    raw_object_key: str
+    etag: str
+    dt: str
+    execution_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class SilverApply:
+    """What a Silver write applied, recorded when its flag is cleared.
+
+    ``replace`` is a full replace: the dataset's applied objects become
+    ``objects`` and the Silver check covers the whole table. Otherwise
+    ``objects`` are added and the check covers the merged batches.
+    """
+
+    objects: tuple[AppliedObject, ...]
+    replace: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,12 +198,15 @@ class OpenCheck:
     """A check that is pending or failed for one dataset.
 
     ``expected_rows`` is the Bronze row total registered with the write that
-    marked the check; Silver checks carry ``None``.
+    marked the check; Silver checks carry ``None``. ``scope`` and
+    ``baseline_snapshot_id`` are those of a Silver check (ODP-133).
     """
 
     status: str
     marked_at: datetime
     expected_rows: int | None
+    scope: str = SCOPE_FULL
+    baseline_snapshot_id: int | None = None
 
 
 class PromotionRegistry(Protocol):
@@ -183,14 +244,27 @@ class PromotionRegistry(Protocol):
         *,
         run_label: str,
         mark_next: str | None,
+        silver_apply: SilverApply | None = None,
     ) -> None:
         """Clear one pending flag if unchanged, and mark ``mark_next`` pending.
 
         ``marked_at`` is the mark read before the write started; ``None``
         clears nothing (a full rebuild of a dataset that was not pending).
         Completing ``silver`` also marks the Silver check of the dataset
-        pending, because the table was written.
+        pending, because the table was written. ``silver_apply`` records the
+        Bronze objects an ``INCREMENTAL_MERGE`` dataset's write applied, in
+        the same transaction; without it the check scope is ``full``.
         """
+        ...
+
+    def applied(self, source_id: str, dataset: str) -> dict[str, str]:
+        """Return ``raw_object_key -> etag`` of the objects Silver applied."""
+        ...
+
+    def unchecked_applied(
+        self, source_id: str, dataset: str, marked_at: datetime
+    ) -> tuple[str, ...]:
+        """Applied objects no passed check covered, applied by ``marked_at``."""
         ...
 
     def open_checks(self, layer: str) -> dict[tuple[str, str], OpenCheck]:
@@ -205,10 +279,14 @@ class PromotionRegistry(Protocol):
         *,
         passed: bool,
         run_label: str,
+        snapshot_id: int | None = None,
     ) -> None:
         """Store a check result if no write marked the check again meanwhile.
 
-        A write that lands while the check runs leaves the check pending.
+        A write that lands while the check runs leaves the check pending. A
+        passed Silver check stores ``snapshot_id`` (the Silver snapshot it
+        read) as the next baseline, and marks the applied objects it covered
+        checked.
         """
         ...
 
@@ -363,8 +441,10 @@ class PostgresPromotionRegistry:
         *,
         run_label: str,
         mark_next: str | None,
+        silver_apply: SilverApply | None = None,
     ) -> None:
         _require_layer(layer)
+        _require_apply_layer(layer, silver_apply)
         now = datetime.now(UTC)
         with self._connect() as conn:
             if marked_at is not None:
@@ -373,18 +453,44 @@ class PostgresPromotionRegistry:
                     "AND source_id = %s AND dataset = %s AND marked_at = %s",
                     (layer, dataset[0], dataset[1], marked_at),
                 )
+            if silver_apply is not None:
+                _record_apply(conn, dataset, silver_apply, run_label, now)
             if layer == SILVER:
-                _mark_check(conn, SILVER, dataset, run_label, now, None)
+                _mark_check(
+                    conn, SILVER, dataset, run_label, now, None, _scope(silver_apply)
+                )
             if mark_next is not None:
                 _require_layer(mark_next)
                 target = GOLD_DATASET if mark_next == GOLD else dataset
                 _mark(conn, mark_next, target, run_label, now)
 
+    def applied(self, source_id: str, dataset: str) -> dict[str, str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT raw_object_key, etag FROM {SCHEMA}.silver_applied_objects "
+                "WHERE source_id = %s AND dataset = %s",
+                (source_id, dataset),
+            ).fetchall()
+        return {str(key): str(etag) for key, etag in rows}
+
+    def unchecked_applied(
+        self, source_id: str, dataset: str, marked_at: datetime
+    ) -> tuple[str, ...]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT raw_object_key FROM {SCHEMA}.silver_applied_objects "
+                "WHERE source_id = %s AND dataset = %s AND checked_at IS NULL "
+                "AND applied_at <= %s ORDER BY raw_object_key",
+                (source_id, dataset, marked_at),
+            ).fetchall()
+        return tuple(str(key) for (key,) in rows)
+
     def open_checks(self, layer: str) -> dict[tuple[str, str], OpenCheck]:
         _require_check_layer(layer)
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT source_id, dataset, status, marked_at, expected_rows "
+                f"SELECT source_id, dataset, status, marked_at, expected_rows, "
+                f"scope, baseline_snapshot_id "
                 f"FROM {SCHEMA}.layer_checks WHERE layer = %s AND status <> %s",
                 (layer, CHECK_PASSED),
             ).fetchall()
@@ -393,8 +499,10 @@ class PostgresPromotionRegistry:
                 status=str(status),
                 marked_at=marked,
                 expected_rows=None if expected is None else int(expected),
+                scope=SCOPE_FULL if scope is None else str(scope),
+                baseline_snapshot_id=None if baseline is None else int(baseline),
             )
-            for source, name, status, marked, expected in rows
+            for source, name, status, marked, expected, scope, baseline in rows
         }
 
     def record_check(
@@ -405,10 +513,12 @@ class PostgresPromotionRegistry:
         *,
         passed: bool,
         run_label: str,
+        snapshot_id: int | None = None,
     ) -> None:
         _require_check_layer(layer)
+        now = datetime.now(UTC)
         with self._connect() as conn:
-            conn.execute(
+            updated = conn.execute(
                 f"UPDATE {SCHEMA}.layer_checks SET status = %s, "
                 "checked_by_run = %s, checked_at = %s "
                 "WHERE layer = %s AND source_id = %s AND dataset = %s "
@@ -416,12 +526,27 @@ class PostgresPromotionRegistry:
                 (
                     CHECK_PASSED if passed else CHECK_FAILED,
                     run_label,
-                    datetime.now(UTC),
+                    now,
                     layer,
                     dataset[0],
                     dataset[1],
                     marked_at,
                 ),
+            ).rowcount
+            if not (passed and layer == SILVER and updated):
+                return
+            # The check covered the table up to this mark: keep the snapshot
+            # it read as the next baseline, and its objects as checked.
+            conn.execute(
+                f"UPDATE {SCHEMA}.layer_checks SET baseline_snapshot_id = %s "
+                "WHERE layer = %s AND source_id = %s AND dataset = %s",
+                (snapshot_id, SILVER, dataset[0], dataset[1]),
+            )
+            conn.execute(
+                f"UPDATE {SCHEMA}.silver_applied_objects SET checked_at = %s "
+                "WHERE source_id = %s AND dataset = %s AND checked_at IS NULL "
+                "AND applied_at <= %s",
+                (now, dataset[0], dataset[1], marked_at),
             )
 
     def record_refresh(self, run_label: str, records: Sequence[RefreshRecord]) -> None:
@@ -483,17 +608,93 @@ def _mark_check(
     run_label: str,
     now: datetime,
     expected_rows: int | None,
+    scope: str | None = None,
 ) -> None:
+    # A batch write keeps a full check that is still open: the batch check
+    # would not cover the replace it has not checked yet.
     conn.execute(
         f"INSERT INTO {SCHEMA}.layer_checks "
         "(layer, source_id, dataset, status, expected_rows, marked_by_run, "
-        "marked_at) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+        "marked_at, scope) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
         "ON CONFLICT (layer, source_id, dataset) DO UPDATE SET "
         "status = EXCLUDED.status, expected_rows = EXCLUDED.expected_rows, "
         "marked_by_run = EXCLUDED.marked_by_run, marked_at = EXCLUDED.marked_at, "
-        "checked_by_run = NULL, checked_at = NULL",
-        (layer, dataset[0], dataset[1], CHECK_PENDING, expected_rows, run_label, now),
+        "checked_by_run = NULL, checked_at = NULL, "
+        f"scope = CASE WHEN EXCLUDED.scope = '{SCOPE_BATCH}' "
+        f"AND {SCHEMA}.layer_checks.status <> '{CHECK_PASSED}' "
+        f"AND {SCHEMA}.layer_checks.scope IS DISTINCT FROM '{SCOPE_BATCH}' "
+        f"THEN '{SCOPE_FULL}' ELSE EXCLUDED.scope END",
+        (
+            layer,
+            dataset[0],
+            dataset[1],
+            CHECK_PENDING,
+            expected_rows,
+            run_label,
+            now,
+            scope,
+        ),
     )
+
+
+def _scope(silver_apply: SilverApply | None) -> str:
+    if silver_apply is None or silver_apply.replace:
+        return SCOPE_FULL
+    return SCOPE_BATCH
+
+
+def _next_scope(current: OpenCheck | None, scope: str) -> str:
+    """``_mark_check``'s scope rule, for the in-memory registry."""
+    if scope != SCOPE_BATCH or current is None or current.status == CHECK_PASSED:
+        return scope
+    return SCOPE_BATCH if current.scope == SCOPE_BATCH else SCOPE_FULL
+
+
+def _require_apply_layer(layer: str, silver_apply: SilverApply | None) -> None:
+    if silver_apply is not None and layer != SILVER:
+        msg = f"applied objects are recorded for silver only, not {layer!r}"
+        raise RegistryError(msg)
+
+
+def _record_apply(
+    conn: psycopg.Connection,
+    dataset: tuple[str, str],
+    silver_apply: SilverApply,
+    run_label: str,
+    now: datetime,
+) -> None:
+    if silver_apply.replace:
+        conn.execute(
+            f"DELETE FROM {SCHEMA}.silver_applied_objects "
+            "WHERE source_id = %s AND dataset = %s",
+            dataset,
+        )
+    if not silver_apply.objects:
+        return
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            f"INSERT INTO {SCHEMA}.silver_applied_objects "
+            "(source_id, dataset, raw_object_key, etag, dt, execution_id, "
+            "run_label, applied_at, checked_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL) "
+            "ON CONFLICT (source_id, dataset, raw_object_key) DO UPDATE SET "
+            "etag = EXCLUDED.etag, dt = EXCLUDED.dt, "
+            "execution_id = EXCLUDED.execution_id, run_label = EXCLUDED.run_label, "
+            "applied_at = EXCLUDED.applied_at, checked_at = NULL",
+            [
+                (
+                    dataset[0],
+                    dataset[1],
+                    item.raw_object_key,
+                    item.etag,
+                    item.dt,
+                    item.execution_id,
+                    run_label,
+                    now,
+                )
+                for item in silver_apply.objects
+            ],
+        )
 
 
 class InMemoryPromotionRegistry:
@@ -507,6 +708,10 @@ class InMemoryPromotionRegistry:
         self.pending_rows: dict[tuple[str, str, str], tuple[str, datetime]] = {}
         self.refreshes: dict[tuple[str, str, str], RefreshRecord] = {}
         self.checks: dict[tuple[str, str, str], tuple[OpenCheck, str]] = {}
+        # (source_id, dataset, key) -> (object, applied_at, checked_at)
+        self.applied_rows: dict[
+            tuple[str, str, str], tuple[AppliedObject, datetime, datetime | None]
+        ] = {}
         self._clock = 0
 
     def _now(self) -> datetime:
@@ -557,9 +762,21 @@ class InMemoryPromotionRegistry:
         run_label: str,
         now: datetime,
         expected_rows: int | None,
+        scope: str = SCOPE_FULL,
     ) -> None:
-        self.checks[(layer, *dataset)] = (
-            OpenCheck(status=CHECK_PENDING, marked_at=now, expected_rows=expected_rows),
+        key = (layer, *dataset)
+        current = self.checks.get(key)
+        previous = None if current is None else current[0]
+        self.checks[key] = (
+            OpenCheck(
+                status=CHECK_PENDING,
+                marked_at=now,
+                expected_rows=expected_rows,
+                scope=_next_scope(previous, scope),
+                baseline_snapshot_id=(
+                    None if previous is None else previous.baseline_snapshot_id
+                ),
+            ),
             run_label,
         )
 
@@ -579,19 +796,53 @@ class InMemoryPromotionRegistry:
         *,
         run_label: str,
         mark_next: str | None,
+        silver_apply: SilverApply | None = None,
     ) -> None:
         _require_layer(layer)
+        _require_apply_layer(layer, silver_apply)
         key = (layer, dataset[0], dataset[1])
         current = self.pending_rows.get(key)
         if current is not None and marked_at is not None and current[1] == marked_at:
             del self.pending_rows[key]
         now = self._now()
+        if silver_apply is not None:
+            if silver_apply.replace:
+                for applied_key in list(self.applied(*dataset)):
+                    del self.applied_rows[(*dataset, applied_key)]
+            for item in silver_apply.objects:
+                self.applied_rows[(*dataset, item.raw_object_key)] = (item, now, None)
         if layer == SILVER:
-            self._mark_check(SILVER, dataset, run_label, now, None)
+            self._mark_check(
+                SILVER, dataset, run_label, now, None, _scope(silver_apply)
+            )
         if mark_next is not None:
             _require_layer(mark_next)
             target = GOLD_DATASET if mark_next == GOLD else dataset
             self.pending_rows[(mark_next, *target)] = (run_label, now)
+
+    def applied(self, source_id: str, dataset: str) -> dict[str, str]:
+        return {
+            item.raw_object_key: item.etag
+            for (source, name, _key), (item, _at, _checked) in self.applied_rows.items()
+            if (source, name) == (source_id, dataset)
+        }
+
+    def unchecked_applied(
+        self, source_id: str, dataset: str, marked_at: datetime
+    ) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                key
+                for (source, name, key), (
+                    _item,
+                    at,
+                    checked,
+                ) in self.applied_rows.items()
+                if (source, name) == (source_id, dataset)
+                and checked is None
+                and at <= marked_at
+            )
+        )
 
     def open_checks(self, layer: str) -> dict[tuple[str, str], OpenCheck]:
         _require_check_layer(layer)
@@ -609,6 +860,7 @@ class InMemoryPromotionRegistry:
         *,
         passed: bool,
         run_label: str,
+        snapshot_id: int | None = None,
     ) -> None:
         _require_check_layer(layer)
         key = (layer, *dataset)
@@ -616,11 +868,20 @@ class InMemoryPromotionRegistry:
         if current is None or current[0].marked_at != marked_at:
             return
         status = CHECK_PASSED if passed else CHECK_FAILED
+        baseline = current[0].baseline_snapshot_id
+        if passed and layer == SILVER:
+            baseline = snapshot_id
+            now = self._now()
+            for row_key, (item, at, checked) in list(self.applied_rows.items()):
+                if row_key[:2] == dataset and checked is None and at <= marked_at:
+                    self.applied_rows[row_key] = (item, at, now)
         self.checks[key] = (
             OpenCheck(
                 status=status,
                 marked_at=marked_at,
                 expected_rows=current[0].expected_rows,
+                scope=current[0].scope,
+                baseline_snapshot_id=baseline,
             ),
             run_label,
         )

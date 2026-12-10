@@ -6,18 +6,19 @@ Since P3-13 the scheduled refresh is incremental at Bronze:
   (``INCREMENTAL_APPEND``). One ``MERGE INTO`` per dataset inserts the staged
   rows that are not already in the table, so a retry after a commit whose
   registry write was lost inserts nothing.
-- Silver rebuilds, as one ``CREATE OR REPLACE TABLE ... AS SELECT``, only the
+- Silver rebuilds, as one ``CREATE OR REPLACE TABLE ... AS SELECT``, the
   datasets that received new Bronze rows (``FULL_OVERWRITE`` per dataset).
+  Since ODP-133 a dataset whose policy selects ``INCREMENTAL_MERGE`` instead
+  merges only the Bronze objects it has not applied yet, with one guarded
+  ``MERGE INTO`` by primary key (``lakehouse.merge``).
 - ``--full-rebuild`` rebuilds Bronze from every raw object of a complete
   execution and Silver from Bronze (``FULL_OVERWRITE``). It is for a contract
   version change or recovery and is never the scheduled path. A dataset that
-  the promotion registry has never seen is bootstrapped the same way.
+  the promotion registry has never seen is bootstrapped the same way, and so
+  is an ``INCREMENTAL_MERGE`` dataset with no applied objects.
 
-Every replace is one Iceberg commit (P3-11), so a reader never sees the table
+Every write is one Iceberg commit (P3-11), so a reader never sees the table
 missing or empty and a failed write keeps the previous snapshot.
-
-``INCREMENTAL_MERGE`` (upsert by key) and ``APPEND_ONLY`` (windowed append
-into Silver) stay placeholders. Selecting them fails loudly.
 """
 
 from __future__ import annotations
@@ -30,52 +31,34 @@ class WriteMode(Enum):
 
     FULL_OVERWRITE = "full_overwrite"
     INCREMENTAL_APPEND = "incremental_append"
-    # Placeholders — not implemented. Selecting them must fail loudly.
     INCREMENTAL_MERGE = "incremental_merge"
-    APPEND_ONLY = "append_only"
 
 
 # Scheduled refresh: Bronze appends new raw objects; Silver replaces the
-# datasets that changed.
+# datasets that changed, unless the dataset's policy merges.
 BRONZE_WRITE_MODE = WriteMode.INCREMENTAL_APPEND
 SILVER_WRITE_MODE = WriteMode.FULL_OVERWRITE
 # ``--full-rebuild`` and a dataset's first promotion.
 REBUILD_WRITE_MODE = WriteMode.FULL_OVERWRITE
 
-IMPLEMENTED_WRITE_MODES: frozenset[WriteMode] = frozenset(
+BRONZE_WRITE_MODES: frozenset[WriteMode] = frozenset(
     {WriteMode.FULL_OVERWRITE, WriteMode.INCREMENTAL_APPEND}
+)
+SILVER_WRITE_MODES: frozenset[WriteMode] = frozenset(
+    {WriteMode.FULL_OVERWRITE, WriteMode.INCREMENTAL_MERGE}
 )
 
 
 class WriteModeError(ValueError):
-    """Raised when a write mode is selected but not implemented."""
+    """Raised when a layer is given a write mode it does not implement."""
 
 
-def require_implemented(write_mode: WriteMode, *, context: str) -> None:
-    """Reject placeholder modes before rendering SQL or promoting data."""
-    if write_mode in IMPLEMENTED_WRITE_MODES:
+def require_mode(
+    write_mode: WriteMode, allowed: frozenset[WriteMode], *, context: str
+) -> None:
+    """Reject a mode the layer does not implement before rendering SQL."""
+    if write_mode in allowed:
         return
-    implemented = sorted(mode.value for mode in IMPLEMENTED_WRITE_MODES)
-    msg = (
-        f"{context}: write_mode {write_mode.value!r} is a placeholder; "
-        f"only {implemented} are implemented"
-    )
+    names = sorted(mode.value for mode in allowed)
+    msg = f"{context}: write_mode {write_mode.value!r} is not one of {names}"
     raise WriteModeError(msg)
-
-
-def render_incremental_merge_sql(*, context: str) -> str:
-    """Placeholder for a future MERGE / upsert commit path.
-
-    Keep call sites branching on ``WriteMode`` so incremental SQL can land
-    here without changing Bronze/Silver field-mapping modules.
-    """
-    require_implemented(WriteMode.INCREMENTAL_MERGE, context=context)
-    msg = "unreachable"  # pragma: no cover
-    raise AssertionError(msg)
-
-
-def render_append_only_sql(*, context: str) -> str:
-    """Placeholder for a future append-only / windowed commit path."""
-    require_implemented(WriteMode.APPEND_ONLY, context=context)
-    msg = "unreachable"  # pragma: no cover
-    raise AssertionError(msg)

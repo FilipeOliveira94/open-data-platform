@@ -54,12 +54,11 @@ from open_data_platform.contracts.records import (
 from open_data_platform.lakehouse.promotion_registry import PromotedObject
 from open_data_platform.lakehouse.write_mode import (
     BRONZE_WRITE_MODE,
+    BRONZE_WRITE_MODES,
     REBUILD_WRITE_MODE,
     WriteMode,
     WriteModeError,
-    render_append_only_sql,
-    render_incremental_merge_sql,
-    require_implemented,
+    require_mode,
 )
 from open_data_platform.object_storage import client_from_env, ensure_bucket
 
@@ -848,6 +847,19 @@ def execution_prefix(key: str) -> str:
     return key.rsplit("/", 1)[0] + "/"
 
 
+def raw_key_partition(key: str, source_id: str, dataset: str) -> tuple[str, str]:
+    """``(dt, execution_id)`` of a raw data object key of one dataset.
+
+    Raises ``BronzeParseError`` when the key is not in the raw layout or
+    belongs to another dataset. The message names the key, never a value.
+    """
+    parsed = _parse_key(key)
+    if (parsed.source_id, parsed.dataset) != (source_id, dataset):
+        msg = f"{key}: raw object key is not of {source_id}.{dataset}"
+        raise BronzeParseError(msg)
+    return parsed.dt, parsed.execution_id
+
+
 def execution_completion(
     data_keys: Sequence[str],
     markers: Mapping[str, bytes],
@@ -1122,11 +1134,7 @@ def _table_sql(
 ) -> str:
     context = f"{contract.source_id}.{contract.dataset}"
     try:
-        if write_mode is WriteMode.INCREMENTAL_MERGE:
-            return render_incremental_merge_sql(context=context)
-        if write_mode is WriteMode.APPEND_ONLY:
-            return render_append_only_sql(context=context)
-        require_implemented(write_mode, context=context)
+        require_mode(write_mode, BRONZE_WRITE_MODES, context=context)
     except WriteModeError as exc:
         raise BronzeError(str(exc)) from exc
     source_id = _require_segment("source_id", contract.source_id)
