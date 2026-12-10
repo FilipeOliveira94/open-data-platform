@@ -24,6 +24,10 @@ models:
       format: "PARQUET"
     gold_shared:
       +schema: gold_shared
+      # No Silver parent: the per-source selection of `dbt-build` (ODP-147)
+      # never reaches these. They build on --full-rebuild and while
+      # gold_shared has no table.
+      +tags: ["gold_static"]
     brazil_geography:
       +schema: brazil_geography
     marketplace_operations:

@@ -118,7 +118,7 @@ Airflow (`make airflow-up`, same stack):
 - After the change, `ingest_demo_storefront` started run A (1 event). Three `ingest_olist_synth_cdc` runs landed while A ran. When A ended, one follow-up run consumed all 3 events and promoted the 3 executions at once (12 objects, 15 rows). No third run was created, and the queue was empty.
 - A manual `transform_lakehouse` run with nothing new finished in 8.2 s with all six tasks `skipped`.
 
-Bronze time in an incremental run is mostly one Spark JVM start per changed dataset (about 12 s). `dbt-build` took 25–27 s in every run against Silver rebuilds of 16–255 s, so Gold stays a full dbt build ([ADR-0024](../decisions/0024-incremental-lakehouse-refresh.md)). A `MERGE` into a large Bronze table was not measured: no new Olist release landed. Raw listing still grows with the number of keys under a prefix (metadata only).
+Bronze time in an incremental run is mostly one Spark JVM start per changed dataset (about 12 s). `dbt-build` took 25–27 s in every run against Silver rebuilds of 16–255 s, so Gold stayed a full dbt build ([ADR-0024](../decisions/0024-incremental-lakehouse-refresh.md)); since ODP-147 it builds only the models downstream of the Silver tables that changed. A `MERGE` into a large Bronze table was not measured: no new Olist release landed. Raw listing still grows with the number of keys under a prefix (metadata only).
 
 ## Result (2026-11-05 full-data live)
 

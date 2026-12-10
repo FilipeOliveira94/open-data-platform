@@ -58,7 +58,9 @@ SCHEMA = "lakehouse_state"
 BRONZE = "bronze"
 SILVER = "silver"
 GOLD = "gold"
-# Gold is one dbt project: its pending flag is a single row.
+# Gold is pending per Silver dataset (ODP-147): completing a Silver dataset
+# marks ``(gold, source_id, dataset)``. This single row is the flag written
+# before ODP-147; a stack that still has it pending builds every model once.
 GOLD_DATASET: tuple[str, str] = ("dbt", "gold")
 LAYERS = (SILVER, GOLD)
 # Layers whose writes are checked before the next layer builds on them.
@@ -246,7 +248,8 @@ class PromotionRegistry(Protocol):
         mark_next: str | None,
         silver_apply: SilverApply | None = None,
     ) -> None:
-        """Clear one pending flag if unchanged, and mark ``mark_next`` pending.
+        """Clear one pending flag if unchanged, and mark ``mark_next`` pending
+        for the same dataset (``gold`` is pending per Silver dataset).
 
         ``marked_at`` is the mark read before the write started; ``None``
         clears nothing (a full rebuild of a dataset that was not pending).
@@ -461,8 +464,7 @@ class PostgresPromotionRegistry:
                 )
             if mark_next is not None:
                 _require_layer(mark_next)
-                target = GOLD_DATASET if mark_next == GOLD else dataset
-                _mark(conn, mark_next, target, run_label, now)
+                _mark(conn, mark_next, dataset, run_label, now)
 
     def applied(self, source_id: str, dataset: str) -> dict[str, str]:
         with self._connect() as conn:
@@ -817,8 +819,7 @@ class InMemoryPromotionRegistry:
             )
         if mark_next is not None:
             _require_layer(mark_next)
-            target = GOLD_DATASET if mark_next == GOLD else dataset
-            self.pending_rows[(mark_next, *target)] = (run_label, now)
+            self.pending_rows[(mark_next, *dataset)] = (run_label, now)
 
     def applied(self, source_id: str, dataset: str) -> dict[str, str]:
         return {

@@ -9,6 +9,9 @@ values that the layer modules already compute.
 Since P3-13 (ADR-0024) the write steps are incremental. ``bronze`` promotes
 only new raw objects, ``silver`` rebuilds only the datasets pending for it,
 and ``stage-quarantine`` and ``dbt-build`` run only while Gold is pending.
+Since ODP-147 Gold is pending per Silver dataset, and ``dbt-build`` builds
+only the models downstream of the pending datasets, plus the ``gold_static``
+models (no Silver parent) while ``gold_shared`` has no table.
 A step with nothing to do writes no table, prints that, and exits with
 ``--skip-exit-code`` (0 by default; the Airflow DAG maps its code to a
 skipped task). ``--full-rebuild`` rebuilds every table from all complete raw
@@ -46,6 +49,11 @@ if TYPE_CHECKING:
 DEFAULT_SPARK_DIR = "/opt/odp/spark"
 DEFAULT_DBT_BIN = "/opt/dbt-venv/bin/dbt"
 DEFAULT_REPO = "/opt/odp/repo"
+# dbt source that Gold models read Silver through (ODP-147 selection).
+GOLD_SILVER_SOURCE = "silver"
+# Schema of the ``gold_static`` models: no Silver parent, so no source
+# selection reaches them; they build on a full rebuild or a fresh stack.
+GOLD_STATIC_SCHEMA = "gold_shared"
 
 _IDENTIFIER = re.compile(r"^[a-z0-9_]+$")
 _RUN_LABEL = re.compile(r"[^A-Za-z0-9._-]")
@@ -338,13 +346,22 @@ def dbt_command(
     action: str,
     work: Path,
     env: Mapping[str, str],
+    select: Sequence[str] | None = None,
 ) -> list[str]:
     """Return the dbt argument vector for a ``parse``, ``build``, ``reconcile``,
     or ``unit`` action.
 
     ``build`` excludes reconciliation and dbt unit tests: a logic test on a
     fixture does not gate promotion of live Gold. ``unit`` runs them alone.
+    ``select`` (``build`` only) limits the build to those dbt selectors;
+    ``None`` builds every model.
     """
+    if select is not None and action != "build":
+        msg = f"dbt {action} takes no selection"
+        raise MedallionBuildError(msg)
+    if select is not None and not select:
+        msg = "dbt build selection is empty"
+        raise MedallionBuildError(msg)
     repo = env.get("ODP_REPO", DEFAULT_REPO)
     base = [env.get("ODP_DBT_BIN", DEFAULT_DBT_BIN)]
     tail = [
@@ -364,6 +381,7 @@ def dbt_command(
             *base,
             "build",
             *tail,
+            *(("--select", *select) if select is not None else ()),
             "--exclude",
             "tag:reconciliation",
             "test_type:unit",
@@ -653,7 +671,7 @@ def _run_step(
         # after a failed run, so the step is skipped only when they are not.
         if (
             refresh.silver_pending(registry)
-            or refresh.gold_mark(registry) is not None
+            or refresh.gold_marks(registry)
             or refresh.open_checks_summary(registry)
         ):
             print("bronze: no new raw objects; downstream work is pending")
@@ -692,7 +710,7 @@ def _run_step(
         from open_data_platform.lakehouse import quarantine_stage
 
         registry = registry or _registry(env)
-        if not full_rebuild and refresh.gold_mark(registry) is None:
+        if not full_rebuild and not refresh.gold_marks(registry):
             print("stage-quarantine: Gold is not pending; no table written")
             return False
         refresh.require_gold_inputs_checked(registry)
@@ -707,13 +725,24 @@ def _run_step(
         return True
     if step == "dbt-build":
         registry = registry or _registry(env)
-        marked = refresh.gold_mark(registry)
-        if not full_rebuild and marked is None:
+        marks = refresh.gold_marks(registry)
+        if not full_rebuild and not marks:
             print("dbt-build: Gold is not pending; no model built")
             return False
         refresh.require_gold_inputs_checked(registry)
+        select = _gold_select(marks, env, full_rebuild=full_rebuild)
+        if select == ():
+            # Only datasets no Gold model reads are pending: nothing to build.
+            refresh.complete_gold(registry, work.name, marks)
+            print("dbt-build: no Gold model reads the pending datasets; no model built")
+            return False
+        print(
+            "dbt-build: building "
+            + ("every model" if select is None else " ".join(select)),
+            flush=True,
+        )
         try:
-            _run_dbt(step, work, env, run_command)
+            _run_dbt(step, work, env, run_command, select)
         finally:
             if run_log is not None:
                 run_log.record_datasets(
@@ -723,7 +752,7 @@ def _run_step(
         # Only a build that exited 0 reaches here. A publish error fails the
         # step before Gold completes, so the retry builds and publishes again.
         client = _publish_dbt_artifacts(work, env, artifact_client)
-        refresh.complete_gold(registry, work.name, marked)
+        refresh.complete_gold(registry, work.name, marks)
         _prune_dbt_artifacts(client, env)
         return True
     if step in {"dbt-parse", "dbt-reconcile", "dbt-unit"}:
@@ -853,10 +882,75 @@ def _prune_dbt_artifacts(client: object, env: Mapping[str, str]) -> None:
     )
 
 
+def dbt_silver_sources(env: Mapping[str, str]) -> frozenset[str]:
+    """Table names of the dbt ``silver`` source in ``dbt/models/sources.yml``.
+
+    A missing or unreadable file fails the step: treating it as "no source
+    declared" would clear every Gold mark without a build.
+    """
+    import yaml
+
+    path = Path(env.get("ODP_REPO", DEFAULT_REPO)) / "dbt" / "models" / "sources.yml"
+    try:
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        tables = next(
+            source["tables"]
+            for source in loaded["sources"]
+            if source.get("name") == GOLD_SILVER_SOURCE
+        )
+        names = frozenset(str(table["name"]) for table in tables)
+    except (OSError, yaml.YAMLError, KeyError, TypeError, StopIteration) as exc:
+        msg = f"dbt-build: cannot read the dbt silver sources in {path}"
+        raise MedallionBuildError(msg) from exc
+    if not names:
+        msg = f"dbt-build: {path} declares no silver source table"
+        raise MedallionBuildError(msg)
+    return names
+
+
+def gold_static_missing(env: Mapping[str, str]) -> bool:
+    """True while ``gold_shared`` has no table (a fresh stack).
+
+    The query names only the schema; a Trino error fails the step before dbt
+    runs, so the Gold marks stay pending.
+    """
+    statement = (
+        "SELECT count(*) FROM iceberg.information_schema.tables "
+        f"WHERE table_schema = '{GOLD_STATIC_SCHEMA}'"
+    )
+    return trino_scalar(statement, env) == "0"
+
+
+def _gold_select(
+    marks: Mapping[tuple[str, str], datetime],
+    env: Mapping[str, str],
+    *,
+    full_rebuild: bool,
+) -> tuple[str, ...] | None:
+    """The ``dbt build`` selection for ``marks``; ``None`` builds every model."""
+    from open_data_platform.lakehouse import refresh
+
+    selection = refresh.gold_selection(
+        marks, dbt_silver_sources(env), full_rebuild=full_rebuild
+    )
+    for table in selection.unread:
+        print(f"dbt-build: no Gold model reads silver.{table}; its mark clears")
+    if selection.select is None:
+        return None
+    if gold_static_missing(env):
+        print(f"dbt-build: {GOLD_STATIC_SCHEMA} has no table; adding tag:gold_static")
+        return (*selection.select, "tag:gold_static")
+    return selection.select
+
+
 def _run_dbt(
-    step: str, work: Path, env: Mapping[str, str], run_command: ProcessRunner
+    step: str,
+    work: Path,
+    env: Mapping[str, str],
+    run_command: ProcessRunner,
+    select: Sequence[str] | None = None,
 ) -> None:
-    command = dbt_command(step.removeprefix("dbt-"), work, env)
+    command = dbt_command(step.removeprefix("dbt-"), work, env, select)
     status = run_command(command, env)
     if status != 0:
         msg = f"{step} exited with status {status}"

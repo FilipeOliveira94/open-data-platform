@@ -579,7 +579,7 @@ def test_bootstrap_then_merges_read_only_new_objects(tmp_path: Path) -> None:
     assert _key(1, "w1") not in merge
     assert set(registry.applied(*ORDERS)) == {_key(1, "w1"), _key(2, "w2")}
     assert registry.pending(SILVER) == {}
-    assert set(registry.pending(GOLD)) == {GOLD_DATASET}
+    assert set(registry.pending(GOLD)) == {ORDERS}
     assert refresh.read_silver_datasets(tmp_path / "r2") == (ORDERS,)
 
 
@@ -633,16 +633,14 @@ def test_a_pending_dataset_with_nothing_new_runs_no_spark(tmp_path: Path) -> Non
     registry = InMemoryPromotionRegistry()
     _promote(registry, _key(1, "w1"))
     _silver(registry, tmp_path / "r1", _Spark())
-    registry.complete(
-        GOLD, GOLD_DATASET, refresh.gold_mark(registry), run_label="g", mark_next=None
-    )
+    refresh.complete_gold(registry, "g", refresh.gold_marks(registry))
     # Bronze re-registered an object Silver applied (a retried Bronze run).
     _promote(registry, _key(1, "w1"))
     spark = _Spark()
     assert _silver(registry, tmp_path / "r2", spark) == ()
     assert spark.sql == []
     assert registry.pending(SILVER) == {}
-    assert refresh.gold_mark(registry) is None
+    assert not refresh.gold_marks(registry)
     assert list((tmp_path / "r2" / "silver-sql").glob("*.sql")) == []
 
 

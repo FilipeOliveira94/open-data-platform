@@ -9,8 +9,10 @@ report the step as skipped.
   registry write marks the dataset pending for Silver in the same
   transaction. Staging objects of the run are deleted after registration.
 - Silver rebuilds the datasets pending for it, one Spark script each, then
-  clears the flag and marks Gold pending.
-- Gold (quarantine staging and ``dbt build``) runs only while Gold is pending.
+  clears the flag and marks Gold pending for that dataset.
+- Gold (quarantine staging and ``dbt build``) runs only while a Gold mark is
+  pending, and ``dbt build`` selects only the models downstream of the
+  pending Silver datasets (ODP-147, ``gold_selection``).
 - The quality gate (P3-16): a write marks its check pending in the registry.
   Silver does not build a dataset whose Bronze check is open, and Gold does
   not build while any Bronze or Silver check is open. An open check is
@@ -34,7 +36,7 @@ Output names datasets, files, and counts. It never prints row values.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -374,9 +376,50 @@ def refresh_silver(
     return tuple(done)
 
 
-def gold_mark(registry: PromotionRegistry) -> datetime | None:
-    """The Gold pending mark, or ``None`` when Gold is up to date."""
-    return registry.pending(GOLD).get(GOLD_DATASET)
+def gold_marks(registry: PromotionRegistry) -> dict[tuple[str, str], datetime]:
+    """Gold pending marks per Silver dataset (ODP-147); empty when up to date.
+
+    The key ``GOLD_DATASET`` is the single flag written before ODP-147.
+    """
+    return registry.pending(GOLD)
+
+
+@dataclass(frozen=True, slots=True)
+class GoldSelection:
+    """What ``dbt build`` builds for a set of Gold marks.
+
+    ``select`` is ``None`` for every model (full rebuild or the pre-ODP-147
+    flag), otherwise one ``source:silver.<table>+`` per pending dataset that
+    a Gold model reads. ``unread`` names pending Silver tables no dbt source
+    declares: no model reads them, so their marks clear without a build.
+    """
+
+    select: tuple[str, ...] | None
+    unread: tuple[str, ...] = ()
+
+
+def gold_selection(
+    marks: Iterable[tuple[str, str]],
+    declared_sources: Collection[str],
+    *,
+    full_rebuild: bool = False,
+) -> GoldSelection:
+    """dbt node selection for the pending Silver datasets (ODP-147).
+
+    ``declared_sources`` are the table names of the dbt ``silver`` source.
+    dbt ``build`` with ``+`` builds each model downstream of a selected
+    source and runs the tests of the selected models.
+    """
+    from open_data_platform.lakehouse.silver.common import silver_table_name
+
+    pending = set(marks)
+    if full_rebuild or GOLD_DATASET in pending:
+        return GoldSelection(select=None)
+    tables = sorted({silver_table_name(source, dataset) for source, dataset in pending})
+    return GoldSelection(
+        select=tuple(f"source:silver.{t}+" for t in tables if t in declared_sources),
+        unread=tuple(t for t in tables if t not in declared_sources),
+    )
 
 
 def silver_pending(registry: PromotionRegistry) -> dict[tuple[str, str], datetime]:
@@ -415,10 +458,18 @@ def require_gold_inputs_checked(registry: PromotionRegistry) -> None:
 
 
 def complete_gold(
-    registry: PromotionRegistry, run_label: str, marked: datetime | None
+    registry: PromotionRegistry,
+    run_label: str,
+    marks: Mapping[tuple[str, str], datetime],
 ) -> None:
-    """Clear the Gold flag read before ``dbt build`` started, if unchanged."""
-    registry.complete(GOLD, GOLD_DATASET, marked, run_label=run_label, mark_next=None)
+    """Clear each Gold mark read before ``dbt build`` started, if unchanged.
+
+    A Silver write during the build re-marks its dataset with a newer time,
+    which this leaves pending for the next run. Each clear is its own
+    transaction; a crash between them only leaves marks that build again.
+    """
+    for dataset, marked in sorted(marks.items()):
+        registry.complete(GOLD, dataset, marked, run_label=run_label, mark_next=None)
 
 
 def read_dbt_runs(path: Path) -> list[DatasetRun]:

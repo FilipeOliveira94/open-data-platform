@@ -31,6 +31,14 @@ PLANTED_SECRET = "planted-trino-password-7f3a"
 PLANTED_CUSTOM = "planted-custom-env-91bd"
 PLANTED_ROW = "planted-row-value-rua-das-flores-123"
 UNIT_TEST_ROW = "sao paulo"  # a real fixture value of dim_customers' unit test
+REPO = Path(__file__).resolve().parents[3]
+
+
+@pytest.fixture(autouse=True)
+def _gold_selection_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """dbt-build reads the repo's dbt sources and asks Trino about gold_shared."""
+    monkeypatch.setattr(medallion_build, "DEFAULT_REPO", str(REPO))
+    monkeypatch.setattr(medallion_build, "gold_static_missing", lambda _env: False)
 
 
 def _target(tmp_path: Path, *, plant: bool = True) -> Path:
@@ -317,7 +325,10 @@ class _Dbt:
 
 def _pending_gold() -> InMemoryPromotionRegistry:
     registry = InMemoryPromotionRegistry()
-    registry.complete(SILVER, ("s", "d"), None, run_label="s", mark_next=GOLD)
+    # A dataset a Gold model reads, so dbt-build selects and builds (ODP-147).
+    registry.complete(
+        SILVER, ("demo_storefront", "clickstream"), None, run_label="s", mark_next=GOLD
+    )
     for dataset, check in registry.open_checks(SILVER).items():
         registry.record_check(
             SILVER, dataset, check.marked_at, passed=True, run_label="s"
@@ -347,7 +358,7 @@ def test_a_failed_build_publishes_nothing_and_keeps_latest(tmp_path: Path) -> No
         )
     assert _published(store) == before
     assert _published(store)["latest/run.json"] == previous
-    assert refresh.gold_mark(registry) is not None
+    assert refresh.gold_marks(registry)
 
 
 def test_a_successful_build_publishes_then_completes_gold(tmp_path: Path) -> None:
@@ -360,7 +371,7 @@ def test_a_successful_build_publishes_then_completes_gold(tmp_path: Path) -> Non
     )
     run = json.loads(_published(store)["latest/run.json"])
     assert run["run_label"] == "good_run"
-    assert refresh.gold_mark(registry) is None
+    assert not refresh.gold_marks(registry)
 
 
 def test_a_publish_failure_fails_the_step_and_keeps_gold_pending(
@@ -388,7 +399,7 @@ def test_a_publish_failure_fails_the_step_and_keeps_gold_pending(
     out = capsys.readouterr()
     assert PLANTED_SECRET not in out.out + out.err
     assert _published(store) == {}
-    assert refresh.gold_mark(registry) is not None
+    assert refresh.gold_marks(registry)
 
 
 def test_the_step_refuses_without_a_bucket(tmp_path: Path) -> None:
@@ -404,7 +415,7 @@ def test_the_step_refuses_without_a_bucket(tmp_path: Path) -> None:
             registry=registry,
             artifact_client=FakeS3(),
         )
-    assert refresh.gold_mark(registry) is not None
+    assert refresh.gold_marks(registry)
 
 
 class _ListFails(FakeS3):
@@ -426,4 +437,4 @@ def test_a_prune_failure_warns_and_gold_stays_built(
         "pruning dbt artifact runs failed (ConnectionError)" in capsys.readouterr().err
     )
     assert "latest/run.json" in _published(store)
-    assert refresh.gold_mark(registry) is None
+    assert not refresh.gold_marks(registry)

@@ -190,7 +190,7 @@ Since P3-13 the write steps are incremental. A step with nothing to do writes no
 | `silver` | Renders and runs `run_silver.sh` for each dataset pending for Silver, then clears its flag, opens its Silver check, and marks Gold pending. Fails without writing when a dataset to build has an open Bronze check. Skips when nothing is pending and no Silver check is open |
 | `silver-checks` | Every open Silver check. Records the result per dataset. Skips when no Silver check is open |
 | `stage-quarantine` | While Gold is pending and no check is open: `lakehouse.quarantine_stage`, then `run_bronze.sh` on that SQL |
-| `dbt-build` | While Gold is pending and no check is open: `dbt build --exclude tag:reconciliation`, publishes `manifest.json` and `semantic_manifest.json` ([dbt artifacts](dbt-artifacts.md)), then clears the Gold flag |
+| `dbt-build` | While Gold is pending and no check is open: `dbt build --select source:silver.<table>+ … --exclude tag:reconciliation` for the pending Silver datasets (ODP-147; every model with `--full-rebuild`), publishes `manifest.json` and `semantic_manifest.json` ([dbt artifacts](dbt-artifacts.md)), then clears the Gold marks it read |
 | `dbt-parse` / `dbt-reconcile` | `dbt parse`, `dbt test --select tag:reconciliation` |
 | `prune-work` | Deletes the scratch folders of earlier runs past `ODP_WORK_RETENTION_DAYS` ([retention](#work-directory-retention-p3-10)). Skips when none is old enough |
 
