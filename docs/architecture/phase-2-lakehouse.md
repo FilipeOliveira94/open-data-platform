@@ -89,7 +89,7 @@ Every writer of a table that Trino, dbt, or a check reads replaces it in one com
 | --- | --- | --- | --- |
 | Bronze (Spark) | `bronze.*` | Full rebuild: `CREATE OR REPLACE TABLE bronze.<t> USING iceberg LOCATION … AS SELECT CAST(<c> AS STRING) AS <c> … FROM <staging view>`. Incremental (P3-13): `MERGE INTO bronze.<t> … WHEN NOT MATCHED THEN INSERT`, one commit; never drops the table | `lakehouse/bronze.py` `_table_sql`, `_merge_sql` |
 | Silver (Spark) | `silver.*` | `CREATE OR REPLACE TABLE silver.<t> USING iceberg LOCATION … AS SELECT CAST(<c> AS <type>) AS <c> … FROM (<dedup over bronze.<t>>)` | `lakehouse/silver/common.py` `render_silver_sql` |
-| Quarantine staging (Spark) | `gold_staging.quarantine_findings` | `CREATE OR REPLACE TABLE gold_staging.quarantine_findings USING iceberg LOCATION … AS SELECT … FROM <staging view>` | `lakehouse/quarantine_stage.py` `render_load_sql` |
+| Quarantine staging (Spark) | `gold_staging.quarantine_findings` | Full restage: `CREATE OR REPLACE TABLE gold_staging.quarantine_findings USING iceberg LOCATION … AS SELECT … FROM <staging view>`. Incremental (ODP-148): `MERGE INTO gold_staging.quarantine_findings … ON (quarantine_object_key, sidecar_line)` that also deletes the rows of new, replaced and removed sidecars missing from the staging, one commit | `lakehouse/quarantine_stage.py` `render_load_sql`, `render_merge_sql` |
 | Gold (dbt-trino 1.11) | the seven Gold schemas | `materialized: table` with `on_table_exists: replace` renders `create or replace table … as select` in Trino | `dbt/dbt_project.yml` |
 
 - **Zero rows.** Bronze and quarantine replace with `AS SELECT * FROM (SELECT CAST(NULL AS <type>) AS <c> …) WHERE 1 = 0`, so the empty table keeps its columns and types.
