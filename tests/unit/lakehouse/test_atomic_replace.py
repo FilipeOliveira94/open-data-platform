@@ -13,7 +13,10 @@ import yaml
 
 from open_data_platform.contracts.load import load_lakehouse_contracts
 from open_data_platform.lakehouse.bronze import render_bronze_sql, render_dataset_sql
-from open_data_platform.lakehouse.quarantine_stage import render_load_sql
+from open_data_platform.lakehouse.quarantine_stage import (
+    render_load_sql,
+    render_merge_sql,
+)
 from open_data_platform.lakehouse.silver.cli import policy_for
 from open_data_platform.lakehouse.silver.common import render_silver_sql
 from open_data_platform.lakehouse.write_mode import BRONZE_WRITE_MODE
@@ -97,3 +100,22 @@ def test_scheduled_bronze_merge_never_drops_or_replaces_the_table(
         assert "INSERT OVERWRITE" not in upper
         assert "CREATE OR REPLACE TABLE" not in upper
         assert sql.count("MERGE INTO bronze.") == 1
+
+
+@pytest.mark.parametrize("row_count", [0, 3])
+def test_incremental_quarantine_staging_commits_one_merge(row_count: int) -> None:
+    """ODP-148: the incremental path never drops or replaces the table."""
+    sql = render_merge_sql(
+        warehouse_bucket="odp-warehouse",
+        row_count=row_count,
+        replaced_keys=(
+            "quarantine/olist_synth_cdc/orders/dt=2026-12-01/"
+            "execution_id=run-1/orders.json.jsonl",
+        ),
+        expected_rows=row_count,
+    )
+    upper = sql.upper()
+    assert "DROP TABLE" not in upper
+    assert "INSERT OVERWRITE" not in upper
+    assert "CREATE OR REPLACE TABLE" not in upper
+    assert sql.count("MERGE INTO gold_staging.") == 1

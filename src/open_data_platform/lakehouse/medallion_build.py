@@ -43,6 +43,7 @@ if TYPE_CHECKING:
         OpenCheck,
         PromotionRegistry,
     )
+    from open_data_platform.lakehouse.quarantine_stage import StageIO
     from open_data_platform.lakehouse.run_log import RunLog
     from open_data_platform.lakehouse.spark_metrics import SparkMetrics
 
@@ -420,13 +421,16 @@ def run_step(
     allow_volume_drop: frozenset[tuple[str, str]] = frozenset(),
     run_log: RunLog | None = None,
     artifact_client: object | None = None,
+    quarantine_io: StageIO | None = None,
 ) -> bool:
     """Run one named step with ``work`` as the scratch directory.
 
     Return ``False`` when the step had nothing to do and wrote nothing.
     ``allow_volume_drop`` applies to the ``silver`` step only.
     ``artifact_client`` is the S3 client ``dbt-build`` publishes the dbt
-    artifacts with (default: built from ``env``).
+    artifacts with (default: built from ``env``). ``quarantine_io`` is the
+    object storage, registry and catalog access of ``stage-quarantine``
+    (default: built from ``env``).
 
     With a ``run_log``, the step records one ``step_runs`` row for this
     attempt (ran, skipped, or failed with the exception type and a one-line
@@ -472,6 +476,7 @@ def run_step(
             allow_volume_drop,
             run_log,
             artifact_client,
+            quarantine_io,
         )
     except (RefreshError, RegistryError) as exc:
         error = MedallionBuildError(f"{step}: {exc}")
@@ -638,6 +643,7 @@ def _run_step(
     allow_volume_drop: frozenset[tuple[str, str]] = frozenset(),
     run_log: RunLog | None = None,
     artifact_client: object | None = None,
+    quarantine_io: StageIO | None = None,
 ) -> bool:
     from open_data_platform.lakehouse import refresh
 
@@ -707,22 +713,15 @@ def _run_step(
     if step == "silver-checks":
         return _silver_checks(work, env, registry or _registry(env))
     if step == "stage-quarantine":
-        from open_data_platform.lakehouse import quarantine_stage
-
         registry = registry or _registry(env)
         if not full_rebuild and not refresh.gold_marks(registry):
             print("stage-quarantine: Gold is not pending; no table written")
             return False
         refresh.require_gold_inputs_checked(registry)
         ensure_catalog_database(env)
-        sql_dir = work / "quarantine-sql"
-        _call(
-            quarantine_stage.main,
-            ["--sql-out", str(sql_dir), "--run-label", work.name],
-            step,
+        return _stage_quarantine(
+            work, env, run_command, full_rebuild, quarantine_io or _quarantine_io(env)
         )
-        run_spark_scripts(sql_dir, "run_bronze.sh", env, run_command)
-        return True
     if step == "dbt-build":
         registry = registry or _registry(env)
         marks = refresh.gold_marks(registry)
@@ -814,6 +813,81 @@ def _bronze_partition_reader(
             raise RefreshError(str(exc)) from exc
 
     return read
+
+
+def _stage_quarantine(
+    work: Path,
+    env: Mapping[str, str],
+    run_command: ProcessRunner,
+    full_rebuild: bool,
+    io: StageIO,
+) -> bool:
+    """Stage new, replaced and removed sidecars in one commit (ODP-148).
+
+    The registry is written only after Spark has committed. A run with
+    nothing new runs no Spark and returns ``True``: Gold is still pending, so
+    ``dbt-build`` runs.
+    """
+    from open_data_platform.lakehouse import quarantine_stage
+
+    sql_dir = work / "quarantine-sql"
+    try:
+        staged = quarantine_stage.prepare_staging(
+            io,
+            raw_bucket=env.get("ODP_RAW_BUCKET", "odp-raw"),
+            warehouse_bucket=env.get("ODP_WAREHOUSE_BUCKET", "odp-warehouse"),
+            run_label=work.name,
+            full_rebuild=full_rebuild,
+        )
+        quarantine_stage.write_sql(sql_dir, staged.sql)
+    except quarantine_stage.QuarantineStageError as exc:
+        msg = f"stage-quarantine: {exc}"
+        raise MedallionBuildError(msg) from exc
+    print(quarantine_stage.summary(staged), flush=True)
+    if staged.sql is None:
+        print("stage-quarantine: no new, replaced or removed sidecar; table unchanged")
+        return True
+    run_spark_scripts(sql_dir, "run_bronze.sh", env, run_command)
+    io.state.record(
+        staged.staged,
+        staged.plan.removed,
+        run_label=work.name,
+        replace_all=staged.plan.full,
+    )
+    return True
+
+
+def _quarantine_io(env: Mapping[str, str]) -> StageIO:
+    """Object storage, staging registry and catalog access from ``env``."""
+    from urllib.parse import urlparse
+
+    from open_data_platform.lakehouse import quarantine_stage
+    from open_data_platform.lakehouse.iceberg_catalog import (
+        CatalogMetadataError,
+        table_shape,
+    )
+    from open_data_platform.lakehouse.quarantine_state import PostgresQuarantineState
+    from open_data_platform.object_storage import client_from_env
+
+    endpoint = env.get("MINIO_ENDPOINT_URL", "")
+    if urlparse(endpoint).scheme not in {"http", "https"}:
+        msg = "stage-quarantine: MINIO_ENDPOINT_URL must be http(s)"
+        raise MedallionBuildError(msg)
+    client = client_from_env(env)
+
+    def columns() -> tuple[str, ...] | None:
+        try:
+            shape = table_shape(
+                client, env, quarantine_stage.SCHEMA, quarantine_stage.TABLE
+            )
+        except CatalogMetadataError as exc:
+            msg = f"stage-quarantine: {exc}"
+            raise MedallionBuildError(msg) from exc
+        return None if shape is None else shape.columns
+
+    return quarantine_stage.StageIO(
+        client=client, state=PostgresQuarantineState(env), table_columns=columns
+    )
 
 
 def _bronze_shape_reader(client: object, env: Mapping[str, str]) -> Callable:

@@ -189,7 +189,7 @@ Since P3-13 the write steps are incremental. A step with nothing to do writes no
 | `bronze-checks` | Every open Bronze check ([quality gate](#quality-gate-p3-16)): Trino `COUNT(*)` against the registry row total stored with the write. Records `passed` or `failed` per dataset. Skips when no Bronze check is open |
 | `silver` | Renders and runs `run_silver.sh` for each dataset pending for Silver, then clears its flag, opens its Silver check, and marks Gold pending. Fails without writing when a dataset to build has an open Bronze check. Skips when nothing is pending and no Silver check is open |
 | `silver-checks` | Every open Silver check. Records the result per dataset. Skips when no Silver check is open |
-| `stage-quarantine` | While Gold is pending and no check is open: `lakehouse.quarantine_stage`, then `run_bronze.sh` on that SQL |
+| `stage-quarantine` | While Gold is pending and no check is open: `lakehouse.quarantine_stage` reads new and replaced sidecars, `run_bronze.sh` merges them in one commit, then `lakehouse_state.quarantine_stagings` records them; with nothing new, no Spark run (ODP-148) |
 | `dbt-build` | While Gold is pending and no check is open: `dbt build --select source:silver.<table>+ … --exclude tag:reconciliation` for the pending Silver datasets (ODP-147; every model with `--full-rebuild`), publishes `manifest.json` and `semantic_manifest.json` ([dbt artifacts](dbt-artifacts.md)), then clears the Gold marks it read |
 | `dbt-parse` / `dbt-reconcile` | `dbt parse`, `dbt test --select tag:reconciliation` |
 | `prune-work` | Deletes the scratch folders of earlier runs past `ODP_WORK_RETENTION_DAYS` ([retention](#work-directory-retention-p3-10)). Skips when none is old enough |
