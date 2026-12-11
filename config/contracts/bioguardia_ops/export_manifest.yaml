@@ -1,11 +1,12 @@
 # Written by hand (ODP-95): the drop manifest is not a generator table spec.
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: export_manifest
 description: "The manifest of each landed drop (`manifest.json` in raw, the export's `_manifest.json` byte for byte): one entry per table with its row count, schema version, SHA-256 and control totals. Bronze keeps one row per table entry, with the drop-level fields on every row. Its `_COMPLETE` marks the whole drop as landed (ODP-94). Reconciliation R1 and the Gold gap rule read it."
 payload_format: json
 grain: "One table entry of one landed drop (export date and version)."
 primary_key:
+  - export_date
   - table
 update_pattern: append_only
 on_invalid: quarantine_flag
@@ -134,3 +135,5 @@ fields:
 changelog:
   - version: 1
     note: "Initial contract (ODP-95). Written by hand from the generator's manifest (simulators/bioguardia/drop.py manifest_document); the drop's source_id is the row's source_id."
+  - version: 2
+    note: "Key is export_date and table (ODP-149). Silver keeps every drop's manifest, so table alone repeats across dates; within one drop the key is unchanged, and version 2 of a date replaces version 1."

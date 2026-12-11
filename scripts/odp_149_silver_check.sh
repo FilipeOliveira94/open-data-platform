@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ODP-149 live evidence: BioGuardia Silver on this checkout's own stack.
 #
-#   scripts/odp_149_silver_check.sh all|generate|rounds|resume|rebuild|scale1
+#   scripts/odp_149_silver_check.sh all|generate|rounds|continue|rebuild|scale1
 #
 # generate  Writes drops 2026-10-01..08 and 2026-10-12 to the landing bucket
 #           (scale 0.1, seed 7, schema 2 from 2026-10-04). Seed 7 gives
@@ -17,8 +17,10 @@
 #           After each round: the Silver count against an independent Trino
 #           reference over Bronze (scripts/odp_149_reference.py), one row per
 #           key in every append table, changed days, scans, storage.
-# resume    rounds from r1's silver-checks, for a stack whose r1 Silver step
-#           already ran.
+# continue  For a stack whose r1 and r2 ran before the manifest key changed
+#           to (export_date, table): rebuilds the drop tables (label rekey),
+#           then rounds from r3, without r4 (10-01 v2 landed in r2 through
+#           the lander's lookback, before rounds passed --lookback-days 0).
 # rebuild   Fingerprints every Silver table, rebuilds the drop tables from the
 #           executions in force (--full-rebuild, BioGuardia sources only: this
 #           stack holds no other source), and compares the fingerprints.
@@ -58,12 +60,16 @@ step() {  # step <label> <medallion step> [flags...]
     "${name}" --run-label "${label}" "$@"
 }
 land() {  # land <date> <version>: lands ops (that version) and finance (v1)
+  # --lookback-days 0: a version 2 lands only in its own round, not with the
+  # next date's landing.
   local d="$1" v="$2"
   timed "land-${d}-v${v}-ops" "${LAND[@]}" python -m open_data_platform.ingestion.bioguardia.landing \
-    land --source bioguardia_ops --export-date "${d}" --export-version "${v}" --no-coverage || return 1
+    land --source bioguardia_ops --export-date "${d}" --export-version "${v}" \
+    --lookback-days 0 --no-coverage || return 1
   [[ "${v}" == 1 ]] || return 0
   timed "land-${d}-v1-finance" "${LAND[@]}" python -m open_data_platform.ingestion.bioguardia.landing \
-    land --source bioguardia_finance --export-date "${d}" --export-version 1 --no-coverage
+    land --source bioguardia_finance --export-date "${d}" --export-version 1 \
+    --lookback-days 0 --no-coverage
 }
 refresh() {  # refresh <label>
   local s
@@ -77,28 +83,35 @@ silver_versions() {
 statements() { uv run python scripts/odp_149_reference.py; }
 
 report() {  # report <label>
-  local label="$1" kind name sql row mismatched=0 dup=0
+  local label="$1" kind name sql row mismatched=0 dup=0 references=0 keyed=0
   log "== ${label}"
-  grep -E "^silver bioguardia" "${OUT}/${label}-silver.out" \
-    | awk '{print $3, $4}' | sort | uniq -c | sed 's/^/    writes /' | tee -a "${OUT}/${SCENARIO}.log"
-  grep -cE "^spark silver: bioguardia" "${OUT}/${label}-silver.out" \
-    | sed 's/^/    spark scripts /' | tee -a "${OUT}/${SCENARIO}.log"
+  if [[ -f "${OUT}/${label}-silver.out" ]]; then
+    grep -E "^silver bioguardia" "${OUT}/${label}-silver.out" \
+      | awk '{print $3, $4}' | sort | uniq -c | sed 's/^/    writes /' | tee -a "${OUT}/${SCENARIO}.log"
+    grep -cE "^spark silver: bioguardia" "${OUT}/${label}-silver.out" \
+      | sed 's/^/    spark scripts /' | tee -a "${OUT}/${SCENARIO}.log"
+  fi
+  # trino runs `docker compose exec`, which would read the loop's stdin.
   while IFS=$'\t' read -r kind name sql; do
     case "${kind}" in
       reference)
-        row="$(trino "${sql}" | tr -d '"')"
+        references=$((references + 1))
+        row="$(trino "${sql}" < /dev/null | tr -d '"')"
         printf '%s\t%s\n' "${label}" "${row}" >> "${REFERENCE}"
-        awk -F'\t' '{exit ($2 == $3 ? 0 : 1)}' <<< "${row}" || { mismatched=$((mismatched + 1)); log "    reference mismatch ${row}"; }
+        awk -F'\t' 'NF == 3 && $2 == $3 {ok = 1} END {exit !ok}' <<< "${row}" || { mismatched=$((mismatched + 1)); log "    reference mismatch ${name} ${row}"; }
         ;;
       keys)
-        row="$(trino "${sql}" | tr -d '"')"
-        awk -F'\t' '{exit ($1 == $2 ? 0 : 1)}' <<< "${row}" || { dup=$((dup + 1)); log "    duplicate keys ${name} ${row}"; }
+        keyed=$((keyed + 1))
+        row="$(trino "${sql}" < /dev/null | tr -d '"')"
+        awk -F'\t' 'NF == 2 && $1 == $2 {ok = 1} END {exit !ok}' <<< "${row}" || { dup=$((dup + 1)); log "    duplicate keys ${name} ${row}"; }
         ;;
     esac
   done < <(statements)
-  check "${label}: every Silver count equals the Bronze reference" test "${mismatched}" -eq 0
-  check "${label}: every append table has one row per key" test "${dup}" -eq 0
-  log "    changed days: $(trino"SELECT scope, count(*), count(DISTINCT dataset) FROM iceberg.silver_audit.changed_days WHERE run_label = '${label}' GROUP BY scope" | tr '\n' ' ')"
+  check "${label}: every Silver count equals the Bronze reference (${references} tables)" \
+    test "${mismatched}" -eq 0 -a "${references}" -eq 25
+  check "${label}: every append table has one row per key (${keyed} tables)" \
+    test "${dup}" -eq 0 -a "${keyed}" -eq 12
+  log "    changed days: $(trino "SELECT scope, count(*), count(DISTINCT dataset) FROM iceberg.silver_audit.changed_days WHERE run_label = '${label}' GROUP BY scope" | tr '\n' ' ')"
   log "    silver scans: $(pgq "${CATALOG_DB}" "SELECT sum(scanned_files), sum(skipped_files), sum(added_files), sum(removed_files), sum(added_rows) FROM lakehouse_state.table_io WHERE run_label = '${label}' AND layer = 'silver' AND source_id LIKE 'bioguardia%'")"
   row="$(pgq "${CATALOG_DB}" "SELECT sum(stored_bytes), sum(total_records), sum(data_files), sum(delete_files), round(sum(stored_bytes)::numeric / nullif(sum(total_records), 0), 1) FROM lakehouse_state.storage_bytes WHERE run_label = '${label}' AND namespace = 'silver' AND table_name LIKE 'bioguardia%'")"
   log "    silver storage (bytes records data_files delete_files bytes/record): ${row}"
@@ -168,27 +181,31 @@ kill_round() {  # 10-08: kill the Silver step mid-MERGE, read Silver meanwhile, 
   report "${label}"
 }
 
-rounds() {  # rounds [resume]
+rounds() {  # rounds [continue]
   SCENARIO=rounds
-  if [[ "${1:-}" == resume ]]; then
-    log "resume from r1 silver-checks"
-    for s in silver-checks storage; do
-      step r1 "${s}" || { log "FAIL r1 ${s}"; FAILURES=$((FAILURES + 1)); return 1; }
-    done
-    report r1
+  if [[ "${1:-}" == continue ]]; then
+    # A stack whose r1 and r2 ran before the manifest key changed (and whose
+    # r2 landed 10-01 v2 through the lander's lookback): rebuild the drop
+    # tables once, then go on from r3 without r4.
+    log "continue: rekey, then r3"
+    full_rebuild rekey || return 1
+    step rekey storage
+    report rekey
   else
     : > "${REFERENCE}"; : > "${SUMMARY}"
     step setup ensure-catalog
     round r1 2026-10-01:1
+    log "  power_source before schema 2: $(trino "SELECT count(*), count(power_source) FROM iceberg.silver.bioguardia_ops__devices" | tr '\n' ' ')"
+    round r2 2026-10-02:1 2026-10-03:1
   fi
-  log "  power_source before schema 2: $(trino "SELECT count(*), count(power_source) FROM iceberg.silver.bioguardia_ops__devices" | tr '\n' ' ')"
-  round r2 2026-10-02:1 2026-10-03:1
   round r3 2026-10-04:1 2026-10-05:1
   log "  power_source from schema 2: $(trino "SELECT count(*), count(power_source) FROM iceberg.silver.bioguardia_ops__devices" | tr '\n' ' ')"
-  round r4 2026-10-01:2
-  check "r4: the late version 2 recorded its day 2026-10-01 as changed" \
-    test "$(trino "SELECT count(*) FROM iceberg.silver_audit.changed_days WHERE run_label = 'r4' AND event_day = DATE '2026-10-01'" | tr -d '"')" -gt 0
-  log "  r4 superseded rows left: $(trino "SELECT count(*) FROM iceberg.silver.bioguardia_ops__acoustic_detections WHERE execution_id = '2026-10-01-v1'" | tr -d '"') detections of 2026-10-01-v1"
+  if [[ "${1:-}" != continue ]]; then
+    round r4 2026-10-01:2
+    check "r4: the late version 2 recorded its day 2026-10-01 as changed" \
+      test "$(trino "SELECT count(*) FROM iceberg.silver_audit.changed_days WHERE run_label = 'r4' AND event_day = DATE '2026-10-01'" | tr -d '"')" -gt 0
+  fi
+  log "  superseded rows left: $(trino "SELECT count(*) FROM iceberg.silver.bioguardia_ops__acoustic_detections WHERE execution_id = '2026-10-01-v1'" | tr -d '"') detections of 2026-10-01-v1"
   round r5 2026-10-06:1 2026-10-07:1
   silver_versions > "${OUT}/r6-before.txt"
   refresh r6
@@ -202,15 +219,13 @@ rounds() {  # rounds [resume]
 fingerprints() {  # fingerprints <file>
   local kind name sql
   while IFS=$'\t' read -r kind name sql; do
-    [[ "${kind}" == fingerprint ]] && trino "${sql}" | tr -d '"'
+    [[ "${kind}" == fingerprint ]] && trino "${sql}" < /dev/null | tr -d '"'
   done < <(statements) > "$1"
 }
 
-rebuild() {
-  SCENARIO=rebuild
-  fingerprints "${OUT}/fingerprint-incremental.tsv"
+full_rebuild() {  # full_rebuild <label>: --full-rebuild of the BioGuardia drop tables, then checks
   # This stack holds BioGuardia only, so the rebuild covers its sources.
-  timed rebuild-silver "${RUN[@]}" python -c '
+  timed "$1-silver" "${RUN[@]}" python -c '
 import sys
 from open_data_platform.lakehouse import medallion_build
 from open_data_platform.lakehouse.silver import cli
@@ -219,11 +234,18 @@ selected = cli.selected_entries
 cli.selected_entries = lambda **kw: tuple(
     e for e in selected(**kw) if e[0].source_id.startswith("bioguardia_")
 )
-sys.exit(medallion_build.main(["silver", "--run-label", "rebuild", "--full-rebuild"]))
-' || { log "FAIL rebuild"; FAILURES=$((FAILURES + 1)); return 1; }
-  step rebuild silver-checks || { log "FAIL rebuild checks"; FAILURES=$((FAILURES + 1)); }
+sys.exit(medallion_build.main(["silver", "--run-label", sys.argv[1], "--full-rebuild"]))
+' "$1" || { log "FAIL $1"; FAILURES=$((FAILURES + 1)); return 1; }
+  step "$1" silver-checks || { log "FAIL $1 checks"; FAILURES=$((FAILURES + 1)); return 1; }
+}
+
+rebuild() {
+  SCENARIO=rebuild
+  fingerprints "${OUT}/fingerprint-incremental.tsv"
+  full_rebuild rebuild
   fingerprints "${OUT}/fingerprint-rebuild.tsv"
-  log "  tables fingerprinted: $(wc -l < "${OUT}/fingerprint-rebuild.tsv")"
+  check "every table fingerprinted: $(wc -l < "${OUT}/fingerprint-rebuild.tsv") of 25" \
+    test "$(wc -l < "${OUT}/fingerprint-incremental.tsv")" -eq 25 -a "$(wc -l < "${OUT}/fingerprint-rebuild.tsv")" -eq 25
   check "the rebuild equals the incremental tables (count and checksum of every column)" \
     diff -q "${OUT}/fingerprint-incremental.tsv" "${OUT}/fingerprint-rebuild.tsv"
 }
@@ -238,11 +260,12 @@ scale1() {
 case "${1:-all}" in
   generate) shift; generate "$@" ;;  # generate ["<start> <end>"...]
   rounds) rounds ;;
-  resume) rounds resume ;;
+  continue) rounds continue ;;
+  report) SCENARIO=report; report "${2:-now}" ;;  # the checks of a report on the current tables
   rebuild) rebuild ;;
   scale1) scale1 ;;
   all) generate; rounds; rebuild; scale1 ;;
-  *) echo "usage: $0 all|generate|rounds|resume|rebuild|scale1" >&2; exit 2 ;;
+  *) echo "usage: $0 all|generate|rounds|continue|rebuild|scale1" >&2; exit 2 ;;
 esac
 log "failures: ${FAILURES}"
 [[ "${FAILURES}" -eq 0 ]]

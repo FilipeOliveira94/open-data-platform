@@ -552,7 +552,7 @@ def test_check_identifiers_are_quoted_for_reserved_words() -> None:
     contract = _contract(MANIFEST_DATASET)
     key = _key(MANIFEST_DATASET, 15).replace(".csv.gz", ".json")
     sql = drop_batch_checks(contract, policy_for(contract), (key,))[0][1]
-    assert 'SELECT DISTINCT "table"' in sql
+    assert 'SELECT DISTINCT "export_date", "table"' in sql
     assert '"table" IS NOT NULL' in sql
 
 

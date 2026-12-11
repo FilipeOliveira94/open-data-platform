@@ -131,7 +131,8 @@ def test_each_source_has_an_export_manifest_contract() -> None:
         assert contract.payload_format == "json"
         assert contract.compression is None
         assert contract.update_pattern == "append_only"
-        assert contract.primary_key == ("table",)
+        # Silver keeps every drop's manifest: a table repeats across dates.
+        assert contract.primary_key == ("export_date", "table")
         assert {"rows", "schema_version", "columns", "control_totals"} <= {
             f.name for f in contract.fields
         }
