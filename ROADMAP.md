@@ -114,6 +114,7 @@ Unscheduled work, no milestone, by type.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [ODP-68](https://github.com/FilipeOliveira94/open-data-platform/issues/68) | Security checks | security-privacy | security | - | Hi/- | Md/- | Planned |
 | [ODP-97](https://github.com/FilipeOliveira94/open-data-platform/issues/97) | PII protection | security-privacy | security | - | Hi/- | Lg/- | Planned |
+| [ODP-155](https://github.com/FilipeOliveira94/open-data-platform/issues/155) | Bind host-published ports to loopback | security-privacy | security | - | Med/- | Sm/- | Planned |
 
 ### Visibility
 
