@@ -148,7 +148,7 @@ round() {  # round <label> <date:version>...
 defect_day() {  # 10-12 has a missing file: the lander rejects it (exit 77)
   local rc
   "${LAND[@]}" python -m open_data_platform.ingestion.bioguardia.landing \
-    land --source bioguardia_ops --export-date 2026-10-12 --export-version 1 --no-coverage \
+    land --source bioguardia_ops --export-date 2026-10-12 --export-version 1 --lookback-days 0 --no-coverage \
     > "${OUT}/land-2026-10-12-v1-ops.out" 2>&1
   rc=$?
   check "10-12 (missing file) is rejected at landing: rc=${rc}" test "${rc}" -eq 77
