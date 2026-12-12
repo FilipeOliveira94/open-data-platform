@@ -239,14 +239,22 @@ rebuild() {  # save the incremental marts, rebuild every model from Silver, comp
   compare "patrol coverage, rebuilt against incremental" \
     "SELECT * FROM ${O}.mart_bioguardia_patrol_coverage" "SELECT * FROM iceberg.odp103_check.mart_bioguardia_patrol_coverage"
   # Device-based marts: a week keeps the zone a device had when it was built
-  # (Filipe, 2026-12-11). Rows may differ only in zone-weeks of a device whose
-  # zone changed since 10-01 (Iceberg time travel on Silver devices).
-  local first
-  first="$(q "SELECT snapshot_id FROM ${S}.\"bioguardia_ops__devices\$snapshots\" ORDER BY committed_at LIMIT 1")"
-  q "CREATE OR REPLACE TABLE iceberg.odp103_check.moved AS SELECT n.device_id, o.zone_id AS old_zone, n.zone_id AS new_zone FROM ${S}.bioguardia_ops__devices n JOIN ${S}.bioguardia_ops__devices FOR VERSION AS OF ${first} o ON o.device_id = n.device_id WHERE o.zone_id <> n.zone_id" > /dev/null
-  log "  devices whose zone changed since the first drop: $(q "SELECT count(*) FROM iceberg.odp103_check.moved")"
+  # (Filipe, 2026-12-11). Rows may differ only in zone-weeks of a device that
+  # had more than one zone in any Silver devices snapshot (Iceberg time travel
+  # over every snapshot: a device can move twice, and the scale-1 drop of r8
+  # reassigns zones).
+  local sid union=""
+  for sid in $(q "SELECT snapshot_id FROM ${S}.\"bioguardia_ops__devices\$snapshots\" ORDER BY committed_at"); do
+    union+="${union:+ UNION ALL }SELECT device_id, zone_id FROM ${S}.bioguardia_ops__devices FOR VERSION AS OF ${sid}"
+  done
+  q "CREATE OR REPLACE TABLE iceberg.odp103_check.moved AS WITH z AS (SELECT DISTINCT device_id, zone_id FROM (${union}) h) SELECT device_id, zone_id FROM z WHERE device_id IN (SELECT device_id FROM z GROUP BY 1 HAVING count(*) > 1)" > /dev/null
+  log "  devices with more than one zone across the devices snapshots: $(q "SELECT count(DISTINCT device_id) FROM iceberg.odp103_check.moved")"
+  # Shannon is compared at the 9 decimals the model rounds to.
+  local cols
   for name in mart_bioguardia_species_activity mart_bioguardia_camera_effort mart_bioguardia_camera_occupancy mart_bioguardia_zone_diversity; do
-    diff="$(q "WITH d AS ((SELECT * FROM ${B}.${name} EXCEPT ALL SELECT * FROM iceberg.odp103_check.${name}) UNION ALL (SELECT * FROM iceberg.odp103_check.${name} EXCEPT ALL SELECT * FROM ${B}.${name})), touched AS (SELECT DISTINCT z AS zone_id, cast(date_trunc('week', a._event_day) AS date) AS week_start FROM (SELECT device_id, _event_day FROM ${S}.bioguardia_ops__acoustic_detections UNION ALL SELECT device_id, _event_day FROM ${S}.bioguardia_ops__camera_trap_images) a JOIN iceberg.odp103_check.moved m ON m.device_id = a.device_id CROSS JOIN unnest(ARRAY[m.old_zone, m.new_zone]) u (z)) SELECT count(*), count_if(NOT EXISTS (SELECT 1 FROM touched t WHERE t.zone_id = d.zone_id AND t.week_start = d.week_start)) FROM d")"
+    cols="*"
+    [[ "${name}" == mart_bioguardia_zone_diversity ]] && cols="zone_id, week_start, method, species_richness, detection_count, round(shannon_index, 9) AS shannon_index, days_landed"
+    diff="$(q "WITH r AS (SELECT ${cols} FROM ${B}.${name}), i AS (SELECT ${cols} FROM iceberg.odp103_check.${name}), d AS ((SELECT * FROM r EXCEPT ALL SELECT * FROM i) UNION ALL (SELECT * FROM i EXCEPT ALL SELECT * FROM r)), touched AS (SELECT DISTINCT m.zone_id, cast(date_trunc('week', a._event_day) AS date) AS week_start FROM (SELECT device_id, _event_day FROM ${S}.bioguardia_ops__acoustic_detections UNION ALL SELECT device_id, _event_day FROM ${S}.bioguardia_ops__camera_trap_images) a JOIN iceberg.odp103_check.moved m ON m.device_id = a.device_id) SELECT count(*), count_if(NOT EXISTS (SELECT 1 FROM touched t WHERE t.zone_id = d.zone_id AND t.week_start = d.week_start)) FROM d")"
     check "r9: ${name} rebuilt differs only in zone-weeks of moved devices (differing rows, outside them): ${diff}" \
       test "${diff##*$'\t'}" = 0
   done

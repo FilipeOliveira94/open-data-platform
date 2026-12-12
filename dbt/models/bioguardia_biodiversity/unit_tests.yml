@@ -75,7 +75,7 @@ unit_tests:
     - {source_id: bioguardia_finance, export_date: "2026-09-30", drop_landed: true}
   expect:
     rows:
-    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_richness: 2, detection_count: 4, shannon_index: 0.6931471805599453, days_landed: 3}
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_richness: 2, detection_count: 4, shannon_index: 0.693147181, days_landed: 3}
     - {zone_id: z1, week_start: "2026-09-28", method: camera_trap, species_richness: 1, detection_count: 4, shannon_index: 0.0, days_landed: 3}
 
 - name: mart_bioguardia_camera_effort_counts_camera_days_without_people

@@ -20,7 +20,7 @@ BioGuardia Gold answers the agency's use cases from reconciled data.
 
 ## Reports
 
-None yet.
+- 2026-12-12 (ODP-103, live check `scripts/odp_103_gold_check.sh` on fresh volumes): rounds r1 to r7 at scale 0.1 (first build, a run into the next week, a late v2 of 10-01, a run with nothing new plus a forced build, six days at once, a day rejected at landing, a dbt build killed during the species `MERGE` then run again) and r8 at scale 1 (10-15) all passed: 80 checks, 0 failed. Each round compares every mart with a reference over Silver, checks that nothing is left pending, and runs the dbt reconciliation tests. In r7 the killed build committed nothing to species activity, the marks stayed pending, and the retry passed. Incremental dbt build: 13 to 29 s at scale 0.1, 32 s at scale 1 (Bronze 361 s, Silver 641 s). The full rebuild of every BioGuardia model from Silver took 46 s and matched the incremental marts, except effort and occupancy inside the zone-weeks of the 3,378 devices that changed zone across the 6 device snapshots, which the incremental marts keep at their build-time zone by design. Silver holds 416,506 acoustic `human_voice` detections and 26,888 camera images with `is_human`; none reach Gold.
 
 ## User feedback
 

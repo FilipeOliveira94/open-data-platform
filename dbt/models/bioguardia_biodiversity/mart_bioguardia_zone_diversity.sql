@@ -48,7 +48,10 @@ select
   t.method,
   t.species_richness,
   t.detection_count,
-  0.0 - sum(s.share * ln(s.share)) as shannon_index,
+  -- Rounded to 9 decimals: the sum's float order differs between builds
+  -- (up to 1e-13), and an unrounded value would differ between an
+  -- incremental week and a rebuild, and make every re-apply update the row.
+  round(0.0 - sum(s.share * ln(s.share)), 9) as shannon_index,
   coalesce(max(l.days_landed), 0) as days_landed
 from totals as t
 inner join shares as s
