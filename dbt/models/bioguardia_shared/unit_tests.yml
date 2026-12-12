@@ -46,6 +46,12 @@ unit_tests:
   - input: ref('dim_bioguardia_species')
     rows:
     - {species_id: sp1}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {export_date: "2026-10-01", export_version: 1}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {export_date: "2026-10-01", export_version: 1}
   expect:
     rows:
     - {issue_class: contract_violation, reason: orphan_fk, source_dataset: bioguardia_ops.zones, business_key: '{"zone_id":"z9"}', field: reserve_id, silver_action: flagged}

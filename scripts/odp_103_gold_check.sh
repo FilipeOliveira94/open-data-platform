@@ -25,7 +25,7 @@
 # totals for the device-based marts, exact for export days and patrol
 # coverage), diversity against species activity, nothing left pending, the
 # dbt reconciliation tests of the BioGuardia models (the boundary and column
-# tests run inside dbt-build). The dbt unit tests run once, after r7. Output
+# tests run inside dbt-build). The dbt unit tests run after r1 and r7. Output
 # is names, counts and durations, never row values.
 # Logs go to .local/odp-103/.
 set -u
@@ -256,6 +256,7 @@ rebuild() {  # save the incremental marts, rebuild every model from Silver, comp
 rounds() {
   SCENARIO=rounds
   round r1 2026-10-01:1
+  check "r1: dbt unit tests of the BioGuardia models pass" dbt_bg r1 unit
   round r2 2026-10-02:1 2026-10-03:1 2026-10-04:1 2026-10-05:1
   round r3 2026-10-01:2
   noop_round

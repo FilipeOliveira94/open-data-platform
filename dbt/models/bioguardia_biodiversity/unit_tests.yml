@@ -145,9 +145,10 @@ unit_tests:
     A BioGuardia acoustic quarantine finding is kept with silver_action
     flagged (the row stays in Gold); a patrol finding belongs to the
     operations schema. A species-activity row under zone unknown is one
-    device_unknown finding. Version 2 of 10-01 supersedes version 1 in
-    Silver, so the version-1 finding (d8) is dropped; 10-02 has only a
-    version 1, which stays in force.
+    device_unknown finding. The Silver manifest names the version in force:
+    10-01 is at version 2, so its version-1 finding (d8) is dropped; 10-03
+    is at version 2 with no version-2 sidecar (delivered clean), so its
+    version-1 finding (d6) is dropped too; 10-02 is at version 1 (d7 stays).
   model: fct_bioguardia_biodiversity_quality_findings
   given:
   - input: source('gold_staging', 'quarantine_findings')
@@ -155,7 +156,16 @@ unit_tests:
     - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d8"}', record_index: 4, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v1/acoustic_detections.csv.gz.jsonl', detail: 'invalid_value at record_index=4', silver_action: flagged}
     - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d9"}', record_index: 4, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v2/acoustic_detections.csv.gz.jsonl', detail: 'invalid_value at record_index=4', silver_action: flagged}
     - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d7"}', record_index: 1, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-02/execution_id=2026-10-02-v1/acoustic_detections.csv.gz.jsonl', detail: 'invalid_value at record_index=1', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d6"}', record_index: 2, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-03/execution_id=2026-10-03-v1/acoustic_detections.csv.gz.jsonl', detail: 'invalid_value at record_index=2', silver_action: flagged}
     - {source_id: bioguardia_ops, dataset: patrols, source_dataset: bioguardia_ops.patrols, reason: orphan_fk, field_name: zone_id, business_key: '{"patrol_id":"p9"}', record_index: 1, quarantine_object_key: 'quarantine/bioguardia_ops/patrols/dt=2026-10-01/execution_id=2026-10-01-v1/patrols.csv.gz.jsonl', detail: 'orphan_fk at record_index=1', silver_action: flagged}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {export_date: "2026-10-01", export_version: 2}
+    - {export_date: "2026-10-02", export_version: 1}
+    - {export_date: "2026-10-03", export_version: 2}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {export_date: "2026-10-01", export_version: 1}
   - input: ref('mart_bioguardia_species_activity')
     rows:
     - {zone_id: unknown, week_start: "2026-09-28", method: acoustic, species_id: sp2}
