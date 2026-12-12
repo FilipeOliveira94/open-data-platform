@@ -24,6 +24,35 @@ sources:
       - name: olist_synth_cdc__orders
       - name: olist_synth_cdc__order_items
       - name: olist_synth_cdc__sellers
+      # BioGuardia daily exports (ODP-149), the tables Gold reads (ODP-103).
+      - name: bioguardia_ops__acoustic_detections
+      - name: bioguardia_ops__camera_trap_images
+      - name: bioguardia_ops__patrol_track_points
+      - name: bioguardia_ops__patrols
+      - name: bioguardia_ops__devices
+      - name: bioguardia_ops__zones
+      - name: bioguardia_ops__reserves
+      - name: bioguardia_ops__species
+      - name: bioguardia_ops__export_manifest
+      - name: bioguardia_finance__export_manifest
+
+  - name: silver_audit
+    database: iceberg
+    schema: silver_audit
+    description: >-
+      Silver write audit. changed_days lists the event days each BioGuardia
+      Silver write can change (ODP-149); incremental Gold reads it (ODP-103).
+    tables:
+      - name: changed_days
+
+  - name: gold_audit
+    database: iceberg
+    schema: gold_audit
+    description: >-
+      The applied-changes log of incremental Gold (ODP-103), created by the
+      pre-hook of gold_pending_changes and written by each model's post-hook.
+    tables:
+      - name: gold_applied_changes
 
   - name: gold_staging
     database: iceberg

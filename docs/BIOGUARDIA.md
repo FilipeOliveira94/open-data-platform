@@ -23,11 +23,12 @@ Milestone: [v0.3.0 BioGuardia batch Gold](https://github.com/FilipeOliveira94/op
 | 2 | ODP-148 | Incremental quarantine staging | - |
 | 3 | ODP-149 | Silver for the daily exports | 95, 133, 148 |
 | 3 | ODP-147 | Gold refresh per source | - |
-| 4 | ODP-103 | Gold: biodiversity, restoration, operations | 149, 147 |
+| 4 | ODP-103 | Gold: biodiversity and patrol coverage | 149, 147 |
+| 4 | ODP-157 | Gold: restoration and incidents | 103 |
 | 5 | ODP-101 | Reconciliation of export totals (R1) and fines (R3) | 149, 103 |
 | 5 | ODP-138 | Gold: deforestation alert response time | 149, 103 |
 
-ODP-95 was split at planning (Filipe, 2026-12-09): the devices contract change (ODP-146), Bronze (ODP-95) and Silver (ODP-149), with ODP-133 first so the BioGuardia Silver reuses one incremental pattern. `governed-metrics-mcp` v0.1 needs steps 1 to 4 and the interfaces ODP-139, ODP-140 and ODP-141 (below). Step 5 adds to it. ODP-101 and ODP-102 were split into a batch and a stream issue: ODP-101 kept the batch part and ODP-102 the stream part; the new issues are ODP-138 (batch) and ODP-142 (stream).
+ODP-95 was split at planning (Filipe, 2026-12-09): the devices contract change (ODP-146), Bronze (ODP-95) and Silver (ODP-149), with ODP-133 first so the BioGuardia Silver reuses one incremental pattern. `governed-metrics-mcp` v0.1 needs steps 1 to 4 and the interfaces ODP-139, ODP-140 and ODP-141 (below). Step 5 adds to it. ODP-101 and ODP-102 were split into a batch and a stream issue: ODP-101 kept the batch part and ODP-102 the stream part; the new issues are ODP-138 (batch) and ODP-142 (stream). ODP-103 was split at planning (Filipe, 2026-12-11): biodiversity and patrol coverage, with the incremental Gold pattern and the boundary test (ODP-103), then restoration and incidents (ODP-157).
 
 ### Stage 2: streaming
 

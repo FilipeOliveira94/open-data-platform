@@ -27,8 +27,42 @@ Silver remains the **Spark** writer. Gold only reads `iceberg.silver.*`.
 | `storefront_behavior` | Demo clickstream |
 | `olist_synth_operations` | olist-synth-cdc star |
 | `gold_staging` | `quarantine_findings` (MinIO JSONL staged for contract violations) |
+| `bioguardia_shared` | BioGuardia zone and species dimensions, export days (gaps), quality findings (ODP-103) |
+| `bioguardia_biodiversity` | Species activity, zone diversity, camera effort and occupancy, quality findings (ODP-103) |
+| `bioguardia_operations` | Patrol coverage, quality findings (ODP-103) |
+| `gold_audit` | `gold_pending_changes` and `gold_applied_changes`, the bookkeeping of incremental Gold (ODP-103) |
 
-Every model is a **full refresh** (`table` + `on_table_exists: replace`). Dimensions are type 1. SCD Type 2 is P4-08 only.
+Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)). Dimensions are type 1. SCD Type 2 is P4-08 only.
+
+## Incremental Gold by changed period (ODP-103)
+
+A model that reads a BioGuardia append table (19M acoustic detections, 2.3M track points and 0.6M camera images a day at scale 1) is incremental; one that reads only snapshot or change tables is a full table. The pattern is in `dbt/macros/gold_incremental.sql`, and later Gold issues reuse it:
+
+| Piece | What it does |
+| --- | --- |
+| `meta.gold_drivers` (schema.yml) | The Silver datasets whose changed days a model rebuilds, as `<source_id>.<dataset>` |
+| `gold_audit.gold_pending_changes` | The rows of `silver_audit.changed_days` (ODP-149) each model has not applied. Built first in every build that selects an incremental model, and fixed during it, so the model, the strategy and the post-hook read one set. It declares every driver as a `depends_on` source, so ODP-147's `source:silver.<t>+` selection always builds it (`tests/unit/lakehouse/test_gold_incremental.py`) |
+| `gold_day_predicate('<day column>')` | The Silver filter: the literal days of the changed periods (`gold_grain` `day` or `week`, Monday start), so Trino reads only those `_event_day` partitions. Every row with a day on a first build, a full refresh, or a pending row with `scope = 'table'` (a Silver rebuild). A row whose `_event_day` is NULL (its event time did not parse, ODP-158) belongs to no period: no mart counts it, and the domain's findings model reports it as `event_time_unparsed` |
+| `gold_period_predicate('<period column>')` | The same set as periods, for a model that reads a Gold parent |
+| Strategy `replace_periods` | One `MERGE` per model: inserts new keys, updates rows whose values changed, deletes the target rows of the changed periods that the new result lacks. One Iceberg commit, so a reader sees the old or the new period. With nothing pending it runs no statement on the table. dbt-trino's `delete+insert` and `microbatch` are two statements |
+| `gold_record_applied()` post-hook | Logs the applied rows in `gold_audit.gold_applied_changes`, keyed by the whole `changed_days` row, so a Silver retry under the same run label with another day stays pending |
+
+Re-running: with nothing pending a model changes nothing; a failure before the `MERGE` commits leaves the rows pending; a failure after it and before the log re-applies the same periods next time, from the same Silver, with the same rows. Dropping a table rebuilds it whole. A column change needs a full refresh (`on_schema_change: fail`). Gold incremental tables are partitioned by their period column. A model whose period is keyed on another table's day (an alert whose linked incident changed) gives its own affected-periods query; none does yet.
+
+Limits: `changed_days` and the applied log grow by a few rows per drop and model (metadata). An incremental BioGuardia week keeps the zone each device had in Silver when the week was built; a full rebuild restates history with the current zones (Filipe, 2026-12-11), until ODP-96 adds the as-of zone. `MERGE` writes delete files in Gold; compaction is ODP-60.
+
+## BioGuardia Gold boundary (ODP-103)
+
+Gold holds aggregates and events, never a person's data ([`docs/BIOGUARDIA.md`](../BIOGUARDIA.md)). The forbidden column names and patterns are one dbt var, `bioguardia_gold_boundary` in `dbt/dbt_project.yml`, which names every `classification: pii` field of the BioGuardia contracts plus person ids, track keys, free text and image fields.
+
+- CI: `tests/unit/lakehouse/test_bioguardia_gold_boundary.py` finds every model under `dbt/models/bioguardia_*/` and fails when one declares a forbidden column, lacks `column_types` with `exact: true` or the `gold_boundary` test, or when the var misses a contract `pii` field. Positive controls plant each kind of column. `open_data_platform.lakehouse.gold_boundary` holds the logic for later checks (ODP-140's semantic models).
+- Live: `gold_boundary` fails on a forbidden column of the built table (`information_schema`), and `column_types` with `exact: true` fails on a column the YAML does not declare. dbt model contracts were not used: dbt-trino 1.11 enforces them as `CREATE TABLE` then `INSERT`, two commits with an empty table between.
+- Rows: `human_voice` segments and camera images with people (`is_human`) never enter a mart; the unit tests plant both.
+- A new BioGuardia Gold model goes in a `bioguardia_*` folder with the two tests; the CI test needs no change.
+
+Quarantined rows follow the other sources: `quarantine_flag` keeps them in Silver with `_quarantined = true`, the marts count them, and each BioGuardia Gold schema has a `fct_*_quality_findings` model with the contract violations (`silver_action` `flagged`) and its business anomalies: `device_unknown`, `patrol_unknown`, `export_date_missing`, `zone_without_reserve` and `event_time_unparsed`. An `event_time_unparsed` finding is keyed by the Bronze object and row index, never by the source key, because a track point's key is `patrol_id` and `seq`.
+
+Reconciliation: every Gold model has a test under `dbt/tests/reconciliation/<schema>/` (tag `reconciliation`). The device-based marts reconcile zone-free totals against Silver (detections, individuals, images, camera-days), patrol coverage reconciles fixes and patrol-hours, export days reconcile against both manifests, and `gold_pending_changes` checks that no changed day of a driver is left unapplied after a build.
 
 One ephemeral helper (`int_order_primary_payment`) supports marketplace marts and is not a Gold table.
 

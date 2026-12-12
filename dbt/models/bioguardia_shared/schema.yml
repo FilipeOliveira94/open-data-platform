@@ -1,0 +1,125 @@
+version: 2
+# BioGuardia Gold (ODP-103). Every model here carries column_types with
+# exact: true and gold_boundary (tests/unit/lakehouse/
+# test_bioguardia_gold_boundary.py).
+models:
+- name: dim_bioguardia_zones
+  description: One monitoring zone with its reserve, current state (Type 1).
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          zone_id: varchar
+          zone_code: varchar
+          zone_type: varchar
+          area_ha: decimal
+          elevation_m: bigint
+          fire_risk_class: varchar
+          reserve_id: varchar
+          reserve_name: varchar
+          reserve_category: varchar
+          uf: varchar
+          reserve_municipality_code: bigint
+          reserve_municipality_name: varchar
+          protection_tier: bigint
+  - gold_boundary
+  columns:
+  - name: zone_id
+    data_tests:
+    - not_null
+    - unique
+- name: dim_bioguardia_species
+  description: One species of the agency's generated reference list, current state.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          species_id: varchar
+          scientific_name: varchar
+          common_name_pt: varchar
+          family: varchar
+          taxon_group: varchar
+          conservation_status: varchar
+          assessed_on: date
+          endemic: boolean
+          sensitive_location: boolean
+          native_tree: boolean
+          wood_density_g_cm3: decimal
+  - gold_boundary
+  columns:
+  - name: species_id
+    data_tests:
+    - not_null
+    - unique
+- name: mart_bioguardia_export_days
+  description: >-
+    One export date per source, every date from the first to the last landed
+    drop. A date whose drop failed its manifest checks has drop_landed false
+    and no version; Gold never fills it.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          source_id: varchar
+          export_date: date
+          drop_landed: boolean
+          export_version: bigint
+          tables_in_drop: bigint
+          tables_landed: bigint
+          rows_landed: bigint
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - source_id
+        - export_date
+  columns:
+  - name: source_id
+    data_tests:
+    - not_null
+    - accepted_values:
+        arguments:
+          values:
+          - bioguardia_ops
+          - bioguardia_finance
+  - name: export_date
+    data_tests:
+    - not_null
+  - name: drop_landed
+    data_tests:
+    - not_null
+- name: fct_bioguardia_shared_quality_findings
+  description: >-
+    Quality findings of the shared BioGuardia models: contract violations of
+    zones, reserves, species and the export manifests (silver_action flagged:
+    the row stays in Silver and Gold), a missing export date, a zone without
+    its reserve.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          finding_id: varchar
+          issue_class: varchar
+          reason: varchar
+          source_dataset: varchar
+          business_key: varchar
+          field: varchar
+          detail: varchar
+          silver_action: varchar
+  - gold_boundary
+  columns:
+  - name: finding_id
+    data_tests:
+    - not_null
+    - unique
+  - name: issue_class
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - contract_violation
+          - business_anomaly

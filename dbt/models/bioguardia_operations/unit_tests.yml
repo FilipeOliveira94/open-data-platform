@@ -1,0 +1,63 @@
+version: 2
+
+unit_tests:
+- name: mart_bioguardia_patrol_coverage_counts_patrols_per_local_hour
+  description: >-
+    Fixes carry a -03:00 offset; the hour is local. p1 has three fixes in
+    10:00 and one in 11:00, p2 one in 10:00: the 10:00 hour has two patrols
+    and four fixes (four fixes of 10 s are 2/3 patrol-minute). A fix of a
+    patrol missing from patrols counts under zone unknown. A fix at 01:00 UTC
+    belongs to the previous local day.
+  model: mart_bioguardia_patrol_coverage
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_pending_changes')
+    format: sql
+    rows: select cast(null as varchar) as model_name where false
+  - input: source('silver', 'bioguardia_ops__patrol_track_points')
+    rows:
+    - {patrol_id: p1, seq: 0, _event_day: "2026-10-01", recorded_at: "2026-10-01 10:00:05 -03:00"}
+    - {patrol_id: p1, seq: 1, _event_day: "2026-10-01", recorded_at: "2026-10-01 10:00:15 -03:00"}
+    - {patrol_id: p1, seq: 2, _event_day: "2026-10-01", recorded_at: "2026-10-01 10:59:55 -03:00"}
+    - {patrol_id: p1, seq: 3, _event_day: "2026-10-01", recorded_at: "2026-10-01 11:00:05 -03:00"}
+    - {patrol_id: p1, seq: 9, _event_day: null, recorded_at: null}
+    - {patrol_id: p2, seq: 0, _event_day: "2026-10-01", recorded_at: "2026-10-01 10:30:00 -03:00"}
+    - {patrol_id: p3, seq: 0, _event_day: "2026-10-01", recorded_at: "2026-10-01 10:10:00 -03:00"}
+    - {patrol_id: p2, seq: 1, _event_day: "2026-09-30", recorded_at: "2026-10-01 01:00:00 UTC"}
+  - input: source('silver', 'bioguardia_ops__patrols')
+    rows:
+    - {patrol_id: p1, zone_id: z1}
+    - {patrol_id: p2, zone_id: z1}
+  expect:
+    rows:
+    - {zone_id: z1, hour_start: "2026-10-01 10:00:00", event_day: "2026-10-01", patrol_count: 2, fix_count: 4, patrol_minutes: 0.6666666666666666}
+    - {zone_id: z1, hour_start: "2026-10-01 11:00:00", event_day: "2026-10-01", patrol_count: 1, fix_count: 1, patrol_minutes: 0.16666666666666666}
+    - {zone_id: unknown, hour_start: "2026-10-01 10:00:00", event_day: "2026-10-01", patrol_count: 1, fix_count: 1, patrol_minutes: 0.16666666666666666}
+    - {zone_id: z1, hour_start: "2026-09-30 22:00:00", event_day: "2026-09-30", patrol_count: 1, fix_count: 1, patrol_minutes: 0.16666666666666666}
+
+- name: fct_bioguardia_operations_quality_findings_contract_and_unknown_patrol
+  description: >-
+    A track-point quarantine finding is kept (flagged); an acoustic finding
+    belongs to the biodiversity schema. A coverage hour under zone unknown is
+    one patrol_unknown finding.
+  model: fct_bioguardia_operations_quality_findings
+  given:
+  - input: source('gold_staging', 'quarantine_findings')
+    rows:
+    - {source_id: bioguardia_ops, dataset: patrol_track_points, source_dataset: bioguardia_ops.patrol_track_points, reason: invalid_value, field_name: lat, business_key: '{"patrol_id":"p9","seq":4}', record_index: 4, detail: 'invalid_value at record_index=4', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d9"}', record_index: 1, detail: 'invalid_value at record_index=1', silver_action: flagged}
+  - input: ref('mart_bioguardia_patrol_coverage')
+    rows:
+    - {zone_id: unknown, hour_start: "2026-10-01 10:00:00"}
+    - {zone_id: z1, hour_start: "2026-10-01 10:00:00"}
+  - input: source('silver', 'bioguardia_ops__patrol_track_points')
+    rows:
+    - {raw_object_key: "bioguardia_ops/patrol_track_points/dt=2026-10-01/part-0.jsonl.gz", record_index: 7, _event_day: null}
+    - {raw_object_key: "bioguardia_ops/patrol_track_points/dt=2026-10-01/part-0.jsonl.gz", record_index: 8, _event_day: "2026-10-01"}
+  expect:
+    rows:
+    - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.patrol_track_points, business_key: '{"patrol_id":"p9","seq":4}', field: lat, silver_action: flagged}
+    - {issue_class: business_anomaly, reason: patrol_unknown, source_dataset: bioguardia_ops.patrol_track_points, business_key: '2026-10-01 10:00:00.000000', field: patrol_id, silver_action: null}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.patrol_track_points, business_key: 'bioguardia_ops/patrol_track_points/dt=2026-10-01/part-0.jsonl.gz#7', field: recorded_at, silver_action: null}

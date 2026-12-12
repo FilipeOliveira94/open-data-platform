@@ -1,0 +1,67 @@
+{{ gold_table_config('bioguardia_biodiversity', 'fct_bioguardia_biodiversity_quality_findings') }}
+
+-- Quality findings of the BioGuardia biodiversity marts (ODP-103): contract
+-- violations staged from the quarantine sidecars (flagged rows stay in Silver
+-- and in Gold) and business anomalies read from the marts.
+with contract_violations as (
+  select
+    {{ finding_id("array[source_dataset, reason, coalesce(field_name, ''), business_key, cast(record_index as varchar), 'contract_violation']") }} as finding_id,
+    'contract_violation' as issue_class,
+    reason,
+    source_dataset,
+    business_key,
+    field_name as field,
+    detail,
+    silver_action
+  from {{ source('gold_staging', 'quarantine_findings') }}
+  where source_id = 'bioguardia_ops'
+    and dataset in ('acoustic_detections', 'camera_trap_images', 'devices')
+),
+
+business as (
+  select
+    {{ finding_id("array['bioguardia_biodiversity', 'device_unknown', method, cast(week_start as varchar), species_id]") }} as finding_id,
+    'business_anomaly' as issue_class,
+    'device_unknown' as reason,
+    case method
+      when 'acoustic' then 'bioguardia_ops.acoustic_detections'
+      else 'bioguardia_ops.camera_trap_images'
+    end as source_dataset,
+    cast(week_start as varchar) || '|' || species_id as business_key,
+    'device_id' as field,
+    'Detections of a device missing from devices, counted under zone unknown' as detail,
+    cast(null as varchar) as silver_action
+  from {{ ref('mart_bioguardia_species_activity') }}
+  where zone_id = 'unknown'
+),
+
+-- A detection or image whose event time did not parse has no day, so no
+-- mart counts it. The key is the Bronze file and row.
+unparsed_rows as (
+  select 'bioguardia_ops.acoustic_detections' as source_dataset, 'detected_at' as field, raw_object_key, record_index
+  from {{ source('silver', 'bioguardia_ops__acoustic_detections') }}
+  where _event_day is null
+  union all
+  select 'bioguardia_ops.camera_trap_images', 'captured_at', raw_object_key, record_index
+  from {{ source('silver', 'bioguardia_ops__camera_trap_images') }}
+  where _event_day is null
+),
+
+unparsed as (
+  select
+    {{ finding_id("array['bioguardia_biodiversity', 'event_time_unparsed', raw_object_key, cast(record_index as varchar)]") }} as finding_id,
+    'business_anomaly' as issue_class,
+    'event_time_unparsed' as reason,
+    source_dataset,
+    raw_object_key || '#' || cast(record_index as varchar) as business_key,
+    field,
+    'Row whose event time did not parse, left out of the biodiversity marts' as detail,
+    cast(null as varchar) as silver_action
+  from unparsed_rows
+)
+
+select * from contract_violations
+union all
+select * from business
+union all
+select * from unparsed

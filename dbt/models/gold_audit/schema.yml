@@ -1,0 +1,30 @@
+version: 2
+models:
+- name: gold_pending_changes
+  description: >-
+    Changed Silver event days (silver_audit.changed_days) each incremental
+    Gold model has not applied yet (ODP-103). Rebuilt at the start of a build
+    and fixed during it. gold_audit.gold_applied_changes, written by each
+    model's post-hook, is the log it subtracts.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          model_name: varchar
+          run_label: varchar
+          source_id: varchar
+          dataset: varchar
+          scope: varchar
+          event_day: date
+  columns:
+  - name: model_name
+    data_tests:
+    - not_null
+  - name: scope
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - day
+          - table

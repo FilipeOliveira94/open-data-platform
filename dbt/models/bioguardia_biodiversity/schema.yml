@@ -1,0 +1,211 @@
+version: 2
+# BioGuardia Gold (ODP-103). Incremental models list their driver datasets in
+# meta.gold_drivers (macros/gold_incremental.sql); every model carries
+# column_types with exact: true and gold_boundary.
+models:
+- name: mart_bioguardia_species_activity
+  description: >-
+    Species activity per zone, Monday week of the local event day, and method
+    (acoustic segments of sound_class species; camera-trap images without
+    people). Incremental by week. The zone is the device's zone when the week
+    was built.
+  config:
+    meta:
+      gold_drivers:
+      - bioguardia_ops.acoustic_detections
+      - bioguardia_ops.camera_trap_images
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          zone_id: varchar
+          week_start: date
+          method: varchar
+          species_id: varchar
+          detection_count: bigint
+          individual_count: bigint
+          device_count: bigint
+          active_days: bigint
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - zone_id
+        - week_start
+        - method
+        - species_id
+  columns:
+  - name: zone_id
+    data_tests:
+    - not_null
+  - name: week_start
+    data_tests:
+    - not_null
+  - name: species_id
+    data_tests:
+    - not_null
+  - name: method
+    data_tests:
+    - not_null
+    - accepted_values:
+        arguments:
+          values:
+          - acoustic
+          - camera_trap
+  - name: detection_count
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 1
+- name: mart_bioguardia_zone_diversity
+  description: >-
+    Species richness and Shannon index per zone, week and method, from
+    mart_bioguardia_species_activity. days_landed counts the ops drops landed
+    in the week. Incremental by week.
+  config:
+    meta:
+      gold_drivers:
+      - bioguardia_ops.acoustic_detections
+      - bioguardia_ops.camera_trap_images
+      - bioguardia_ops.export_manifest
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          zone_id: varchar
+          week_start: date
+          method: varchar
+          species_richness: bigint
+          detection_count: bigint
+          shannon_index: double
+          days_landed: bigint
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - zone_id
+        - week_start
+        - method
+  columns:
+  - name: zone_id
+    data_tests:
+    - not_null
+  - name: week_start
+    data_tests:
+    - not_null
+  - name: shannon_index
+    data_tests:
+    - not_null
+    - accepted_range:
+        arguments:
+          min_value: 0
+  - name: days_landed
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+          max_value: 7
+- name: mart_bioguardia_camera_effort
+  description: >-
+    Camera-trap effort per zone and week: camera-days with at least one image
+    (images with people excluded). The occupancy denominator. Incremental by
+    week.
+  config:
+    meta:
+      gold_drivers:
+      - bioguardia_ops.camera_trap_images
+      - bioguardia_ops.export_manifest
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          zone_id: varchar
+          week_start: date
+          camera_days_active: bigint
+          cameras_active: bigint
+          image_count: bigint
+          blank_image_count: bigint
+          days_landed: bigint
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - zone_id
+        - week_start
+  columns:
+  - name: zone_id
+    data_tests:
+    - not_null
+  - name: week_start
+    data_tests:
+    - not_null
+- name: mart_bioguardia_camera_occupancy
+  description: >-
+    Naive camera-trap occupancy per zone, week and species: camera-days with
+    the species over active camera-days. Incremental by week.
+  config:
+    meta:
+      gold_drivers:
+      - bioguardia_ops.camera_trap_images
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          zone_id: varchar
+          week_start: date
+          species_id: varchar
+          camera_days_detected: bigint
+          camera_days_active: bigint
+          naive_occupancy: double
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - zone_id
+        - week_start
+        - species_id
+  columns:
+  - name: zone_id
+    data_tests:
+    - not_null
+  - name: week_start
+    data_tests:
+    - not_null
+  - name: species_id
+    data_tests:
+    - not_null
+  - name: naive_occupancy
+    data_tests:
+    - not_null
+    - accepted_range:
+        arguments:
+          min_value: 0
+          max_value: 1
+- name: fct_bioguardia_biodiversity_quality_findings
+  description: >-
+    Quality findings of the biodiversity marts: contract violations of
+    acoustic_detections, camera_trap_images and devices (flagged rows stay in
+    Silver and Gold) and detections of devices missing from devices.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          finding_id: varchar
+          issue_class: varchar
+          reason: varchar
+          source_dataset: varchar
+          business_key: varchar
+          field: varchar
+          detail: varchar
+          silver_action: varchar
+  - gold_boundary
+  columns:
+  - name: finding_id
+    data_tests:
+    - not_null
+    - unique
