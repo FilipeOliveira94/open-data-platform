@@ -5,7 +5,7 @@
 -- and in Gold) and business anomalies read from the marts.
 with contract_violations as (
   select
-    {{ finding_id("array[source_dataset, reason, coalesce(field_name, ''), business_key, cast(record_index as varchar), 'contract_violation']") }} as finding_id,
+    {{ finding_id("array[source_dataset, reason, coalesce(field_name, ''), business_key, quarantine_object_key, cast(record_index as varchar), 'contract_violation']") }} as finding_id,
     'contract_violation' as issue_class,
     reason,
     source_dataset,

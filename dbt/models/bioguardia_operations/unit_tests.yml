@@ -50,10 +50,10 @@ unit_tests:
     - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d9"}', record_index: 1, detail: 'invalid_value at record_index=1', silver_action: flagged}
   - input: source('silver', 'bioguardia_ops__export_manifest')
     rows:
-    - {export_date: "2026-10-01", export_version: 1}
+    - {table: patrol_track_points, change_type: append, export_date: "2026-10-01", export_version: 1}
   - input: source('silver', 'bioguardia_finance__export_manifest')
     rows:
-    - {export_date: "2026-10-01", export_version: 1}
+    - {table: fine_payments, change_type: append, export_date: "2026-10-01", export_version: 1}
   - input: ref('mart_bioguardia_patrol_coverage')
     rows:
     - {zone_id: unknown, hour_start: "2026-10-01 10:00:00"}
