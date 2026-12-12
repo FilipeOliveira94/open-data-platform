@@ -96,6 +96,7 @@ models:
     data_tests:
     - not_null
   - name: shannon_index
+    description: Shannon index over the week's species detection counts, rounded to 9 decimals so a rebuild gives the same value as the incremental build.
     data_tests:
     - not_null
     - accepted_range:
