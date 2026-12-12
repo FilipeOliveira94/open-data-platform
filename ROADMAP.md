@@ -85,6 +85,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-90](https://github.com/FilipeOliveira94/open-data-platform/issues/90) | Failure scenarios | data-quality | planned | - | Med/- | Md/- | Planned |
 | [ODP-105](https://github.com/FilipeOliveira94/open-data-platform/issues/105) | Orchestration and outage drills | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
 | [ODP-134](https://github.com/FilipeOliveira94/open-data-platform/issues/134) | Gold marts over the CDC stream tables | cdc-streaming | planned | - | Hi/- | Md/- | Planned |
+| [ODP-160](https://github.com/FilipeOliveira94/open-data-platform/issues/160) | BioGuardia Gold: person-grain tables on ODP-97 pseudonyms | bioguardia-gold | planned | - | Hi/- | Lg/- | Planned |
 
 ### Optimizations
 
