@@ -41,11 +41,14 @@ class GuardColumn:
     """One guard column, compared after an optional ``CAST``.
 
     ``nulls_low``: a NULL is lower than any value, and two NULLs are equal.
+    ``ascending``: the lower value wins, as in a survivor order that keeps
+    the first row (ODP-149: the first export date, the first record).
     """
 
     name: str
     cast: str | None = None
     nulls_low: bool = False
+    ascending: bool = False
 
 
 def render_guarded_merge_sql(
@@ -136,9 +139,10 @@ def _equal(column: GuardColumn, source: str, target: str) -> str:
 
 def _greater(column: GuardColumn, source: str, target: str) -> str:
     left, right = _ref(column, source), _ref(column, target)
+    operator = "<" if column.ascending else ">"
     if not column.nulls_low:
-        return f"{left} > {right}"
-    return f"({left} > {right} OR ({left} IS NOT NULL AND {right} IS NULL))"
+        return f"{left} {operator} {right}"
+    return f"({left} {operator} {right} OR ({left} IS NOT NULL AND {right} IS NULL))"
 
 
 def _table(value: str) -> str:

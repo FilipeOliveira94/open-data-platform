@@ -75,6 +75,10 @@ ICEBERG_TYPES: dict[str, str] = {
     "date": "DATE",
 }
 
+# Spark datetime pattern of ``TimestampStyle.OFFSET_REQUIRED``: up to six
+# fraction digits, then a required offset (``XXX`` also takes ``Z``).
+OFFSET_TIMESTAMP_PATTERN = "yyyy-MM-dd'T'HH:mm:ss[.SSSSSS]XXX"
+
 DEFAULT_ORDER: tuple[str, ...] = (
     "_ingestion_ts",
     "execution_id",
@@ -92,6 +96,9 @@ class TimestampStyle(Enum):
 
     OLIST_CSV = "olist_csv"
     ISO = "iso"
+    # ODP-149: ISO-8601 with an explicit offset or ``Z``. A value without an
+    # offset is NULL (and counted), never read as UTC or as local time.
+    OFFSET_REQUIRED = "offset_required"
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +129,20 @@ class JsonExpansion:
 
 
 @dataclass(frozen=True, slots=True)
+class DropRules:
+    """Silver rules of a table that lands as daily export drops (ODP-149).
+
+    ``event_column`` gives ``_event_day``, the agency's local business day of
+    the event (append and change tables; ``None`` for a snapshot). Append
+    tables are partitioned by it. ``tombstones`` applies the source's
+    ``deleted_records`` to this change table.
+    """
+
+    event_column: str | None = None
+    tombstones: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class DedupPolicy:
     """Survivor rules for one Silver dataset.
 
@@ -134,7 +155,8 @@ class DedupPolicy:
     makes the scheduled refresh merge the Bronze objects Silver has not
     applied yet (ODP-133); a rebuild still replaces the table.
     ``table_properties`` are Iceberg table properties set when the table is
-    created or replaced, such as ``write.merge.mode``.
+    created or replaced, such as ``write.merge.mode``. ``drop`` marks a
+    table of an export-drop source: ``silver.drops`` renders it (ODP-149).
     """
 
     partition_keys: tuple[str, ...] | None = None
@@ -144,6 +166,7 @@ class DedupPolicy:
     json_expansions: tuple[JsonExpansion, ...] = ()
     write_mode: WriteMode = SILVER_WRITE_MODE
     table_properties: tuple[tuple[str, str], ...] = ()
+    drop: DropRules | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,9 +176,22 @@ class SilverBatch:
     ``object_keys`` are raw object keys of the dataset, as the promotion
     registry holds them. The merge reads only their rows, in their ``dt``
     partitions.
+
+    Drop tables (ODP-149) always get a batch. ``replace`` rebuilds the table
+    from ``object_keys`` (every execution still in force; a snapshot's
+    latest). ``superseded_keys`` are applied objects whose execution a
+    version in ``object_keys`` supersedes: their rows leave Silver.
+    ``in_force_executions`` (change tables, superseding batch only) are
+    every execution still in force, where a key that version 2 dropped
+    finds its row. ``previous_key`` is the snapshot execution applied
+    before, for the volume guard.
     """
 
     object_keys: tuple[str, ...]
+    replace: bool = False
+    superseded_keys: tuple[str, ...] = ()
+    in_force_executions: tuple[str, ...] = ()
+    previous_key: str | None = None
 
 
 def require_bucket_name(bucket: str) -> str:
@@ -296,6 +332,8 @@ def dataset_sql_name(contract: DataContract) -> str:
 
 def timestamp_sql(expr: str, style: TimestampStyle) -> str:
     """Cast a Spark SQL expression to TIMESTAMP using the given style."""
+    if style is TimestampStyle.OFFSET_REQUIRED:
+        return f'TRY_TO_TIMESTAMP({expr}, "{OFFSET_TIMESTAMP_PATTERN}")'
     if style is TimestampStyle.OLIST_CSV:
         return (
             "COALESCE("
@@ -392,6 +430,17 @@ def render_silver_sql(
         require_mode(policy.write_mode, SILVER_WRITE_MODES, context=context)
     except WriteModeError as exc:
         raise SilverError(str(exc)) from exc
+    if policy.drop is not None:
+        from open_data_platform.lakehouse.silver.drops import render_drop_sql
+
+        return render_drop_sql(
+            contract,
+            warehouse_bucket,
+            policy,
+            run_label=run_label,
+            allow_volume_drop=allow_volume_drop,
+            batch=batch,
+        )
     if policy.write_mode is WriteMode.INCREMENTAL_MERGE:
         _require_mergeable(contract, policy, context)
     elif batch is not None:

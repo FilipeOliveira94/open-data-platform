@@ -453,7 +453,7 @@ The coverage report reads the BioGuardia sources with `make coverage-report SOUR
 
 ## BioGuardia Bronze (ODP-95)
 
-The `bronze` step of `transform_lakehouse` promotes landed BioGuardia drops into 25 Bronze tables per refresh run: the 23 tables and one `export_manifest` table per source. The code is `open_data_platform.lakehouse.bronze_drops`, called from `promote_bronze` for every contract of `DROP_SOURCES` (`contracts/model.py`). Silver, quarantine staging, reconciliation and dbt skip these sources while they are in `BRONZE_ONLY_SOURCES`; their Silver is ODP-149.
+The `bronze` step of `transform_lakehouse` promotes landed BioGuardia drops into 25 Bronze tables per refresh run: the 23 tables and one `export_manifest` table per source. The code is `open_data_platform.lakehouse.bronze_drops`, called from `promote_bronze` for every contract of `DROP_SOURCES` (`contracts/model.py`). Their Silver is ODP-149 ([BioGuardia drops](silver-layer.md#bioguardia-drops-odp-149)): the `silver` step merges each drop once it is whole in Bronze, and quarantine staging stages their sidecars like any other source's. No Gold model reads them yet, so `dbt-build` clears their Gold marks without building.
 
 A drop table file holds up to 19M records, which the P3-13 path (every object parsed in Python memory, then staged as JSONL) cannot carry. Here Python reads only small objects: the listing of the source's `export_manifest` prefix, each new drop's manifest and markers, the first line of each CSV file and the quarantine sidecars. Spark reads the gzip files from `s3a://` itself.
 

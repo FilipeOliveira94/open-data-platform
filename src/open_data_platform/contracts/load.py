@@ -13,7 +13,6 @@ from typing import Any
 import yaml
 
 from open_data_platform.contracts.model import (
-    BRONZE_ONLY_SOURCES,
     CLASSIFICATIONS,
     COMPRESSIONS,
     FIELD_TYPES,
@@ -127,14 +126,9 @@ def load_lakehouse_contracts(
 ) -> tuple[DataContract, ...]:
     """The contracts that Silver, quarantine staging and reconciliation cover.
 
-    Contracts of ``BRONZE_ONLY_SOURCES`` are left out: they reach Bronze, and
-    their Silver issue adds them here.
+    Every contract since ODP-149 brought the BioGuardia exports into Silver.
     """
-    return tuple(
-        item
-        for item in load_contracts(directory)
-        if item.source_id not in BRONZE_ONLY_SOURCES
-    )
+    return load_contracts(directory)
 
 
 def load_contract_file(path: Path) -> DataContract:

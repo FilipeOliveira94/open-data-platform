@@ -149,8 +149,11 @@ def test_silver_checks_compare_bronze_keys_and_do_not_pin_sizes() -> None:
 def test_cli_live_checks_match_every_silver_dataset() -> None:
     checks = live_checks()
     dataset_groups = [sql for _ok, sql in checks if "GROUP BY" in sql]
-    dataset_count = sum(len(policies) for policies in SOURCE_MODULES.values())
-    assert len(dataset_groups) == dataset_count
+    key_checks = [sql for _ok, sql in checks if "silver_keys" in sql]
+    policies = [p for ps in SOURCE_MODULES.values() for p in ps.values()]
+    assert len(dataset_groups) == sum(1 for p in policies if p.drop is None)
+    # A drop table's full check is one row per key (ODP-149).
+    assert len(key_checks) == sum(1 for p in policies if p.drop is not None)
     excluded = sum(
         1
         for contract in load_lakehouse_contracts()
@@ -158,7 +161,7 @@ def test_cli_live_checks_match_every_silver_dataset() -> None:
     )
     # One relation and one quality-count check per dataset, plus one
     # exclusion check per quarantine_exclude dataset (P3-07).
-    assert len(checks) == 2 * len(dataset_groups) + excluded + len(shape_checks())
+    assert len(checks) == 2 * len(policies) + excluded + len(shape_checks())
     assert all("\t" not in sql for _ok, sql in checks)
 
 

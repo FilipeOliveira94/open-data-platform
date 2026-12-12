@@ -33,6 +33,7 @@ from open_data_platform.lakehouse.quarantine_stage import (
     prepare_staging,
     render_load_sql,
     render_merge_sql,
+    silver_actions,
     staging_key,
 )
 from open_data_platform.lakehouse.quarantine_state import (
@@ -199,10 +200,16 @@ def test_plan_classifies_new_unchanged_replaced_and_removed() -> None:
     assert {item.key: item.silver_action for item in plan.to_read}[ORDERS] == "flagged"
 
 
-def test_plan_leaves_bronze_only_sidecars_out_and_unregistered() -> None:
-    plan = plan_staging(_listed((BIOGUARDIA, "e1")), {}, ACTIONS, full=False)
-    assert plan.to_read == ()
-    assert not plan.changed
+def test_bioguardia_sidecars_are_staged_with_their_silver_action() -> None:
+    # ODP-149: BioGuardia has Silver, so its findings are staged like any other.
+    actions = silver_actions()
+    assert actions[("bioguardia_ops", "devices")] == "flagged"
+    plan = plan_staging(_listed((BIOGUARDIA, "e1")), {}, actions, full=False)
+    assert [(item.key, item.silver_action) for item in plan.to_read] == [
+        (BIOGUARDIA, "flagged")
+    ]
+    with pytest.raises(QuarantineStageError, match="bioguardia_ops.devices"):
+        plan_staging(_listed((BIOGUARDIA, "e1")), {}, ACTIONS, full=False)
 
 
 def test_a_sidecar_without_policy_fails_even_when_the_rest_is_unchanged() -> None:
@@ -216,10 +223,11 @@ def test_a_sidecar_without_policy_fails_even_when_the_rest_is_unchanged() -> Non
 
 def test_full_plan_reads_every_eligible_sidecar_and_keeps_nothing() -> None:
     registered = {ORDERS: _staged(ORDERS, "e1", "excluded", 1)}
+    actions = {**ACTIONS, ("bioguardia_ops", "devices"): "flagged"}
     plan = plan_staging(
-        _listed((ORDERS, "e1"), (BIOGUARDIA, "e2")), registered, ACTIONS, full=True
+        _listed((ORDERS, "e1"), (BIOGUARDIA, "e2")), registered, actions, full=True
     )
-    assert [item.key for item in plan.to_read] == [ORDERS]
+    assert sorted(item.key for item in plan.to_read) == sorted([ORDERS, BIOGUARDIA])
     assert plan.kept_findings == 0
     assert plan.removed == ()
 

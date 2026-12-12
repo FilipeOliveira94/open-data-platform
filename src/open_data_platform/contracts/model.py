@@ -39,12 +39,6 @@ COMPRESSIONS: frozenset[str] = frozenset({"gzip"})
 # execution with Spark straight from the gzip files and keeps it as its own
 # ``(dt, execution_id)`` partition (ODP-95).
 DROP_SOURCES: frozenset[str] = frozenset({"bioguardia_ops", "bioguardia_finance"})
-# Sources that reach Bronze only: Silver, quarantine staging and the Silver
-# reconciliation checks skip them until their Silver issue (BioGuardia:
-# ODP-149) removes them from this set.
-BRONZE_ONLY_SOURCES: frozenset[str] = frozenset(
-    {"bioguardia_ops", "bioguardia_finance"}
-)
 PROVENANCE_SYSTEMS: frozenset[str] = frozenset(
     {"kaggle", "dummyjson", "postgres", "ibge", "generator"}
 )

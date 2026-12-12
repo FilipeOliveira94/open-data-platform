@@ -39,12 +39,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from open_data_platform.contracts.model import DataContract
     from open_data_platform.lakehouse.promotion_registry import (
         OpenCheck,
         PromotionRegistry,
     )
     from open_data_platform.lakehouse.quarantine_stage import StageIO
     from open_data_platform.lakehouse.run_log import RunLog
+    from open_data_platform.lakehouse.silver.common import DedupPolicy
     from open_data_platform.lakehouse.spark_metrics import SparkMetrics
 
 DEFAULT_SPARK_DIR = "/opt/odp/spark"
@@ -559,6 +561,10 @@ def _silver_checks(
         snapshot = int(current) if current.isdecimal() else None
         snapshots[dataset] = snapshot
         check = open_checks[dataset]
+        if policy.drop is not None:
+            return _drop_checks(
+                contract, policy, check, registry, full=check.scope != SCOPE_BATCH
+            )
         baseline = check.baseline_snapshot_id
         if (
             check.scope == SCOPE_BATCH
@@ -585,6 +591,60 @@ def _silver_checks(
     return _record_checks(
         SILVER, open_checks, checks_for, work.name, env, registry, snapshots
     )
+
+
+def _drop_checks(
+    contract: DataContract,
+    policy: DedupPolicy,
+    check: OpenCheck,
+    registry: PromotionRegistry,
+    *,
+    full: bool,
+) -> Sequence[tuple[str, str]]:
+    """Checks of a drop table (ODP-149): its objects in force since the mark.
+
+    A full check reads every applied object in force, and an append table
+    also checks the whole table for one row per key.
+    """
+    from open_data_platform.lakehouse.drop_checks import (
+        drop_batch_checks,
+        full_key_check,
+    )
+    from open_data_platform.lakehouse.silver.drop_plan import (
+        latest_in_force,
+        objects_in_force,
+    )
+    from open_data_platform.lakehouse.silver.drops import (
+        APPEND,
+        MANIFEST_DATASET,
+        object_execution,
+    )
+
+    identity = (contract.source_id, contract.dataset)
+    manifest = registry.promoted(contract.source_id, MANIFEST_DATASET)
+    applied = registry.applied(*identity)
+    batch = applied if full else registry.unchecked_applied(*identity, check.marked_at)
+    objects = objects_in_force(contract, batch, manifest)
+    latest = latest_in_force(contract, applied, manifest)
+    print(
+        f"silver check {identity[0]}.{identity[1]}: drop table, "
+        f"{'full' if full else 'batch'} of {len(objects)} objects in force",
+        flush=True,
+    )
+    executions = sorted(
+        {
+            object_execution(contract, key)[1]
+            for key in objects_in_force(contract, applied, manifest)
+        }
+    )
+    checks = tuple(
+        drop_batch_checks(
+            contract, policy, objects, latest_key=latest, in_force=executions
+        )
+    )
+    if full and contract.update_pattern == APPEND:
+        checks += (("ok", full_key_check(contract, policy)),)
+    return checks
 
 
 def _record_checks(

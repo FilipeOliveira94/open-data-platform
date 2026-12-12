@@ -109,9 +109,22 @@ def bronze_count_checks(
 def silver_live_checks(
     entries: Sequence[tuple[DataContract, DedupPolicy]],
 ) -> tuple[tuple[str, str], ...]:
-    """Relational Silver checks plus shape rules. Expected value is ``ok``."""
+    """Relational Silver checks plus shape rules. Expected value is ``ok``.
+
+    A drop table (ODP-149) is not a function of all its Bronze rows, since
+    superseded executions and tombstones leave Silver; without the registry
+    its full check is one row per key (``drop_checks.full_key_check``).
+    """
+    from open_data_platform.lakehouse.drop_checks import full_key_check
+
     relational = tuple(
-        ("ok", silver_relation_sql(contract, policy)) for contract, policy in entries
+        (
+            "ok",
+            full_key_check(contract, policy)
+            if policy.drop is not None
+            else silver_relation_sql(contract, policy),
+        )
+        for contract, policy in entries
     )
     quality = tuple(
         check
