@@ -28,8 +28,8 @@ unit_tests:
     rows:
     - {model_name: mart_bioguardia_species_activity, run_label: r1, source_id: bioguardia_ops, dataset: acoustic_detections, scope: day, event_day: "2026-10-01"}
     - {model_name: mart_bioguardia_species_activity, run_label: r2, source_id: bioguardia_ops, dataset: acoustic_detections, scope: table, event_day: null}
-  # The driver sources are depends_on lines only (they put Gold under
-  # source:silver.<driver>+); the model reads no row of them.
+  # The Silver tables the incremental models read are depends_on lines only
+  # (they put this model under source:silver.<table>+); it reads no row of them.
   - input: source('silver', 'bioguardia_ops__acoustic_detections')
     format: sql
     rows: select 1 as unused where false
@@ -43,6 +43,12 @@ unit_tests:
     format: sql
     rows: select 1 as unused where false
   - input: source('silver', 'bioguardia_finance__export_manifest')
+    format: sql
+    rows: select 1 as unused where false
+  - input: source('silver', 'bioguardia_ops__devices')
+    format: sql
+    rows: select 1 as unused where false
+  - input: source('silver', 'bioguardia_ops__patrols')
     format: sql
     rows: select 1 as unused where false
   expect:

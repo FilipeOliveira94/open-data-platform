@@ -209,3 +209,6 @@ models:
     data_tests:
     - not_null
     - unique
+  - name: business_key
+    data_tests:
+    - gold_boundary_keys

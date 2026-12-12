@@ -165,6 +165,17 @@ def test_a_model_without_exact_columns_or_boundary_test_fails(
     ]
 
 
+def test_a_key_column_without_the_value_test_fails(boundary: Boundary) -> None:
+    entry = _entry(columns=("finding_id", "business_key"))
+    declared = {"mart_probe": model_columns(entry)}
+    assert model_problems(["mart_probe"], declared, boundary) == [
+        "mart_probe: key column business_key without gold_boundary_keys"
+    ]
+    entry["columns"] = [{"name": "business_key", "data_tests": ["gold_boundary_keys"]}]
+    declared = {"mart_probe": model_columns(entry)}
+    assert model_problems(["mart_probe"], declared, boundary) == []
+
+
 def test_a_model_without_schema_entry_or_columns_fails(boundary: Boundary) -> None:
     declared = {"mart_bare": ModelColumns("mart_bare", (), False, True)}
     assert model_problems(["mart_bare", "mart_missing"], declared, boundary) == [

@@ -34,6 +34,11 @@ BIOGUARDIA_SOURCES = frozenset({"bioguardia_ops", "bioguardia_finance"})
 # The generic tests every BioGuardia Gold model carries.
 EXACT_COLUMNS_TEST = "column_types"
 BOUNDARY_TEST = "gold_boundary"
+# A key column holds a source key as JSON (the staged quarantine
+# ``business_key``); its values must name no forbidden field either. The live
+# test ``gold_boundary_keys`` fails on a value with a forbidden JSON key.
+KEY_COLUMNS = frozenset({"business_key"})
+KEY_TEST = "gold_boundary_keys"
 
 
 class BoundaryError(ValueError):
@@ -110,6 +115,7 @@ class ModelColumns:
     declared: tuple[str, ...]
     exact: bool
     boundary_tested: bool
+    keys_tested: frozenset[str] = frozenset()
 
 
 def _test_name(test: object) -> str | None:
@@ -141,7 +147,15 @@ def model_columns(entry: Mapping[str, Any]) -> ModelColumns:
             declared = tuple(str(c) for c in (arguments.get("expected") or {}))
             exact = arguments.get("exact") is True
     boundary_tested = any(_test_name(t) == BOUNDARY_TEST for t in tests)
-    return ModelColumns(str(entry.get("name")), declared, exact, boundary_tested)
+    keys_tested = frozenset(
+        str(column.get("name"))
+        for column in entry.get("columns") or ()
+        if isinstance(column, Mapping)
+        and any(_test_name(t) == KEY_TEST for t in column.get("data_tests") or ())
+    )
+    return ModelColumns(
+        str(entry.get("name")), declared, exact, boundary_tested, keys_tested
+    )
 
 
 def bioguardia_models(models_dir: Path) -> dict[str, Path]:
@@ -175,7 +189,8 @@ def model_problems(
 
     A model must declare its columns in a ``column_types`` test with
     ``exact: true`` (so the live test fails on an undeclared column), carry the
-    ``gold_boundary`` test, and declare no forbidden column.
+    ``gold_boundary`` test, declare no forbidden column, and carry the
+    ``gold_boundary_keys`` test on each key column (``business_key``).
     """
     problems: list[str] = []
     for name in sorted(names):
@@ -191,6 +206,11 @@ def model_problems(
             problems.append(f"{name}: {EXACT_COLUMNS_TEST} test without exact: true")
         if not model.boundary_tested:
             problems.append(f"{name}: no {BOUNDARY_TEST} test")
+        problems.extend(
+            f"{name}: key column {column} without {KEY_TEST}"
+            for column in sorted(KEY_COLUMNS.intersection(model.declared))
+            if column not in model.keys_tested
+        )
         problems.extend(
             f"{name}: forbidden column {column}"
             for column in violations(model.declared, boundary)

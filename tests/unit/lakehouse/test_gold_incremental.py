@@ -21,6 +21,7 @@ PENDING = MODELS / "gold_audit" / "gold_pending_changes.sql"
 _DEPENDS_ON_SOURCE = re.compile(
     r"--\s*depends_on:\s*\{\{\s*source\('silver',\s*'([^']+)'\)\s*\}\}"
 )
+_READS_SILVER = re.compile(r"source\('silver',\s*'([^']+)'\)")
 
 
 def _incremental_models() -> dict[str, Path]:
@@ -65,6 +66,20 @@ def test_every_driver_reaches_the_pending_model() -> None:
         for driver in drivers
     }
     assert needed <= declared, sorted(needed - declared)
+
+
+def test_every_silver_table_an_incremental_model_reads_reaches_the_pending_model() -> (
+    None
+):
+    """A change to a non-driver table (devices, patrols) selects the model too.
+
+    Without its depends_on line, that build would skip gold_pending_changes and
+    re-apply the previous build's periods.
+    """
+    declared = set(_DEPENDS_ON_SOURCE.findall(PENDING.read_text(encoding="utf-8")))
+    for model, path in _incremental_models().items():
+        read = set(_READS_SILVER.findall(path.read_text(encoding="utf-8")))
+        assert read <= declared, (model, sorted(read - declared))
 
 
 def test_every_incremental_model_depends_on_the_pending_model_and_filters() -> None:

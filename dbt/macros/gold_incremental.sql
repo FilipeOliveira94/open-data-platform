@@ -190,7 +190,10 @@ from {{ ref('gold_pending_changes') }}
 where model_name = '{{ model.name }}'
 {%- endmacro %}
 
-{# The custom incremental strategy (dbt resolves get_incremental_<name>_sql). #}
+{# The custom incremental strategy (dbt resolves get_incremental_<name>_sql).
+   Every unique_key column must be NOT NULL: the MERGE matches keys with `=`,
+   so a NULL key never matches and each re-apply would add its row again. A
+   model coalesces or filters its keys and declares not_null on each. #}
 {% macro get_incremental_replace_periods_sql(arg_dict) -%}
   {%- set target = arg_dict['target_relation'] -%}
   {%- set source = arg_dict['temp_relation'] -%}

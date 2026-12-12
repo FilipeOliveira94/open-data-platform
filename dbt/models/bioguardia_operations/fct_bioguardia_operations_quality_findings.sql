@@ -3,13 +3,17 @@
 -- Quality findings of the BioGuardia operations marts (ODP-103): contract
 -- violations staged from the quarantine sidecars (flagged rows stay in Silver
 -- and in Gold) and business anomalies read from the marts.
+-- The staged business_key is the source key as JSON, and the key of a patrol
+-- or a track point is patrol_id (and seq): Gold boundary. A finding here is
+-- keyed by its quarantine sidecar and row index instead, and the finding id
+-- hashes that key, never the patrol id.
 with contract_violations as (
   select
-    {{ finding_id("array[source_dataset, reason, coalesce(field_name, ''), business_key, cast(record_index as varchar), 'contract_violation']") }} as finding_id,
+    {{ finding_id("array[source_dataset, reason, coalesce(field_name, ''), quarantine_object_key, cast(record_index as varchar), 'contract_violation']") }} as finding_id,
     'contract_violation' as issue_class,
     reason,
     source_dataset,
-    business_key,
+    quarantine_object_key || '#' || cast(record_index as varchar) as business_key,
     field_name as field,
     detail,
     silver_action
