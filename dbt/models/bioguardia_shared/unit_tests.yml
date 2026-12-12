@@ -33,8 +33,8 @@ unit_tests:
   given:
   - input: source('gold_staging', 'quarantine_findings')
     rows:
-    - {source_id: bioguardia_ops, dataset: zones, source_dataset: bioguardia_ops.zones, reason: orphan_fk, field_name: reserve_id, business_key: '{"zone_id":"z9"}', record_index: 2, detail: 'orphan_fk at record_index=2', silver_action: flagged}
-    - {source_id: bioguardia_ops, dataset: camera_trap_images, source_dataset: bioguardia_ops.camera_trap_images, reason: invalid_value, field_name: file_bytes, business_key: '{"image_id":"i9"}', record_index: 3, detail: 'invalid_value at record_index=3', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: zones, source_dataset: bioguardia_ops.zones, reason: orphan_fk, field_name: reserve_id, business_key: '{"zone_id":"z9"}', record_index: 2, quarantine_object_key: 'quarantine/bioguardia_ops/zones/dt=2026-10-01/execution_id=2026-10-01-v1/zones.csv.gz.jsonl', detail: 'orphan_fk at record_index=2', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: camera_trap_images, source_dataset: bioguardia_ops.camera_trap_images, reason: invalid_value, field_name: file_bytes, business_key: '{"image_id":"i9"}', record_index: 3, quarantine_object_key: 'quarantine/bioguardia_ops/camera_trap_images/dt=2026-10-01/execution_id=2026-10-01-v1/camera_trap_images.jsonl.gz.jsonl', detail: 'invalid_value at record_index=3', silver_action: flagged}
   - input: ref('mart_bioguardia_export_days')
     rows:
     - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}

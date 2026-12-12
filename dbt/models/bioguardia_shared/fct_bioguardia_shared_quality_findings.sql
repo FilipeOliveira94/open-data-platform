@@ -15,7 +15,7 @@ with contract_violations as (
     field_name as field,
     detail,
     silver_action
-  from {{ source('gold_staging', 'quarantine_findings') }}
+  from {{ bioguardia_quarantine_in_force(source('gold_staging', 'quarantine_findings')) }} as staged
   where (source_id = 'bioguardia_ops' and dataset in ('zones', 'reserves', 'species', 'export_manifest'))
     or (source_id = 'bioguardia_finance' and dataset = 'export_manifest')
 ),

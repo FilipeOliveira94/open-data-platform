@@ -46,7 +46,7 @@ unit_tests:
   given:
   - input: source('gold_staging', 'quarantine_findings')
     rows:
-    - {source_id: bioguardia_ops, dataset: patrol_track_points, source_dataset: bioguardia_ops.patrol_track_points, reason: invalid_value, field_name: lat, business_key: '{"patrol_id":"p9","seq":4}', record_index: 4, quarantine_object_key: 'quarantine/bioguardia_ops/patrol_track_points/q.jsonl', detail: 'invalid_value at record_index=4', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: patrol_track_points, source_dataset: bioguardia_ops.patrol_track_points, reason: invalid_value, field_name: lat, business_key: '{"patrol_id":"p9","seq":4}', record_index: 4, quarantine_object_key: 'quarantine/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/q.jsonl', detail: 'invalid_value at record_index=4', silver_action: flagged}
     - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d9"}', record_index: 1, detail: 'invalid_value at record_index=1', silver_action: flagged}
   - input: ref('mart_bioguardia_patrol_coverage')
     rows:
@@ -59,6 +59,6 @@ unit_tests:
   expect:
     rows:
     # The staged key names the patrol; Gold keys the finding by sidecar and row.
-    - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.patrol_track_points, business_key: 'quarantine/bioguardia_ops/patrol_track_points/q.jsonl#4', field: lat, silver_action: flagged}
+    - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.patrol_track_points, business_key: 'quarantine/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/q.jsonl#4', field: lat, silver_action: flagged}
     - {issue_class: business_anomaly, reason: patrol_unknown, source_dataset: bioguardia_ops.patrol_track_points, business_key: '2026-10-01 10:00:00.000000', field: patrol_id, silver_action: null}
     - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.patrol_track_points, business_key: 'bioguardia_ops/patrol_track_points/dt=2026-10-01/part-0.jsonl.gz#7', field: recorded_at, silver_action: null}
