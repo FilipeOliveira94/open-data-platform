@@ -1,0 +1,192 @@
+version: 2
+
+# The incremental models run here as a first build (is_incremental false), so
+# they read every fixture row; the changed-period path is proven live
+# (scripts/odp_103_gold_check.sh). 2026-10-01 is a Thursday: its week starts
+# Monday 2026-09-28.
+unit_tests:
+- name: mart_bioguardia_species_activity_counts_species_only_and_no_people
+  description: >-
+    Acoustic: human_voice and chainsaw segments are not species activity; a
+    flagged (quarantined) segment still counts, as for every source; a
+    recorder missing from devices counts under zone unknown. Camera trap: the
+    image with a person is left out whole, its animal too (Gold boundary), so
+    sp3 has one image and one individual, not two images and six.
+  model: mart_bioguardia_species_activity
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_pending_changes')
+    format: sql
+    rows: select cast(null as varchar) as model_name where false
+  - input: source('silver', 'bioguardia_ops__devices')
+    rows:
+    - {device_id: rec-a, zone_id: z1}
+    - {device_id: cam-a, zone_id: z1}
+  - input: source('silver', 'bioguardia_ops__acoustic_detections')
+    rows:
+    - {detection_id: d1, device_id: rec-a, _event_day: "2026-10-01", sound_class: species, species_id: sp1, _quarantined: false}
+    - {detection_id: d2, device_id: rec-a, _event_day: "2026-10-02", sound_class: species, species_id: sp1, _quarantined: true}
+    - {detection_id: d3, device_id: rec-a, _event_day: "2026-10-01", sound_class: human_voice, species_id: null, _quarantined: false}
+    - {detection_id: d4, device_id: rec-a, _event_day: "2026-10-01", sound_class: chainsaw, species_id: null, _quarantined: false}
+    - {detection_id: d5, device_id: rec-a, _event_day: null, sound_class: species, species_id: sp1, _quarantined: false}
+    - {detection_id: d5, device_id: rec-x, _event_day: "2026-10-01", sound_class: species, species_id: sp2, _quarantined: false}
+    - {detection_id: d6, device_id: rec-a, _event_day: "2026-10-05", sound_class: species, species_id: sp1, _quarantined: false}
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    rows:
+    - {image_id: i1, device_id: cam-a, _event_day: "2026-10-01", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":2,"confidence":"0.910"},{"label":"animal","species_id":"sp3","count":1,"confidence":"0.800"}]'}
+    - {image_id: i2, device_id: cam-a, _event_day: "2026-10-01", is_human: true, detections: '[{"label":"human","count":1,"confidence":"0.950"},{"label":"animal","species_id":"sp3","count":5,"confidence":"0.700"}]'}
+    - {image_id: i3, device_id: cam-a, _event_day: "2026-10-02", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":1,"confidence":"0.600"}]'}
+    - {image_id: i4, device_id: cam-a, _event_day: "2026-10-02", is_human: false, detections: '[]'}
+  expect:
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: sp1, detection_count: 2, individual_count: null, device_count: 1, active_days: 2}
+    - {zone_id: unknown, week_start: "2026-09-28", method: acoustic, species_id: sp2, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: z1, week_start: "2026-10-05", method: acoustic, species_id: sp1, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: z1, week_start: "2026-09-28", method: camera_trap, species_id: sp1, detection_count: 2, individual_count: 3, device_count: 1, active_days: 2}
+    - {zone_id: z1, week_start: "2026-09-28", method: camera_trap, species_id: sp3, detection_count: 1, individual_count: 1, device_count: 1, active_days: 1}
+
+- name: mart_bioguardia_zone_diversity_shannon_per_method
+  description: >-
+    Two acoustic species with two detections each give H = ln 2; one camera
+    species gives H = 0. Pooling both methods would give one row with three
+    species. days_landed counts the ops drops of the week only (three; the
+    missing 2026-09-30 and the finance drop do not count).
+  model: mart_bioguardia_zone_diversity
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_pending_changes')
+    format: sql
+    rows: select cast(null as varchar) as model_name where false
+  - input: ref('mart_bioguardia_species_activity')
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: sp1, detection_count: 2}
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: sp2, detection_count: 2}
+    - {zone_id: z1, week_start: "2026-09-28", method: camera_trap, species_id: sp1, detection_count: 4}
+  - input: ref('mart_bioguardia_export_days')
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-09-28", drop_landed: true}
+    - {source_id: bioguardia_ops, export_date: "2026-09-29", drop_landed: true}
+    - {source_id: bioguardia_ops, export_date: "2026-09-30", drop_landed: false}
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
+    - {source_id: bioguardia_finance, export_date: "2026-09-30", drop_landed: true}
+  expect:
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_richness: 2, detection_count: 4, shannon_index: 0.693147181, days_landed: 3}
+    - {zone_id: z1, week_start: "2026-09-28", method: camera_trap, species_richness: 1, detection_count: 4, shannon_index: 0.0, days_landed: 3}
+
+- name: mart_bioguardia_camera_effort_counts_camera_days_without_people
+  description: >-
+    Blank and animal images of one camera on one day are one camera-day; the
+    image with a person is left out, so that camera's second day is not
+    active. A camera missing from devices counts under zone unknown.
+  model: mart_bioguardia_camera_effort
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_pending_changes')
+    format: sql
+    rows: select cast(null as varchar) as model_name where false
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    rows:
+    - {image_id: i1, device_id: cam-a, _event_day: "2026-10-01", is_human: false, is_blank: true}
+    - {image_id: i2, device_id: cam-a, _event_day: "2026-10-01", is_human: false, is_blank: false}
+    - {image_id: i3, device_id: cam-a, _event_day: "2026-10-02", is_human: true, is_blank: false}
+    - {image_id: i4, device_id: cam-x, _event_day: "2026-10-01", is_human: false, is_blank: false}
+  - input: source('silver', 'bioguardia_ops__devices')
+    rows:
+    - {device_id: cam-a, zone_id: z1}
+  - input: ref('mart_bioguardia_export_days')
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: true}
+  expect:
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", camera_days_active: 1, cameras_active: 1, image_count: 2, blank_image_count: 1, days_landed: 2}
+    - {zone_id: unknown, week_start: "2026-09-28", camera_days_active: 1, cameras_active: 1, image_count: 1, blank_image_count: 0, days_landed: 2}
+
+- name: mart_bioguardia_camera_occupancy_denominator_is_all_active_camera_days
+  description: >-
+    sp1 is found on two of the zone-week's four active camera-days: 0.5, not
+    1.0 (detecting days over themselves). Two images of sp1 by one camera on
+    one day are one camera-day. sp2 is only in an image with a person, so it
+    has no row.
+  model: mart_bioguardia_camera_occupancy
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_pending_changes')
+    format: sql
+    rows: select cast(null as varchar) as model_name where false
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    rows:
+    - {image_id: i1, device_id: cam-a, _event_day: "2026-10-01", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":1}]'}
+    - {image_id: i2, device_id: cam-a, _event_day: "2026-10-01", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":3}]'}
+    - {image_id: i3, device_id: cam-b, _event_day: "2026-10-02", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":1}]'}
+    - {image_id: i4, device_id: cam-b, _event_day: "2026-10-02", is_human: true, detections: '[{"label":"human","count":1},{"label":"animal","species_id":"sp2","count":1}]'}
+  - input: source('silver', 'bioguardia_ops__devices')
+    rows:
+    - {device_id: cam-a, zone_id: z1}
+    - {device_id: cam-b, zone_id: z1}
+  - input: ref('mart_bioguardia_camera_effort')
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", camera_days_active: 4}
+  expect:
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", species_id: sp1, camera_days_detected: 2, camera_days_active: 4, naive_occupancy: 0.5}
+
+- name: fct_bioguardia_biodiversity_quality_findings_contract_and_unknown_device
+  description: >-
+    A BioGuardia acoustic quarantine finding is kept with silver_action
+    flagged (the row stays in Gold); a patrol finding belongs to the
+    operations schema. A species-activity row under zone unknown is one
+    device_unknown finding. The Silver manifest names the version in force:
+    10-01 is at version 2, so its version-1 finding (d8) is dropped; 10-03
+    is at version 2 with no version-2 sidecar (delivered clean), so its
+    version-1 finding (d6) is dropped too; 10-02 is at version 1 (d7 stays).
+    devices is a snapshot: only the latest delivered date (10-02) counts, so
+    the same device finding of 10-01 is dropped.
+  model: fct_bioguardia_biodiversity_quality_findings
+  given:
+  - input: source('gold_staging', 'quarantine_findings')
+    rows:
+    - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d8"}', record_index: 4, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v1/acoustic_detections.csv.gz.jsonl', detail: 'invalid_value at record_index=4', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d9"}', record_index: 4, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v2/acoustic_detections.csv.gz.jsonl', detail: 'invalid_value at record_index=4', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d7"}', record_index: 1, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-02/execution_id=2026-10-02-v1/acoustic_detections.csv.gz.jsonl', detail: 'invalid_value at record_index=1', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: invalid_value, field_name: confidence, business_key: '{"detection_id":"d6"}', record_index: 2, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-03/execution_id=2026-10-03-v1/acoustic_detections.csv.gz.jsonl', detail: 'invalid_value at record_index=2', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: patrols, source_dataset: bioguardia_ops.patrols, reason: orphan_fk, field_name: zone_id, business_key: '{"patrol_id":"p9"}', record_index: 1, quarantine_object_key: 'quarantine/bioguardia_ops/patrols/dt=2026-10-01/execution_id=2026-10-01-v1/patrols.csv.gz.jsonl', detail: 'orphan_fk at record_index=1', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: devices, source_dataset: bioguardia_ops.devices, reason: null_violation, field_name: zone_id, business_key: '{"device_id":"dev1"}', record_index: 5, quarantine_object_key: 'quarantine/bioguardia_ops/devices/dt=2026-10-01/execution_id=2026-10-01-v2/devices.csv.gz.jsonl', detail: 'null_violation at record_index=5', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: devices, source_dataset: bioguardia_ops.devices, reason: null_violation, field_name: zone_id, business_key: '{"device_id":"dev1"}', record_index: 5, quarantine_object_key: 'quarantine/bioguardia_ops/devices/dt=2026-10-02/execution_id=2026-10-02-v1/devices.csv.gz.jsonl', detail: 'null_violation at record_index=5', silver_action: flagged}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: acoustic_detections, change_type: append, export_date: "2026-10-01", export_version: 2}
+    - {table: devices, change_type: snapshot, export_date: "2026-10-01", export_version: 2}
+    - {table: acoustic_detections, change_type: append, export_date: "2026-10-02", export_version: 1}
+    - {table: devices, change_type: snapshot, export_date: "2026-10-02", export_version: 1}
+    - {table: acoustic_detections, change_type: append, export_date: "2026-10-03", export_version: 2}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {table: fine_payments, change_type: append, export_date: "2026-10-01", export_version: 1}
+  - input: ref('mart_bioguardia_species_activity')
+    rows:
+    - {zone_id: unknown, week_start: "2026-09-28", method: acoustic, species_id: sp2}
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: sp1}
+  - input: source('silver', 'bioguardia_ops__acoustic_detections')
+    rows:
+    - {raw_object_key: "bioguardia_ops/acoustic_detections/dt=2026-10-01/part-0.jsonl.gz", record_index: 3, _event_day: null}
+    - {raw_object_key: "bioguardia_ops/acoustic_detections/dt=2026-10-01/part-0.jsonl.gz", record_index: 4, _event_day: "2026-10-01"}
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    rows:
+    - {raw_object_key: "bioguardia_ops/camera_trap_images/dt=2026-10-01/part-0.jsonl.gz", record_index: 2, _event_day: "2026-10-01"}
+  expect:
+    rows:
+    - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.acoustic_detections, business_key: '{"detection_id":"d9"}', field: confidence, silver_action: flagged}
+    - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.acoustic_detections, business_key: '{"detection_id":"d7"}', field: confidence, silver_action: flagged}
+    - {issue_class: contract_violation, reason: null_violation, source_dataset: bioguardia_ops.devices, business_key: '{"device_id":"dev1"}', field: zone_id, silver_action: flagged}
+    - {issue_class: business_anomaly, reason: device_unknown, source_dataset: bioguardia_ops.acoustic_detections, business_key: '2026-09-28|sp2', field: device_id, silver_action: null}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.acoustic_detections, business_key: 'bioguardia_ops/acoustic_detections/dt=2026-10-01/part-0.jsonl.gz#3', field: detected_at, silver_action: null}

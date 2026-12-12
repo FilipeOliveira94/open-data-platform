@@ -1,0 +1,59 @@
+version: 2
+
+unit_tests:
+- name: gold_pending_changes_subtracts_only_rows_the_model_applied
+  description: >-
+    A changed day is pending for each model that has the dataset as a driver
+    until that model logged that exact row. Species activity applied run r1;
+    zone diversity did not, so r1 stays pending for it. A row of the same run
+    with another day stays pending (a Silver retry under the same label). A
+    table-scope row (event_day NULL) matches its applied twin. Rows of
+    datasets no model drives are never pending.
+  model: gold_pending_changes
+  overrides:
+    macros:
+      # The drivers of the two models under test; the build reads them from
+      # meta.gold_drivers in the graph, which a unit test does not have.
+      gold_drivers_sql: >-
+        select 'mart_bioguardia_species_activity' as model_name, 'bioguardia_ops' as source_id, 'acoustic_detections' as dataset
+        union all select 'mart_bioguardia_zone_diversity', 'bioguardia_ops', 'acoustic_detections'
+  given:
+  - input: source('silver_audit', 'changed_days')
+    rows:
+    - {run_label: r1, source_id: bioguardia_ops, dataset: acoustic_detections, scope: day, event_day: "2026-10-01"}
+    - {run_label: r1, source_id: bioguardia_ops, dataset: acoustic_detections, scope: day, event_day: "2026-10-02"}
+    - {run_label: r2, source_id: bioguardia_ops, dataset: acoustic_detections, scope: table, event_day: null}
+    - {run_label: r1, source_id: bioguardia_ops, dataset: incidents, scope: day, event_day: "2026-10-01"}
+  - input: source('gold_audit', 'gold_applied_changes')
+    rows:
+    - {model_name: mart_bioguardia_species_activity, run_label: r1, source_id: bioguardia_ops, dataset: acoustic_detections, scope: day, event_day: "2026-10-01"}
+    - {model_name: mart_bioguardia_species_activity, run_label: r2, source_id: bioguardia_ops, dataset: acoustic_detections, scope: table, event_day: null}
+  # The Silver tables the incremental models read are depends_on lines only
+  # (they put this model under source:silver.<table>+); it reads no row of them.
+  - input: source('silver', 'bioguardia_ops__acoustic_detections')
+    format: sql
+    rows: select 1 as unused where false
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    format: sql
+    rows: select 1 as unused where false
+  - input: source('silver', 'bioguardia_ops__patrol_track_points')
+    format: sql
+    rows: select 1 as unused where false
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    format: sql
+    rows: select 1 as unused where false
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    format: sql
+    rows: select 1 as unused where false
+  - input: source('silver', 'bioguardia_ops__devices')
+    format: sql
+    rows: select 1 as unused where false
+  - input: source('silver', 'bioguardia_ops__patrols')
+    format: sql
+    rows: select 1 as unused where false
+  expect:
+    rows:
+    - {model_name: mart_bioguardia_species_activity, run_label: r1, source_id: bioguardia_ops, dataset: acoustic_detections, scope: day, event_day: "2026-10-02"}
+    - {model_name: mart_bioguardia_zone_diversity, run_label: r1, source_id: bioguardia_ops, dataset: acoustic_detections, scope: day, event_day: "2026-10-01"}
+    - {model_name: mart_bioguardia_zone_diversity, run_label: r1, source_id: bioguardia_ops, dataset: acoustic_detections, scope: day, event_day: "2026-10-02"}
+    - {model_name: mart_bioguardia_zone_diversity, run_label: r2, source_id: bioguardia_ops, dataset: acoustic_detections, scope: table, event_day: null}

@@ -6,7 +6,7 @@ D-012 is `approved` after P2-06 built the tables ([Gold layer](gold-layer.md)). 
 
 ## Domains
 
-Seven business domains. One shared calendar. A domain is a schema: marts from one domain do not share a product key or a customer key with another domain unless the section "What connects them" says so.
+Seven business domains and BioGuardia. One shared calendar. A domain is a schema: marts from one domain do not share a product key or a customer key with another domain unless the section "What connects them" says so.
 
 Ingestion contracts label a source family on `governance.source_family`: `olist_analysis` or `product_analysis`. That field is not the Gold schema. Several Gold schemas can read one family.
 
@@ -19,6 +19,7 @@ Ingestion contracts label a source family on `governance.source_family`: `olist_
 | `catalog_commerce` | Catalog manager | How are DummyJSON products priced, and how do their reviews look? | DummyJSON products |
 | `storefront_behavior` | Storefront product and CRM | What does a shopper do in a session before buying? | Demo storefront clickstream |
 | `olist_synth_operations` | Operations on the live store database | The same operating questions as the marketplace, on the PostgreSQL stream | `olist_synth_cdc` customers, orders, items, sellers |
+| `bioguardia_shared`, `bioguardia_biodiversity`, `bioguardia_operations` | The BioGuardia agency and `governed-metrics-mcp` | Which species are active where, how diverse each zone is, where patrols went, which export dates are missing? | BioGuardia daily exports (ODP-103) |
 
 `dim_date` sits outside those schemas. Every domain uses it.
 
@@ -144,6 +145,22 @@ The `purchase_city`, `purchase_state`, and `purchase_zip_prefix` columns on `fct
 | `mart_olist_synth_freight` | Mart | Customer state and distance band | Freight ratio. Unknown band when the padded ZIP misses the prefix dimension |
 | `mart_olist_synth_cancellations` | Mart | Purchase month and status | Canceled and unavailable orders, and whether approval had already happened |
 | `fct_olist_synth_quality_findings` | Quality | One finding | The operating breaks that this source can show: missing items, delivered without a delivery timestamp, unmatched city, ZIP prefix miss, contract violations |
+
+### BioGuardia (ODP-103)
+
+The BioGuardia daily exports ([domain](bioguardia-domain.md)), in three schemas: `bioguardia_shared`, `bioguardia_biodiversity`, `bioguardia_operations`. Aggregates and events only, under the [Gold boundary](gold-layer.md#bioguardia-gold-boundary-odp-103). Weeks start Monday on the agency's local event day (`_event_day`, `-03:00`); hours are local. A device's zone, and a patrol's zone, come from the current Silver row; an incremental week keeps the zone it was built with ([pattern](gold-layer.md#incremental-gold-by-changed-period-odp-103)). A device or patrol missing from its table counts under zone `unknown` and is a business finding. Flagged (quarantined) rows count. Restoration and incidents are ODP-157.
+
+| Model | Type | Grain | What you see |
+| --- | --- | --- | --- |
+| `dim_bioguardia_zones` | Dimension | One zone | Zone type, area, fire-risk class, reserve, UF and municipality; no coordinates, no manager |
+| `dim_bioguardia_species` | Dimension | One species | Names, taxon group, conservation status, sensitive-location flag, wood density |
+| `mart_bioguardia_export_days` | Mart | Source and export date, first to last landed | Whether the drop landed, its version, tables and rows. A failed drop is `drop_landed = false` with zero rows; Gold never fills it |
+| `mart_bioguardia_species_activity` | Mart, incremental by week | Zone, week, method, species | Acoustic segments of class `species`, or camera images without people that show the species; individuals (camera), devices, active days |
+| `mart_bioguardia_zone_diversity` | Mart, incremental by week | Zone, week, method | Species richness, detections, Shannon index `H = -sum(p ln p)` per method (never pooled), ops drops landed in the week |
+| `mart_bioguardia_camera_effort` | Mart, incremental by week | Zone, week | Active camera-days (any image without people), cameras, images, blank images, drops landed |
+| `mart_bioguardia_camera_occupancy` | Mart, incremental by week | Zone, week, species | Camera-days with the species, active camera-days, naive occupancy. For a longer period, sum both counts first |
+| `mart_bioguardia_patrol_coverage` | Mart, incremental by day | Zone and local hour | Patrols with a fix in the hour, fixes, patrol-minutes (a fix every 10 s), in the zone the patrol starts in; no patrol, staff or position |
+| `fct_bioguardia_*_quality_findings` | Quality | One finding | Contract violations of the schema's datasets (`flagged`), missing export dates, zones without reserve, unknown devices and patrols |
 
 ## What connects them
 

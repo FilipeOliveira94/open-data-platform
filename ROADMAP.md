@@ -34,7 +34,8 @@ Value: the 23 BioGuardia daily datasets reach reconciled Gold marts that `govern
 | [ODP-149](https://github.com/FilipeOliveira94/open-data-platform/issues/149) | Silver for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
 | [ODP-147](https://github.com/FilipeOliveira94/open-data-platform/issues/147) | Gold refresh per source | lakehouse | optimization | v0.3.0 BioGuardia batch Gold | Med/- | Md/- | Planned |
 | [ODP-101](https://github.com/FilipeOliveira94/open-data-platform/issues/101) | Reconciliation: export totals (R1) and fines (R3) | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
-| [ODP-103](https://github.com/FilipeOliveira94/open-data-platform/issues/103) | Gold: biodiversity, restoration and operations | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
+| [ODP-103](https://github.com/FilipeOliveira94/open-data-platform/issues/103) | Gold: biodiversity and patrol coverage | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
+| [ODP-157](https://github.com/FilipeOliveira94/open-data-platform/issues/157) | Gold: restoration and incidents | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
 | [ODP-138](https://github.com/FilipeOliveira94/open-data-platform/issues/138) | Gold: deforestation alert response time | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
 | [ODP-139](https://github.com/FilipeOliveira94/open-data-platform/issues/139) | Publish dbt manifest.json and semantic_manifest.json per Gold build | metrics-access | infrastructure | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
 | [ODP-140](https://github.com/FilipeOliveira94/open-data-platform/issues/140) | dbt semantic models and metrics for BioGuardia Gold | metrics-access | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
@@ -62,6 +63,7 @@ Unscheduled work, no milestone, by type.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [ODP-129](https://github.com/FilipeOliveira94/open-data-platform/issues/129) | Fresh-stack bootstrap: Olist staged CSVs and the coverage ledger | ci-testing | fix | - | Med/- | Sm/- | Planned |
 | [ODP-135](https://github.com/FilipeOliveira94/open-data-platform/issues/135) | Race in the interleaved-transactions CDC integration test | cdc-streaming | fix | - | Lo/- | Sm/- | Planned |
+| [ODP-158](https://github.com/FilipeOliveira94/open-data-platform/issues/158) | Silver: flag timestamps and dates that do not parse | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
 
 ### Planned Features
 

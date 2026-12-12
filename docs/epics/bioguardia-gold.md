@@ -15,10 +15,12 @@ BioGuardia Gold answers the agency's use cases from reconciled data.
 - 2026-12-02: the live run fixes and redeploys any site page that disagrees with its result (absorbs the retired Phase 11 documentation issue #108).
 - 2026-12-08 (Filipe, [`docs/BIOGUARDIA.md`](../BIOGUARDIA.md)): batch Gold first. Stage 1 (milestone v0.3.0 BioGuardia batch Gold) holds ODP-103, ODP-101 (R1 and R3) and ODP-138 (deforestation alert response time); Stage 2 (v0.4.0 BioGuardia telemetry in Gold) holds ODP-142 (R2) and ODP-102 (wildfire and watershed). ODP-101 and ODP-102 were split into these batch and stream issues.
 - 2026-12-08 (Filipe): PII protection (ODP-97) no longer gates Gold. Gold holds aggregates only and never selects direct identifiers, free text, reporter coordinates, individual tracks, exact sensitive-species coordinates, camera-trap images with people or `human_voice` detections; the BioGuardia Gold boundary test (written by ODP-103, extended by each Gold issue) checks every model. It replaces ODP-103's earlier pseudonym rule.
+- 2026-12-11 (Filipe, ODP-103 plan): ODP-103 split into biodiversity and patrol coverage (ODP-103) and restoration and incidents (ODP-157). Marts over BioGuardia append tables are incremental by changed period: one `MERGE` per model over the weeks or days that `silver_audit.changed_days` names, with an applied log in `gold_audit` ([incremental Gold](../architecture/gold-layer.md#incremental-gold-by-changed-period-odp-103)). A week keeps the zone each device had when it was built; a full rebuild restates history with the current zones until ODP-96. Carbon (ODP-157) is computed without wood density. Quarantined rows follow the other sources: flagged rows stay in the marts, and each Gold schema has a quality-findings model. The boundary is one dbt var checked in CI and on the built tables ([boundary](../architecture/gold-layer.md#bioguardia-gold-boundary-odp-103)).
+- 2026-12-12 (ODP-103): a row whose event time did not parse has a NULL `_event_day` in Silver, unflagged (ODP-158). Gold leaves it out of the period marts and reports it as an `event_time_unparsed` finding.
 
 ## Reports
 
-None yet.
+- 2026-12-12 (ODP-103, live check `scripts/odp_103_gold_check.sh` on fresh volumes): rounds r1 to r7 at scale 0.1 (first build, a run into the next week, a late v2 of 10-01, a run with nothing new plus a forced build, six days at once, a day rejected at landing, a dbt build killed during the species `MERGE` then run again) and r8 at scale 1 (10-15) all passed: 80 checks, 0 failed. Each round compares every mart with a reference over Silver, checks that nothing is left pending, and runs the dbt reconciliation tests. In r7 the killed build committed nothing to species activity, the marks stayed pending, and the retry passed. Incremental dbt build: 13 to 29 s at scale 0.1, 32 s at scale 1 (Bronze 361 s, Silver 641 s). The full rebuild of every BioGuardia model from Silver took 46 s and matched the incremental marts, except effort and occupancy inside the zone-weeks of the 3,378 devices that changed zone across the 6 device snapshots, which the incremental marts keep at their build-time zone by design. Silver holds 416,506 acoustic `human_voice` detections and 26,888 camera images with `is_human`; none reach Gold.
 
 ## User feedback
 
@@ -33,6 +35,8 @@ None recorded yet.
 
 - Aggregates only on the site; no single-person location.
 - Silver holds the synthetic direct identifiers until ODP-97; only the Gold boundary keeps them out of Gold.
+- An incremental week keeps the zone a device had when the week was built; a device that moves zones shows its old weeks under the old zone until a full rebuild (ODP-103, until ODP-96 adds the as-of zone).
+- Rows whose event time did not parse are findings, not mart rows, until ODP-158 flags them in Silver.
 
 ## Risks
 

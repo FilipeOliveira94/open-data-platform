@@ -15,6 +15,39 @@ clean-targets: ["target", "dbt_packages"]
 vars:
   warehouse_bucket: "odp-warehouse"
   gold_location_prefix: "gold"
+  # BioGuardia Gold boundary (ODP-103, docs/BIOGUARDIA.md): columns no
+  # BioGuardia Gold table may have. `names` holds every `classification: pii`
+  # field of the BioGuardia contracts (tests/unit/lakehouse/
+  # test_bioguardia_gold_boundary.py checks it) plus person ids, track keys,
+  # free text and image fields. Patterns are lower-case regexes that Python
+  # and Trino read alike. The dbt test `gold_boundary` checks each table.
+  bioguardia_gold_boundary:
+    names:
+      - birth_date
+      - cpf
+      - description
+      - detections
+      - email
+      - full_name
+      - home_municipality_code
+      - is_human
+      - lat
+      - lon
+      - media_uri
+      - municipality_code
+      - notes
+      - offender_document
+      - offender_name
+      - patrol_id
+      - payer_document
+      - phone
+      - seq
+    patterns:
+      - "(^|_)(lat|lon|latitude|longitude)$"
+      - "(^|_)staff_id$"
+      - "(^|_)citizen_id$"
+      - "(^|_)document$"
+      - "(^|_)cpf$"
 
 models:
   open_data_platform:
@@ -42,6 +75,16 @@ models:
       +schema: storefront_behavior
     olist_synth_operations:
       +schema: olist_synth_operations
+    # Incremental Gold bookkeeping (ODP-103). Outside the bioguardia_ prefix,
+    # so a grant on BioGuardia Gold schemas (ODP-141) never includes it.
+    gold_audit:
+      +schema: gold_audit
+    bioguardia_shared:
+      +schema: bioguardia_shared
+    bioguardia_biodiversity:
+      +schema: bioguardia_biodiversity
+    bioguardia_operations:
+      +schema: bioguardia_operations
 
 # `make dbt-build` and `make live-gold` pass `--exclude tag:reconciliation`.
 # Run the suite with `make dbt-test-reconciliation`. A plain `dbt build` still includes it.
@@ -64,3 +107,11 @@ tests:
         +tags: ["reconciliation", "storefront_behavior"]
       olist_synth_operations:
         +tags: ["reconciliation", "olist_synth_operations"]
+      gold_audit:
+        +tags: ["reconciliation", "gold_audit"]
+      bioguardia_shared:
+        +tags: ["reconciliation", "bioguardia_shared"]
+      bioguardia_biodiversity:
+        +tags: ["reconciliation", "bioguardia_biodiversity"]
+      bioguardia_operations:
+        +tags: ["reconciliation", "bioguardia_operations"]

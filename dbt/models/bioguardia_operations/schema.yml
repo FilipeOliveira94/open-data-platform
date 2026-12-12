@@ -1,0 +1,71 @@
+version: 2
+# BioGuardia Gold (ODP-103). Incremental models list their driver datasets in
+# meta.gold_drivers (macros/gold_incremental.sql); every model carries
+# column_types with exact: true and gold_boundary.
+models:
+- name: mart_bioguardia_patrol_coverage
+  description: >-
+    Patrol presence per zone and local hour (-03:00): patrols, GPS fixes and
+    patrol-minutes, in the zone each patrol starts in. No patrol, staff,
+    sequence or coordinate. Incremental by day.
+  config:
+    meta:
+      gold_drivers:
+      - bioguardia_ops.patrol_track_points
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          zone_id: varchar
+          hour_start: timestamp
+          event_day: date
+          patrol_count: bigint
+          fix_count: bigint
+          patrol_minutes: double
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - zone_id
+        - hour_start
+  columns:
+  - name: zone_id
+    data_tests:
+    - not_null
+  - name: hour_start
+    data_tests:
+    - not_null
+  - name: event_day
+    data_tests:
+    - not_null
+- name: fct_bioguardia_operations_quality_findings
+  description: >-
+    Quality findings of the operations marts: contract violations of patrols
+    and patrol_track_points (flagged rows stay in Silver and Gold) and hours
+    with fixes of a patrol missing from patrols.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          finding_id: varchar
+          issue_class: varchar
+          reason: varchar
+          source_dataset: varchar
+          business_key: varchar
+          field: varchar
+          detail: varchar
+          silver_action: varchar
+  - gold_boundary
+  columns:
+  - name: finding_id
+    data_tests:
+    - not_null
+    - unique
+  - name: business_key
+    description: >-
+      The quarantine sidecar and row index of a contract violation, never the
+      patrol key (Gold boundary).
+    data_tests:
+    - gold_boundary_keys

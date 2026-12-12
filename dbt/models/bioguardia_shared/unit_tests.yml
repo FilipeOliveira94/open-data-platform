@@ -1,0 +1,60 @@
+version: 2
+
+unit_tests:
+- name: mart_bioguardia_export_days_shows_a_failed_drop_as_a_gap
+  description: >-
+    The ops drop of 2026-10-02 failed its manifest checks and landed nothing,
+    so it has no manifest row: the mart lists that date with drop_landed
+    false, no version and zero rows, never a filled value. 2026-10-03 is in
+    force as version 2. Each source has its own range.
+  model: mart_bioguardia_export_days
+  given:
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {export_date: "2026-10-01", export_version: 1, table_count: 2, rows: 5}
+    - {export_date: "2026-10-01", export_version: 1, table_count: 2, rows: 7}
+    - {export_date: "2026-10-03", export_version: 2, table_count: 1, rows: 4}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {export_date: "2026-10-01", export_version: 1, table_count: 1, rows: 9}
+  expect:
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 2, tables_landed: 2, rows_landed: 12}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: false, export_version: null, tables_in_drop: null, tables_landed: 0, rows_landed: 0}
+    - {source_id: bioguardia_ops, export_date: "2026-10-03", drop_landed: true, export_version: 2, tables_in_drop: 1, tables_landed: 1, rows_landed: 4}
+    - {source_id: bioguardia_finance, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 9}
+
+- name: fct_bioguardia_shared_quality_findings_gap_and_orphan_zone
+  description: >-
+    A zones quarantine finding is kept (flagged); a camera finding belongs to
+    the biodiversity schema. A missing export date and a zone whose reserve is
+    missing are one business finding each.
+  model: fct_bioguardia_shared_quality_findings
+  given:
+  - input: source('gold_staging', 'quarantine_findings')
+    rows:
+    - {source_id: bioguardia_ops, dataset: zones, source_dataset: bioguardia_ops.zones, reason: orphan_fk, field_name: reserve_id, business_key: '{"zone_id":"z9"}', record_index: 2, quarantine_object_key: 'quarantine/bioguardia_ops/zones/dt=2026-10-01/execution_id=2026-10-01-v1/zones.csv.gz.jsonl', detail: 'orphan_fk at record_index=2', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: camera_trap_images, source_dataset: bioguardia_ops.camera_trap_images, reason: invalid_value, field_name: file_bytes, business_key: '{"image_id":"i9"}', record_index: 3, quarantine_object_key: 'quarantine/bioguardia_ops/camera_trap_images/dt=2026-10-01/execution_id=2026-10-01-v1/camera_trap_images.jsonl.gz.jsonl', detail: 'invalid_value at record_index=3', silver_action: flagged}
+  - input: ref('mart_bioguardia_export_days')
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: false}
+  - input: ref('dim_bioguardia_zones')
+    rows:
+    - {zone_id: z1, reserve_name: Reserve one}
+    - {zone_id: z9, reserve_name: null}
+  - input: ref('dim_bioguardia_species')
+    rows:
+    - {species_id: sp1}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: zones, change_type: snapshot, export_date: "2026-10-01", export_version: 1}
+    - {table: camera_trap_images, change_type: append, export_date: "2026-10-01", export_version: 1}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {table: fine_payments, change_type: append, export_date: "2026-10-01", export_version: 1}
+  expect:
+    rows:
+    - {issue_class: contract_violation, reason: orphan_fk, source_dataset: bioguardia_ops.zones, business_key: '{"zone_id":"z9"}', field: reserve_id, silver_action: flagged}
+    - {issue_class: business_anomaly, reason: export_date_missing, source_dataset: bioguardia_ops.export_manifest, business_key: '2026-10-02', field: null, silver_action: null}
+    - {issue_class: business_anomaly, reason: zone_without_reserve, source_dataset: bioguardia_ops.zones, business_key: z9, field: reserve_id, silver_action: null}
