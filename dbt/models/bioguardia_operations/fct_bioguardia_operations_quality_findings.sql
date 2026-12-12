@@ -19,7 +19,7 @@ with contract_violations as (
     silver_action
   from {{ bioguardia_quarantine_in_force(source('gold_staging', 'quarantine_findings')) }} as staged
   where source_id = 'bioguardia_ops'
-    and dataset in ('patrol_track_points', 'patrols')
+    and dataset in ('patrol_track_points', 'patrols', 'deforestation_alerts', 'incidents', 'infraction_notices')
 ),
 
 business as (
@@ -50,6 +50,32 @@ unparsed as (
     cast(null as varchar) as silver_action
   from {{ source('silver', 'bioguardia_ops__patrol_track_points') }}
   where _event_day is null
+),
+
+-- An alert whose linked incident Silver does not hold: a merged duplicate
+-- deleted through deleted_records, or an incident listed only in a failed
+-- drop. The alert stays in mart_bioguardia_alert_response with NULL incident
+-- columns (ODP-138). The alert id names no person. The mart reads
+-- infraction_notices, so a notices-only refresh rebuilds these findings too
+-- (their infraction_notices contract violations).
+-- depends_on: {{ ref('mart_bioguardia_alert_response') }}
+incident_unknown as (
+  select
+    {{ finding_id("array['bioguardia_operations', 'incident_unknown', alert_id]") }} as finding_id,
+    'business_anomaly' as issue_class,
+    'incident_unknown' as reason,
+    'bioguardia_ops.deforestation_alerts' as source_dataset,
+    alert_id as business_key,
+    'linked_incident_id' as field,
+    'Alert whose linked incident is missing from Silver; incident columns NULL in alert response' as detail,
+    cast(null as varchar) as silver_action
+  from {{ source('silver', 'bioguardia_ops__deforestation_alerts') }} as a
+  where a.linked_incident_id is not null
+    and not exists (
+      select 1
+      from {{ source('silver', 'bioguardia_ops__incidents') }} as i
+      where i.incident_id = a.linked_incident_id
+    )
 )
 
 select * from contract_violations
@@ -57,3 +83,5 @@ union all
 select * from business
 union all
 select * from unparsed
+union all
+select * from incident_unknown

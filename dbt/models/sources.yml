@@ -35,6 +35,10 @@ sources:
       - name: bioguardia_ops__species
       - name: bioguardia_ops__export_manifest
       - name: bioguardia_finance__export_manifest
+      # Deforestation alert response time (ODP-138).
+      - name: bioguardia_ops__deforestation_alerts
+      - name: bioguardia_ops__incidents
+      - name: bioguardia_ops__infraction_notices
 
   - name: silver_audit
     database: iceberg
