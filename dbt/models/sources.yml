@@ -29,6 +29,11 @@ sources:
       - name: bioguardia_ops__camera_trap_images
       - name: bioguardia_ops__patrol_track_points
       - name: bioguardia_ops__patrols
+      - name: bioguardia_ops__incidents
+      - name: bioguardia_ops__infraction_notices
+      - name: bioguardia_ops__planting_lots
+      - name: bioguardia_ops__canopy_surveys
+      - name: bioguardia_ops__soil_lab_results
       - name: bioguardia_ops__devices
       - name: bioguardia_ops__zones
       - name: bioguardia_ops__reserves

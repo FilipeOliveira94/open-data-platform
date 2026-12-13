@@ -85,6 +85,8 @@ models:
       +schema: bioguardia_biodiversity
     bioguardia_operations:
       +schema: bioguardia_operations
+    bioguardia_restoration:
+      +schema: bioguardia_restoration
 
 # `make dbt-build` and `make live-gold` pass `--exclude tag:reconciliation`.
 # Run the suite with `make dbt-test-reconciliation`. A plain `dbt build` still includes it.
@@ -115,3 +117,5 @@ tests:
         +tags: ["reconciliation", "bioguardia_biodiversity"]
       bioguardia_operations:
         +tags: ["reconciliation", "bioguardia_operations"]
+      bioguardia_restoration:
+        +tags: ["reconciliation", "bioguardia_restoration"]

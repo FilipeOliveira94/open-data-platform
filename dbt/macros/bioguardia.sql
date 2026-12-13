@@ -65,6 +65,51 @@ cast(date_trunc('week', {{ day_column }}) as date)
 {%- endmacro %}
 
 {#
+  Soil samples for carbon (ODP-157): each sample at its greatest
+  result_version (a correction replaces the first result), with
+  organic_carbon (%) and bulk_density (g/cm3) read from the analytes JSON
+  string, and soil_carbon_mg_ha = organic_carbon x bulk_density x 30 cm
+  (Mg C/ha, exact decimal). A malformed array or value reads as NULL, never
+  fails the build; a sample missing either analyte has a NULL carbon and is
+  a soil_analyte_missing finding. A relation for FROM.
+#}
+{% macro bioguardia_soil_samples(soil) -%}
+(
+  with latest as (
+    select sample_id, result_version, zone_id, _event_day, analytes
+    from (
+      select
+        s.sample_id, s.result_version, s.zone_id, s._event_day, s.analytes,
+        row_number() over (partition by s.sample_id order by s.result_version desc) as version_rank
+      from {{ soil }} as s
+    ) as ranked
+    where version_rank = 1
+  ),
+  measured as (
+    select
+      l.sample_id,
+      l.result_version,
+      coalesce(l.zone_id, 'unknown') as zone_id,
+      l._event_day,
+      max(case when a.analyte = 'organic_carbon' then try_cast(a.value as decimal(18, 6)) end) as organic_carbon_pct,
+      max(case when a.analyte = 'bulk_density' then try_cast(a.value as decimal(18, 6)) end) as bulk_density_g_cm3
+    from latest as l
+    left join unnest(
+      coalesce(
+        try(cast(json_parse(l.analytes) as array(row(analyte varchar, value varchar)))),
+        cast(array[] as array(row(analyte varchar, value varchar)))
+      )
+    ) as a (analyte, value) on true
+    group by l.sample_id, l.result_version, coalesce(l.zone_id, 'unknown'), l._event_day
+  )
+  select
+    sample_id, result_version, zone_id, _event_day, organic_carbon_pct, bulk_density_g_cm3,
+    organic_carbon_pct * bulk_density_g_cm3 * 30 as soil_carbon_mg_ha
+  from measured
+)
+{%- endmacro %}
+
+{#
   The animal detections inside camera_trap_images.detections (a JSON array of
   {label, species_id, count, ...}), for a CROSS JOIN: columns label,
   species_id, individuals. Images with people never reach this: callers

@@ -10,6 +10,7 @@ covered:
 - fct_acquisition_quality_findings
 - fct_bioguardia_biodiversity_quality_findings
 - fct_bioguardia_operations_quality_findings
+- fct_bioguardia_restoration_quality_findings
 - fct_bioguardia_shared_quality_findings
 - fct_catalog_quality_findings
 - fct_crm_quality_findings
@@ -21,8 +22,12 @@ covered:
 - int_order_primary_payment
 - mart_bioguardia_camera_effort
 - mart_bioguardia_camera_occupancy
+- mart_bioguardia_carbon_stock
+- mart_bioguardia_enforcement_outcomes
 - mart_bioguardia_export_days
+- mart_bioguardia_incident_lifecycle
 - mart_bioguardia_patrol_coverage
+- mart_bioguardia_planting_survival
 - mart_bioguardia_species_activity
 - mart_bioguardia_zone_diversity
 - mart_catalog_review_patterns
