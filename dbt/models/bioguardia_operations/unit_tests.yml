@@ -68,6 +68,9 @@ unit_tests:
   - input: source('silver', 'bioguardia_ops__incidents')
     format: sql
     rows: select cast(null as varchar) as incident_id where false
+  - input: ref('mart_bioguardia_alert_response')
+    format: sql
+    rows: select cast(null as varchar) as alert_id where false
   expect:
     rows:
     # The staged key names the patrol; Gold keys the finding by sidecar and row.
@@ -161,6 +164,10 @@ unit_tests:
   - input: source('silver', 'bioguardia_ops__incidents')
     rows:
     - {incident_id: i1}
+  # Lineage only (depends_on): the findings read no column of the mart.
+  - input: ref('mart_bioguardia_alert_response')
+    format: sql
+    rows: select cast(null as varchar) as alert_id where false
   expect:
     rows:
     - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.deforestation_alerts, business_key: 'quarantine/bioguardia_ops/deforestation_alerts/dt=2026-10-01/execution_id=2026-10-01-v1/q.jsonl#2', field: area_ha, silver_action: flagged}

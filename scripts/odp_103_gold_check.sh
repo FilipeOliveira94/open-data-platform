@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ODP-103 live evidence: incremental BioGuardia Gold on this checkout's stack.
 #
-#   scripts/odp_103_gold_check.sh all|generate|rounds|scale1|rebuild
+#   scripts/odp_103_gold_check.sh all|generate|rounds|notices|scale1|rebuild
 #
 # generate  Drops 2026-10-01..14 at scale 0.1, seed 7 (10-01 has a version 2;
 #           10-12 is a defect day with a missing file).
@@ -16,7 +16,9 @@
 #                10-12 is a gap, the week of 10-12 has days_landed 1
 #             r7 10-14 with the dbt build killed during the species MERGE
 #                (client and Trino query), then the same build again
-# scale1    One scale-1 drop (10-15): incremental dbt durations.
+# notices   n1 10-15..10-21 at scale 0.1 (ODP-138): incidents opened by alerts
+#           get their infraction notices (1 to 15 days later).
+# scale1    One scale-1 drop (10-22): incremental dbt durations.
 # rebuild   Saves the incremental marts, drops them and the applied log,
 #           rebuilds every BioGuardia model from Silver, and compares
 #           (full-build time).
@@ -234,11 +236,19 @@ kill_round() {  # r7: kill the dbt build during the species MERGE, then retry
   report "${label}"
 }
 
+notices() {  # ODP-138: a week more at scale 0.1, so alert incidents get notices
+  SCENARIO=notices
+  timed generate-notices uv run python -m open_data_platform.simulators.bioguardia \
+    export generate --start 2026-10-15 --end 2026-10-21 --source all --workers 4 || return 1
+  round n1 2026-10-15:1 2026-10-16:1 2026-10-17:1 2026-10-18:1 2026-10-19:1 2026-10-20:1 2026-10-21:1
+  check "n1: alerts link to infraction notices" test "$(q "SELECT count(notice_id) FROM ${O}.mart_bioguardia_alert_response")" -gt 0
+}
+
 scale1() {
   SCENARIO=scale1
   ODP_BIOGUARDIA_SCALE=1 timed generate-scale1 uv run python -m open_data_platform.simulators.bioguardia \
-    export generate --start 2026-10-15 --end 2026-10-15 --source all --workers 4 || return 1
-  round r8 2026-10-15:1
+    export generate --start 2026-10-22 --end 2026-10-22 --source all --workers 4 || return 1
+  round r8 2026-10-22:1
 }
 
 rebuild() {  # save the incremental marts, rebuild every model from Silver, compare
@@ -297,8 +307,9 @@ case "${1:-}" in
   rounds) rounds ;;
   scale1) scale1 ;;
   rebuild) rebuild ;;
-  all) generate; rounds; scale1; rebuild ;;
-  *) echo "usage: $0 all|generate|rounds|scale1|rebuild" >&2; exit 2 ;;
+  notices) notices ;;
+  all) generate; rounds; notices; scale1; rebuild ;;
+  *) echo "usage: $0 all|generate|rounds|notices|scale1|rebuild" >&2; exit 2 ;;
 esac
 log "failures: ${FAILURES}"
 exit $(( FAILURES > 0 ))
