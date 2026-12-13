@@ -144,13 +144,111 @@ models:
       it. Counts only dates up to the last landed drop.
     data_tests:
     - not_null
+- name: mart_bioguardia_incident_lifecycle
+  description: >-
+    One row per incident in Silver, in its current state: type, severity,
+    reporter type, report time, current status and the hours from report to
+    it. Resolved means closed or dismissed. No reporter id, source device,
+    patrol id, coordinates or notes. Full table.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          incident_id: varchar
+          reserve_id: varchar
+          zone_id: varchar
+          incident_type: varchar
+          severity: bigint
+          reported_by_type: varchar
+          reported_at: timestamp
+          reported_day: date
+          estimated_area_ha: decimal
+          status: varchar
+          status_changed_at: timestamp
+          is_resolved: boolean
+          resolved_at: timestamp
+          hours_to_resolution: double
+          hours_to_current_status: double
+  - gold_boundary
+  columns:
+  - name: incident_id
+    description: The incident, the key mart_bioguardia_alert_response links alerts to.
+    data_tests:
+    - not_null
+    - unique
+  - name: incident_type
+    description: The source's closed set, or unknown for a flagged NULL type.
+    data_tests:
+    - not_null
+  - name: reported_day
+    description: Local (-03:00) day of reported_at; NULL when it did not parse.
+  - name: is_resolved
+    description: Status closed or dismissed. referred_to_police stays open for the agency.
+    data_tests:
+    - not_null
+  - name: resolved_at
+    description: status_changed_at of a resolved incident.
+  - name: hours_to_resolution
+    description: Hours from report to resolution; NULL while open.
+  - name: hours_to_current_status
+    description: Hours from report to the current status.
+- name: mart_bioguardia_enforcement_outcomes
+  description: >-
+    Infraction notices and their fines per reserve, issued month, infraction
+    type, offender type and current status, with the exact decimal fine sum.
+    No offender name or document. Full table.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          reserve_id: varchar
+          issued_month: date
+          infraction_type: varchar
+          offender_type: varchar
+          status: varchar
+          notices: bigint
+          fine_amount_brl: decimal
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - reserve_id
+        - issued_month
+        - infraction_type
+        - offender_type
+        - status
+  columns:
+  - name: reserve_id
+    description: Reserve of the notice's incident; unknown when the incident is not in Silver.
+    data_tests:
+    - not_null
+  - name: issued_month
+    data_tests:
+    - not_null
+  - name: infraction_type
+    data_tests:
+    - not_null
+  - name: offender_type
+    data_tests:
+    - not_null
+  - name: status
+    data_tests:
+    - not_null
+  - name: fine_amount_brl
+    description: >-
+      Exact sum of the fines in BRL after any reduction. A flagged negative
+      fine stays in it (the findings list it).
 - name: fct_bioguardia_operations_quality_findings
   description: >-
     Quality findings of the operations marts: contract violations of patrols,
     patrol_track_points, deforestation_alerts, incidents and
     infraction_notices (flagged rows stay in Silver and Gold), hours with
-    fixes of a patrol missing from patrols, alerts whose linked incident is
-    missing from Silver, and alert response durations below zero.
+    fixes of a patrol missing from patrols, alerts and notices whose incident
+    is missing from Silver (incident_unknown, told apart by source_dataset),
+    alert response durations below zero, and rows whose event time did not
+    parse.
   data_tests:
   - column_types:
       arguments:
@@ -170,9 +268,14 @@ models:
     data_tests:
     - not_null
     - unique
+  - name: reason
+    description: >-
+      The contract violation or business anomaly. incident_unknown covers
+      alerts and notices; filter on source_dataset to count one of them.
   - name: business_key
     description: >-
       The quarantine sidecar and row index of a contract violation, never the
-      patrol key (Gold boundary).
+      patrol key (Gold boundary); the alert or notice id of an
+      incident_unknown; the Bronze file and row of an event_time_unparsed.
     data_tests:
     - gold_boundary_keys

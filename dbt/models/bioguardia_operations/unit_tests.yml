@@ -65,9 +65,13 @@ unit_tests:
   - input: source('silver', 'bioguardia_ops__deforestation_alerts')
     format: sql
     rows: select cast(null as varchar) as alert_id, cast(null as varchar) as linked_incident_id where false
+  # A dated incident and its notice: no finding (ODP-157).
   - input: source('silver', 'bioguardia_ops__incidents')
-    format: sql
-    rows: select cast(null as varchar) as incident_id where false
+    rows:
+    - {incident_id: i0, raw_object_key: "bioguardia_ops/incidents/dt=2026-10-01/part-0.csv.gz", record_index: 0, _event_day: "2026-10-01"}
+  - input: source('silver', 'bioguardia_ops__infraction_notices')
+    rows:
+    - {notice_id: n0, incident_id: i0, raw_object_key: "bioguardia_ops/infraction_notices/dt=2026-10-01/part-0.csv.gz", record_index: 0, _event_day: "2026-10-01"}
   - input: ref('mart_bioguardia_alert_response')
     format: sql
     rows: select cast(null as varchar) as alert_id, cast(null as bigint) as days_to_validation, cast(null as double) as hours_validation_to_incident, cast(null as bigint) as days_incident_to_notice, cast(null as bigint) as days_to_notice where false
@@ -153,9 +157,10 @@ unit_tests:
   - input: ref('mart_bioguardia_patrol_coverage')
     format: sql
     rows: select cast(null as varchar) as zone_id, cast(null as timestamp(6)) as hour_start where false
+  # A dated fix: no finding.
   - input: source('silver', 'bioguardia_ops__patrol_track_points')
-    format: sql
-    rows: select cast(null as varchar) as raw_object_key, cast(null as bigint) as record_index, cast(null as date) as _event_day where false
+    rows:
+    - {raw_object_key: "bioguardia_ops/patrol_track_points/dt=2026-10-01/part-0.jsonl.gz", record_index: 0, _event_day: "2026-10-01"}
   - input: source('silver', 'bioguardia_ops__deforestation_alerts')
     rows:
     - {alert_id: a1, linked_incident_id: i1}
@@ -163,7 +168,11 @@ unit_tests:
     - {alert_id: a5, linked_incident_id: i9}
   - input: source('silver', 'bioguardia_ops__incidents')
     rows:
-    - {incident_id: i1}
+    - {incident_id: i1, raw_object_key: "bioguardia_ops/incidents/dt=2026-10-01/part-0.csv.gz", record_index: 0, _event_day: "2026-10-01"}
+  # n1 names an incident Silver holds: no notice finding (ODP-157).
+  - input: source('silver', 'bioguardia_ops__infraction_notices')
+    rows:
+    - {notice_id: n1, incident_id: i1, raw_object_key: "bioguardia_ops/infraction_notices/dt=2026-10-01/part-0.csv.gz", record_index: 0, _event_day: "2026-10-01"}
   # a1 has nothing negative; a2 a negative hour; a3 two negative day columns.
   - input: ref('mart_bioguardia_alert_response')
     rows:
@@ -178,3 +187,105 @@ unit_tests:
     - {issue_class: business_anomaly, reason: duration_negative, source_dataset: bioguardia_ops.deforestation_alerts, business_key: a2, field: hours_validation_to_incident, silver_action: null}
     - {issue_class: business_anomaly, reason: duration_negative, source_dataset: bioguardia_ops.deforestation_alerts, business_key: a3, field: days_incident_to_notice, silver_action: null}
     - {issue_class: business_anomaly, reason: duration_negative, source_dataset: bioguardia_ops.deforestation_alerts, business_key: a3, field: days_to_notice, silver_action: null}
+
+- name: fct_bioguardia_operations_quality_findings_incidents_and_notices
+  description: >-
+    Incident and notice sidecars are keyed by sidecar and row like the patrol
+    rows. The incidents sidecar of 2026-10-01 version 1 is superseded by
+    version 2; the notices sidecars of 2026-09-30 and 2026-10-01 are both in
+    force (change table). N2's incident I9 is not in Silver (a merged
+    duplicate deleted by its tombstone): one incident_unknown finding keyed
+    by the notice. An incident and a notice whose event time did not parse
+    are keyed by their Bronze file and row.
+  model: fct_bioguardia_operations_quality_findings
+  given:
+  - input: source('gold_staging', 'quarantine_findings')
+    rows:
+    - {source_id: bioguardia_ops, dataset: incidents, source_dataset: bioguardia_ops.incidents, reason: orphan_fk, field_name: zone_id, business_key: '{"incident_id":"I1"}', record_index: 2, quarantine_object_key: 'quarantine/bioguardia_ops/incidents/dt=2026-10-01/execution_id=2026-10-01-v1/q.jsonl', detail: 'orphan_fk at record_index=2', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: incidents, source_dataset: bioguardia_ops.incidents, reason: orphan_fk, field_name: zone_id, business_key: '{"incident_id":"I1"}', record_index: 2, quarantine_object_key: 'quarantine/bioguardia_ops/incidents/dt=2026-10-01/execution_id=2026-10-01-v2/q.jsonl', detail: 'orphan_fk at record_index=2', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: infraction_notices, source_dataset: bioguardia_ops.infraction_notices, reason: invalid_value, field_name: fine_amount_brl, business_key: '{"notice_id":"N1"}', record_index: 5, quarantine_object_key: 'quarantine/bioguardia_ops/infraction_notices/dt=2026-09-30/execution_id=2026-09-30-v1/q.jsonl', detail: 'invalid_value at record_index=5', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: infraction_notices, source_dataset: bioguardia_ops.infraction_notices, reason: invalid_value, field_name: fine_amount_brl, business_key: '{"notice_id":"N1"}', record_index: 5, quarantine_object_key: 'quarantine/bioguardia_ops/infraction_notices/dt=2026-10-01/execution_id=2026-10-01-v2/q.jsonl', detail: 'invalid_value at record_index=5', silver_action: flagged}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: incidents, change_type: change, export_date: "2026-10-01", export_version: 1}
+    - {table: incidents, change_type: change, export_date: "2026-10-01", export_version: 2}
+    - {table: infraction_notices, change_type: change, export_date: "2026-09-30", export_version: 1}
+    - {table: infraction_notices, change_type: change, export_date: "2026-10-01", export_version: 2}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {table: fine_payments, change_type: append, export_date: "2026-10-01", export_version: 1}
+  - input: ref('mart_bioguardia_patrol_coverage')
+    rows:
+    - {zone_id: z1, hour_start: "2026-10-01 10:00:00"}
+  - input: source('silver', 'bioguardia_ops__patrol_track_points')
+    rows:
+    - {raw_object_key: "bioguardia_ops/patrol_track_points/dt=2026-10-01/part-0.jsonl.gz", record_index: 8, _event_day: "2026-10-01"}
+  - input: source('silver', 'bioguardia_ops__incidents')
+    rows:
+    - {incident_id: I1, raw_object_key: "bioguardia_ops/incidents/dt=2026-10-01/part-0.csv.gz", record_index: 0, _event_day: "2026-10-01"}
+    - {incident_id: I2, raw_object_key: "bioguardia_ops/incidents/dt=2026-10-01/part-0.csv.gz", record_index: 4, _event_day: null}
+  - input: source('silver', 'bioguardia_ops__infraction_notices')
+    rows:
+    - {notice_id: N1, incident_id: I1, raw_object_key: "bioguardia_ops/infraction_notices/dt=2026-10-01/part-0.csv.gz", record_index: 0, _event_day: "2026-10-01"}
+    - {notice_id: N2, incident_id: I9, raw_object_key: "bioguardia_ops/infraction_notices/dt=2026-10-01/part-0.csv.gz", record_index: 1, _event_day: "2026-10-01"}
+    - {notice_id: N3, incident_id: I2, raw_object_key: "bioguardia_ops/infraction_notices/dt=2026-10-01/part-0.csv.gz", record_index: 2, _event_day: null}
+  - input: source('silver', 'bioguardia_ops__deforestation_alerts')
+    format: sql
+    rows: select cast(null as varchar) as alert_id, cast(null as varchar) as linked_incident_id where false
+  - input: ref('mart_bioguardia_alert_response')
+    format: sql
+    rows: select cast(null as varchar) as alert_id, cast(null as bigint) as days_to_validation, cast(null as double) as hours_validation_to_incident, cast(null as bigint) as days_incident_to_notice, cast(null as bigint) as days_to_notice where false
+  expect:
+    rows:
+    - {issue_class: contract_violation, reason: orphan_fk, source_dataset: bioguardia_ops.incidents, business_key: 'quarantine/bioguardia_ops/incidents/dt=2026-10-01/execution_id=2026-10-01-v2/q.jsonl#2', field: zone_id, silver_action: flagged}
+    - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.infraction_notices, business_key: 'quarantine/bioguardia_ops/infraction_notices/dt=2026-09-30/execution_id=2026-09-30-v1/q.jsonl#5', field: fine_amount_brl, silver_action: flagged}
+    - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.infraction_notices, business_key: 'quarantine/bioguardia_ops/infraction_notices/dt=2026-10-01/execution_id=2026-10-01-v2/q.jsonl#5', field: fine_amount_brl, silver_action: flagged}
+    - {issue_class: business_anomaly, reason: incident_unknown, source_dataset: bioguardia_ops.infraction_notices, business_key: 'N2', field: incident_id, silver_action: null}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.incidents, business_key: 'bioguardia_ops/incidents/dt=2026-10-01/part-0.csv.gz#4', field: reported_at, silver_action: null}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.infraction_notices, business_key: 'bioguardia_ops/infraction_notices/dt=2026-10-01/part-0.csv.gz#2', field: issued_on, silver_action: null}
+
+- name: mart_bioguardia_incident_lifecycle_resolution_and_boundary
+  description: >-
+    One row per incident in its current state. I1 closed 48 hours after its
+    report: resolved. I2 was referred to the police 36 hours after: open for
+    the agency. I3 has a NULL incident_type (flagged) and reads unknown. The
+    fixture carries reporter ids, a source device, a patrol, coordinates and
+    notes; the mart has none of those columns (column_types exact and the
+    Gold boundary test check the built table).
+  model: mart_bioguardia_incident_lifecycle
+  given:
+  - input: source('silver', 'bioguardia_ops__incidents')
+    rows:
+    - {incident_id: I1, reserve_id: r1, zone_id: z1, incident_type: illegal_logging, severity: 3, reported_by_type: patrol, reporter_staff_id: STF-1, patrol_id: PAT-1, lat: -3.100000, lon: -60.000000, notes: 'planted note', reported_at: "2026-10-01 08:00:00 -03:00", _event_day: "2026-10-01", status: closed, status_changed_at: "2026-10-03 08:00:00 -03:00"}
+    - {incident_id: I2, reserve_id: r1, zone_id: z1, incident_type: poaching, severity: 4, reported_by_type: citizen, reporter_citizen_id: CIT-1, reported_at: "2026-10-01 08:00:00 -03:00", _event_day: "2026-10-01", status: referred_to_police, status_changed_at: "2026-10-02 20:00:00 -03:00"}
+    - {incident_id: I3, reserve_id: r2, zone_id: z2, incident_type: null, severity: 1, reported_by_type: sensor_alert, source_device_id: DEV-1, reported_at: "2026-10-02 23:30:00 -03:00", _event_day: "2026-10-02", status: reported, status_changed_at: "2026-10-02 23:30:00 -03:00"}
+  expect:
+    rows:
+    - {incident_id: I1, incident_type: illegal_logging, reported_day: "2026-10-01", status: closed, is_resolved: true, hours_to_resolution: 48.0, hours_to_current_status: 48.0}
+    - {incident_id: I2, incident_type: poaching, reported_day: "2026-10-01", status: referred_to_police, is_resolved: false, hours_to_resolution: null, hours_to_current_status: 36.0}
+    - {incident_id: I3, incident_type: unknown, reported_day: "2026-10-02", status: reported, is_resolved: false, hours_to_resolution: null, hours_to_current_status: 0.0}
+
+- name: mart_bioguardia_enforcement_outcomes_exact_fines_and_unknown_incident
+  description: >-
+    N1 and N2 share a group: their fines sum exactly (0.10 + 0.20 = 0.30). N4's
+    incident I9 is not in Silver (tombstoned as a merged duplicate), so it
+    counts under reserve unknown, and its flagged negative fine stays in the
+    sum. N5's issued_on did not parse: no month.
+  model: mart_bioguardia_enforcement_outcomes
+  given:
+  - input: source('silver', 'bioguardia_ops__infraction_notices')
+    rows:
+    - {notice_id: N1, incident_id: I1, offender_type: individual, offender_name: 'planted name', offender_document: '000.000.000-00', infraction_type: illegal_logging, _event_day: "2026-10-05", fine_amount_brl: 0.10, status: issued}
+    - {notice_id: N2, incident_id: I1, offender_type: individual, infraction_type: illegal_logging, _event_day: "2026-10-20", fine_amount_brl: 0.20, status: issued}
+    - {notice_id: N3, incident_id: I2, offender_type: company, infraction_type: poaching, _event_day: "2026-10-06", fine_amount_brl: 1000.00, status: paid}
+    - {notice_id: N4, incident_id: I9, offender_type: individual, infraction_type: poaching, _event_day: "2026-10-07", fine_amount_brl: -500.00, status: issued}
+    - {notice_id: N5, incident_id: I1, offender_type: individual, infraction_type: poaching, _event_day: null, fine_amount_brl: 70.00, status: issued}
+  - input: source('silver', 'bioguardia_ops__incidents')
+    rows:
+    - {incident_id: I1, reserve_id: r1}
+    - {incident_id: I2, reserve_id: r2}
+  expect:
+    rows:
+    - {reserve_id: r1, issued_month: "2026-10-01", infraction_type: illegal_logging, offender_type: individual, status: issued, notices: 2, fine_amount_brl: 0.30}
+    - {reserve_id: r2, issued_month: "2026-10-01", infraction_type: poaching, offender_type: company, status: paid, notices: 1, fine_amount_brl: 1000.00}
+    - {reserve_id: unknown, issued_month: "2026-10-01", infraction_type: poaching, offender_type: individual, status: issued, notices: 1, fine_amount_brl: -500.00}

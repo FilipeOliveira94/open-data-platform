@@ -1,0 +1,175 @@
+version: 2
+# BioGuardia restoration Gold (ODP-157). Full tables: they read change
+# tables (planting_lots, soil_lab_results), a monthly append table
+# (canopy_surveys) and zones. Every model carries column_types with
+# exact: true and gold_boundary (tests/unit/lakehouse/
+# test_bioguardia_gold_boundary.py).
+models:
+- name: mart_bioguardia_planting_survival
+  description: >-
+    Planting survival per zone, species, planting month and check (30, 90 or
+    365 days after planting). Survival is seedling-weighted over the lots
+    that had the check; a check no lot has reached yet has lots_checked 0 and
+    NULL survival. Full table.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          zone_id: varchar
+          species_id: varchar
+          planted_month: date
+          check_day: integer
+          lots_planted: bigint
+          seedlings_planted: bigint
+          lots_checked: bigint
+          seedlings_checked: bigint
+          surviving_seedlings: decimal
+          survival_pct: double
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - zone_id
+        - species_id
+        - planted_month
+        - check_day
+  columns:
+  - name: zone_id
+    description: Restoration zone of the lot; unknown when the lot has none.
+    data_tests:
+    - not_null
+  - name: species_id
+    description: Native tree species planted; an orphan id stays (D-013).
+    data_tests:
+    - not_null
+  - name: planted_month
+    description: First day of the lot's planting month.
+    data_tests:
+    - not_null
+  - name: check_day
+    description: The survival check, in days after planting.
+    data_tests:
+    - not_null
+    - accepted_range:
+        arguments:
+          min_value: 30
+          max_value: 365
+  - name: lots_planted
+    description: Lots planted in the month, including flagged ones.
+  - name: seedlings_planted
+    description: >-
+      Seedlings of those lots. A flagged non-positive count stays in it, so
+      the total can be lower than the seedlings of the valid lots.
+  - name: lots_checked
+    description: Lots with this check and a positive seedlings_count, the lots in the weights.
+  - name: seedlings_checked
+    description: Seedlings of the checked lots, the denominator of survival_pct.
+  - name: surviving_seedlings
+    description: Exact sum of seedlings x survival / 100 over the checked lots; NULL when none.
+  - name: survival_pct
+    description: >-
+      Seedling-weighted survival (%), from the exact sums. A source value
+      outside 0 to 100 passes through and is a survival_pct_out_of_range
+      finding.
+- name: mart_bioguardia_carbon_stock
+  description: >-
+    Carbon per zone and month. Above ground: mean agb_mg_ha of the month's
+    drone surveys x 0.47. Soil: organic_carbon % x bulk_density g/cm3 x 30 cm
+    per sample at its latest result_version, averaged over the month's
+    samples. Stock = density x the zone's current area. Nothing is carried
+    from another month; totals need both parts. Full table, so late lab
+    results restate their month.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          zone_id: varchar
+          month_start: date
+          surveys: bigint
+          survey_drop_landed: boolean
+          agb_carbon_density_mg_ha: double
+          soil_samples: bigint
+          soil_samples_measured: bigint
+          soil_carbon_density_mg_ha: double
+          total_carbon_density_mg_ha: double
+          zone_area_ha: decimal
+          agb_carbon_stock_mg: double
+          soil_carbon_stock_mg: double
+          total_carbon_stock_mg: double
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - zone_id
+        - month_start
+  columns:
+  - name: zone_id
+    description: Zone surveyed or sampled; unknown for a flagged NULL zone.
+    data_tests:
+    - not_null
+  - name: month_start
+    description: First day of the month flown (surveys) or collected (samples).
+    data_tests:
+    - not_null
+  - name: surveys
+    description: Drone LiDAR surveys of the zone flown in the month.
+  - name: survey_drop_landed
+    description: >-
+      Whether the ops drop of the next month's first day, which delivers the
+      month's surveys, landed (mart_bioguardia_export_days). False with no
+      surveys means a gap, not an absence of flights. The latest month reads
+      false until that drop arrives, as export days end at the last landed
+      date.
+  - name: agb_carbon_density_mg_ha
+    description: >-
+      Mean agb_mg_ha x 0.47 over the surveys with a value, Mg C per hectare;
+      NULL without one.
+  - name: soil_samples
+    description: Soil samples collected in the month, each at its latest result_version.
+  - name: soil_samples_measured
+    description: Those with a readable organic_carbon and bulk_density.
+  - name: soil_carbon_density_mg_ha
+    description: Mean of organic_carbon x bulk_density x 30, Mg C per hectare (0 to 30 cm).
+  - name: total_carbon_density_mg_ha
+    description: Above-ground plus soil density; NULL when either is missing.
+  - name: zone_area_ha
+    description: The zone's current area; NULL when the zone is missing from zones.
+  - name: agb_carbon_stock_mg
+    description: Above-ground density x area, Mg C.
+  - name: soil_carbon_stock_mg
+    description: Soil density x area, Mg C.
+  - name: total_carbon_stock_mg
+    description: Total density x area, Mg C; NULL when either part is missing.
+- name: fct_bioguardia_restoration_quality_findings
+  description: >-
+    Quality findings of the restoration marts: contract violations of
+    planting_lots, canopy_surveys and soil_lab_results in force (flagged rows
+    stay in Silver and Gold), and zone_unknown, soil_analyte_missing,
+    survival_pct_out_of_range and event_time_unparsed.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          finding_id: varchar
+          issue_class: varchar
+          reason: varchar
+          source_dataset: varchar
+          business_key: varchar
+          field: varchar
+          detail: varchar
+          silver_action: varchar
+  - gold_boundary
+  columns:
+  - name: finding_id
+    data_tests:
+    - not_null
+    - unique
+  - name: business_key
+    description: >-
+      The staged source key (lot, survey or sample id as JSON), a zone and
+      month, a sample and version, a lot id, or a Bronze file and row.
+    data_tests:
+    - gold_boundary_keys

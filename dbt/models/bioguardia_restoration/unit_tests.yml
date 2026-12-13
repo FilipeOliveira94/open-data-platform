@@ -1,0 +1,140 @@
+version: 2
+
+unit_tests:
+- name: mart_bioguardia_planting_survival_weights_seedlings_over_checked_lots
+  description: >-
+    Survival is seedling-weighted over the lots that had the check: L1 (100
+    seedlings, 90%) and L2 (300, 70%) give 75%, not the plain mean of 80%. L3
+    is a flagged lot with -250 seedlings: it stays in lots_planted and
+    seedlings_planted but leaves the weights (with it, survival would read
+    83.3%). L2 has no 90-day check, so the 90-day row weighs L1 alone; no lot
+    reached 365 days, so that row has lots_checked 0 and NULL survival. L4 is
+    another planting month. L5's 130% (no contract range) passes through. A
+    lot whose planted_on did not parse belongs to no month.
+  model: mart_bioguardia_planting_survival
+  given:
+  - input: source('silver', 'bioguardia_ops__planting_lots')
+    rows:
+    - {lot_id: L1, zone_id: z1, species_id: s1, _event_day: "2026-09-03", seedlings_count: 100, survival_pct_30d: 90.00, survival_pct_90d: 80.00, survival_pct_365d: null}
+    - {lot_id: L2, zone_id: z1, species_id: s1, _event_day: "2026-09-20", seedlings_count: 300, survival_pct_30d: 70.00, survival_pct_90d: null, survival_pct_365d: null}
+    - {lot_id: L3, zone_id: z1, species_id: s1, _event_day: "2026-09-25", seedlings_count: -250, survival_pct_30d: 70.00, survival_pct_90d: null, survival_pct_365d: null}
+    - {lot_id: L4, zone_id: z1, species_id: s1, _event_day: "2026-10-02", seedlings_count: 50, survival_pct_30d: null, survival_pct_90d: null, survival_pct_365d: null}
+    - {lot_id: L5, zone_id: z2, species_id: s1, _event_day: "2026-09-05", seedlings_count: 10, survival_pct_30d: 130.00, survival_pct_90d: null, survival_pct_365d: null}
+    - {lot_id: L6, zone_id: z1, species_id: s1, _event_day: null, seedlings_count: 40, survival_pct_30d: 50.00, survival_pct_90d: null, survival_pct_365d: null}
+  expect:
+    rows:
+    - {zone_id: z1, species_id: s1, planted_month: "2026-09-01", check_day: 30, lots_planted: 3, seedlings_planted: 150, lots_checked: 2, seedlings_checked: 400, surviving_seedlings: 300.0000, survival_pct: 75.0}
+    - {zone_id: z1, species_id: s1, planted_month: "2026-09-01", check_day: 90, lots_planted: 3, seedlings_planted: 150, lots_checked: 1, seedlings_checked: 100, surviving_seedlings: 80.0000, survival_pct: 80.0}
+    - {zone_id: z1, species_id: s1, planted_month: "2026-09-01", check_day: 365, lots_planted: 3, seedlings_planted: 150, lots_checked: 0, seedlings_checked: 0, surviving_seedlings: null, survival_pct: null}
+    - {zone_id: z1, species_id: s1, planted_month: "2026-10-01", check_day: 30, lots_planted: 1, seedlings_planted: 50, lots_checked: 0, seedlings_checked: 0, surviving_seedlings: null, survival_pct: null}
+    - {zone_id: z1, species_id: s1, planted_month: "2026-10-01", check_day: 90, lots_planted: 1, seedlings_planted: 50, lots_checked: 0, seedlings_checked: 0, surviving_seedlings: null, survival_pct: null}
+    - {zone_id: z1, species_id: s1, planted_month: "2026-10-01", check_day: 365, lots_planted: 1, seedlings_planted: 50, lots_checked: 0, seedlings_checked: 0, surviving_seedlings: null, survival_pct: null}
+    - {zone_id: z2, species_id: s1, planted_month: "2026-09-01", check_day: 30, lots_planted: 1, seedlings_planted: 10, lots_checked: 1, seedlings_checked: 10, surviving_seedlings: 13.0000, survival_pct: 130.0}
+    - {zone_id: z2, species_id: s1, planted_month: "2026-09-01", check_day: 90, lots_planted: 1, seedlings_planted: 10, lots_checked: 0, seedlings_checked: 0, surviving_seedlings: null, survival_pct: null}
+    - {zone_id: z2, species_id: s1, planted_month: "2026-09-01", check_day: 365, lots_planted: 1, seedlings_planted: 10, lots_checked: 0, seedlings_checked: 0, surviving_seedlings: null, survival_pct: null}
+
+- name: mart_bioguardia_carbon_stock_latest_result_and_no_fill
+  description: >-
+    Above-ground carbon is the mean agb_mg_ha of the month's surveys x 0.47
+    (z1 in September: 100 and 200 give 70.5). Soil carbon is organic_carbon x
+    bulk_density x 30 from each sample's greatest result_version: S1's
+    correction (3.0 x 1.0) replaces its first result (2.0 x 1.0), so z1 reads
+    (90 + 45) / 2 = 67.5. A malformed value (S3) or array (S6) leaves the
+    sample out of the mean but in soil_samples. z1 has no survey in October:
+    its above-ground carbon and total stay NULL, never filled from September,
+    and the drop of 2026-11-01 that would carry October's flights failed. A
+    sample with a NULL zone counts under zone unknown, which has no area, so
+    no stock. A month with one part only has no total. z2's survey C5 has no
+    agb_mg_ha (a flagged row): it counts in surveys but not in the mean, so
+    z2 still reads 23.5, not 11.75.
+  model: mart_bioguardia_carbon_stock
+  given:
+  - input: source('silver', 'bioguardia_ops__canopy_surveys')
+    rows:
+    - {survey_id: C1, zone_id: z1, _event_day: "2026-09-10", agb_mg_ha: 100.00}
+    - {survey_id: C2, zone_id: z1, _event_day: "2026-09-20", agb_mg_ha: 200.00}
+    - {survey_id: C3, zone_id: z2, _event_day: "2026-09-15", agb_mg_ha: 50.00}
+    - {survey_id: C4, zone_id: z2, _event_day: null, agb_mg_ha: 999.00}
+    - {survey_id: C5, zone_id: z2, _event_day: "2026-09-25", agb_mg_ha: null}
+  - input: source('silver', 'bioguardia_ops__soil_lab_results')
+    rows:
+    - {sample_id: S1, result_version: 1, zone_id: z1, _event_day: "2026-09-05", analytes: '[{"analyte":"organic_carbon","value":"2.0","unit":"%"},{"analyte":"bulk_density","value":"1.0","unit":"g/cm3"}]'}
+    - {sample_id: S1, result_version: 2, zone_id: z1, _event_day: "2026-09-05", analytes: '[{"analyte":"organic_carbon","value":"3.0","unit":"%"},{"analyte":"bulk_density","value":"1.0","unit":"g/cm3"}]'}
+    - {sample_id: S2, result_version: 1, zone_id: z1, _event_day: "2026-09-25", analytes: '[{"analyte":"organic_carbon","value":"1.0","unit":"%"},{"analyte":"bulk_density","value":"1.5","unit":"g/cm3"},{"analyte":"ph_h2o","value":"5.2","unit":"pH"}]'}
+    - {sample_id: S3, result_version: 1, zone_id: z1, _event_day: "2026-10-03", analytes: '[{"analyte":"organic_carbon","value":"abc","unit":"%"},{"analyte":"bulk_density","value":"1.2","unit":"g/cm3"}]'}
+    - {sample_id: S4, result_version: 1, zone_id: z1, _event_day: "2026-10-10", analytes: '[{"analyte":"organic_carbon","value":"2.0","unit":"%"},{"analyte":"bulk_density","value":"1.0","unit":"g/cm3"}]'}
+    - {sample_id: S5, result_version: 1, zone_id: null, _event_day: "2026-09-02", analytes: '[{"analyte":"organic_carbon","value":"1.0","unit":"%"},{"analyte":"bulk_density","value":"1.0","unit":"g/cm3"}]'}
+    - {sample_id: S6, result_version: 1, zone_id: z1, _event_day: "2026-10-11", analytes: 'not json'}
+  - input: source('silver', 'bioguardia_ops__zones')
+    rows:
+    - {zone_id: z1, area_ha: 10.00}
+    - {zone_id: z2, area_ha: 4.00}
+  - input: ref('mart_bioguardia_export_days')
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
+    - {source_id: bioguardia_ops, export_date: "2026-11-01", drop_landed: false}
+    - {source_id: bioguardia_finance, export_date: "2026-11-01", drop_landed: true}
+  expect:
+    rows:
+    - {zone_id: z1, month_start: "2026-09-01", surveys: 2, survey_drop_landed: true, agb_carbon_density_mg_ha: 70.5, soil_samples: 2, soil_samples_measured: 2, soil_carbon_density_mg_ha: 67.5, total_carbon_density_mg_ha: 138.0, zone_area_ha: 10.00, agb_carbon_stock_mg: 705.0, soil_carbon_stock_mg: 675.0, total_carbon_stock_mg: 1380.0}
+    - {zone_id: z2, month_start: "2026-09-01", surveys: 2, survey_drop_landed: true, agb_carbon_density_mg_ha: 23.5, soil_samples: 0, soil_samples_measured: 0, soil_carbon_density_mg_ha: null, total_carbon_density_mg_ha: null, zone_area_ha: 4.00, agb_carbon_stock_mg: 94.0, soil_carbon_stock_mg: null, total_carbon_stock_mg: null}
+    - {zone_id: z1, month_start: "2026-10-01", surveys: 0, survey_drop_landed: false, agb_carbon_density_mg_ha: null, soil_samples: 3, soil_samples_measured: 1, soil_carbon_density_mg_ha: 60.0, total_carbon_density_mg_ha: null, zone_area_ha: 10.00, agb_carbon_stock_mg: null, soil_carbon_stock_mg: 600.0, total_carbon_stock_mg: null}
+    - {zone_id: unknown, month_start: "2026-09-01", surveys: 0, survey_drop_landed: true, agb_carbon_density_mg_ha: null, soil_samples: 1, soil_samples_measured: 1, soil_carbon_density_mg_ha: 30.0, total_carbon_density_mg_ha: null, zone_area_ha: null, agb_carbon_stock_mg: null, soil_carbon_stock_mg: null, total_carbon_stock_mg: null}
+
+- name: fct_bioguardia_restoration_quality_findings_versions_and_anomalies
+  description: >-
+    planting_lots has sidecars on 2026-09-30 (version 1) and on 2026-10-01 at
+    versions 1 and 2. Version 2 supersedes version 1 of 10-01, so that
+    sidecar is not in force; both dates stay (a change table keeps every date
+    in force), with distinct finding ids. A patrols sidecar belongs to the
+    operations schema. The anomalies: a carbon zone-month without a zone area,
+    a sample missing an analyte (at its latest version), a survival value
+    outside 0 to 100, and rows whose event date did not parse, keyed by the
+    Bronze file and row.
+  model: fct_bioguardia_restoration_quality_findings
+  given:
+  - input: source('gold_staging', 'quarantine_findings')
+    rows:
+    - {source_id: bioguardia_ops, dataset: planting_lots, source_dataset: bioguardia_ops.planting_lots, reason: invalid_value, field_name: seedlings_count, business_key: '{"lot_id":"L3"}', record_index: 3, quarantine_object_key: 'quarantine/bioguardia_ops/planting_lots/dt=2026-09-30/execution_id=2026-09-30-v1/q.jsonl', detail: 'invalid_value at record_index=3', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: planting_lots, source_dataset: bioguardia_ops.planting_lots, reason: invalid_value, field_name: seedlings_count, business_key: '{"lot_id":"L7"}', record_index: 1, quarantine_object_key: 'quarantine/bioguardia_ops/planting_lots/dt=2026-10-01/execution_id=2026-10-01-v1/q.jsonl', detail: 'invalid_value at record_index=1', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: planting_lots, source_dataset: bioguardia_ops.planting_lots, reason: invalid_value, field_name: seedlings_count, business_key: '{"lot_id":"L7"}', record_index: 1, quarantine_object_key: 'quarantine/bioguardia_ops/planting_lots/dt=2026-10-01/execution_id=2026-10-01-v2/q.jsonl', detail: 'invalid_value at record_index=1', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: patrols, source_dataset: bioguardia_ops.patrols, reason: invalid_value, field_name: distance_km, business_key: '{"patrol_id":"p1"}', record_index: 2, quarantine_object_key: 'quarantine/bioguardia_ops/patrols/dt=2026-10-01/execution_id=2026-10-01-v2/q.jsonl', detail: 'invalid_value at record_index=2', silver_action: flagged}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: planting_lots, change_type: change, export_date: "2026-09-30", export_version: 1}
+    - {table: planting_lots, change_type: change, export_date: "2026-10-01", export_version: 1}
+    - {table: planting_lots, change_type: change, export_date: "2026-10-01", export_version: 2}
+    - {table: patrols, change_type: change, export_date: "2026-10-01", export_version: 2}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {table: fine_payments, change_type: append, export_date: "2026-10-01", export_version: 1}
+  - input: ref('mart_bioguardia_carbon_stock')
+    rows:
+    - {zone_id: unknown, month_start: "2026-09-01", zone_area_ha: null}
+    - {zone_id: z1, month_start: "2026-09-01", zone_area_ha: 10.00}
+  - input: source('silver', 'bioguardia_ops__soil_lab_results')
+    rows:
+    - {sample_id: S1, result_version: 1, zone_id: z1, _event_day: "2026-09-05", raw_object_key: "bioguardia_ops/soil_lab_results/dt=2026-10-01/part-0.jsonl.gz", record_index: 0, analytes: '[{"analyte":"organic_carbon","value":"2.0"}]'}
+    - {sample_id: S1, result_version: 2, zone_id: z1, _event_day: "2026-09-05", raw_object_key: "bioguardia_ops/soil_lab_results/dt=2026-10-20/part-0.jsonl.gz", record_index: 0, analytes: '[{"analyte":"organic_carbon","value":"2.0"},{"analyte":"bulk_density","value":"1.1"}]'}
+    - {sample_id: S3, result_version: 1, zone_id: z1, _event_day: "2026-10-03", raw_object_key: "bioguardia_ops/soil_lab_results/dt=2026-10-20/part-0.jsonl.gz", record_index: 1, analytes: '[{"analyte":"organic_carbon","value":"abc"},{"analyte":"bulk_density","value":"1.2"}]'}
+    - {sample_id: S8, result_version: 1, zone_id: z1, _event_day: null, raw_object_key: "bioguardia_ops/soil_lab_results/dt=2026-10-20/part-0.jsonl.gz", record_index: 2, analytes: '[{"analyte":"organic_carbon","value":"1.0"},{"analyte":"bulk_density","value":"1.0"}]'}
+  - input: source('silver', 'bioguardia_ops__planting_lots')
+    rows:
+    - {lot_id: L1, _event_day: "2026-09-03", raw_object_key: "bioguardia_ops/planting_lots/dt=2026-10-01/part-0.csv.gz", record_index: 0, survival_pct_30d: 90.00, survival_pct_90d: null, survival_pct_365d: null}
+    - {lot_id: L5, _event_day: "2026-09-05", raw_object_key: "bioguardia_ops/planting_lots/dt=2026-10-01/part-0.csv.gz", record_index: 1, survival_pct_30d: 130.00, survival_pct_90d: -1.00, survival_pct_365d: 100.00}
+    - {lot_id: L6, _event_day: null, raw_object_key: "bioguardia_ops/planting_lots/dt=2026-10-01/part-0.csv.gz", record_index: 2, survival_pct_30d: null, survival_pct_90d: null, survival_pct_365d: null}
+  - input: source('silver', 'bioguardia_ops__canopy_surveys')
+    rows:
+    - {survey_id: C1, _event_day: "2026-09-10", raw_object_key: "bioguardia_ops/canopy_surveys/dt=2026-10-01/part-0.csv.gz", record_index: 0}
+    - {survey_id: C4, _event_day: null, raw_object_key: "bioguardia_ops/canopy_surveys/dt=2026-10-01/part-0.csv.gz", record_index: 3}
+  expect:
+    rows:
+    - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.planting_lots, business_key: '{"lot_id":"L3"}', field: seedlings_count, silver_action: flagged}
+    - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.planting_lots, business_key: '{"lot_id":"L7"}', field: seedlings_count, silver_action: flagged}
+    - {issue_class: business_anomaly, reason: zone_unknown, source_dataset: bioguardia_ops.zones, business_key: 'unknown|2026-09-01', field: zone_id, silver_action: null}
+    - {issue_class: business_anomaly, reason: soil_analyte_missing, source_dataset: bioguardia_ops.soil_lab_results, business_key: 'S3#v1', field: analytes, silver_action: null}
+    - {issue_class: business_anomaly, reason: survival_pct_out_of_range, source_dataset: bioguardia_ops.planting_lots, business_key: 'L5', field: survival_pct_30d, silver_action: null}
+    - {issue_class: business_anomaly, reason: survival_pct_out_of_range, source_dataset: bioguardia_ops.planting_lots, business_key: 'L5', field: survival_pct_90d, silver_action: null}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.planting_lots, business_key: 'bioguardia_ops/planting_lots/dt=2026-10-01/part-0.csv.gz#2', field: planted_on, silver_action: null}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.canopy_surveys, business_key: 'bioguardia_ops/canopy_surveys/dt=2026-10-01/part-0.csv.gz#3', field: flown_on, silver_action: null}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.soil_lab_results, business_key: 'bioguardia_ops/soil_lab_results/dt=2026-10-20/part-0.jsonl.gz#2', field: collected_on, silver_action: null}
