@@ -13,7 +13,7 @@ union all
 {{ scalars_differ(
   'alert_response_incidents_found',
   "select count(*) from " ~ mart ~ " where incident_reported_at is not null",
-  "select count(*) from " ~ alerts ~ " a join " ~ incidents ~ " i on i.incident_id = a.linked_incident_id"
+  "select count(*) from " ~ alerts ~ " a join " ~ incidents ~ " i on i.incident_id = a.linked_incident_id where i.reported_at is not null"
 ) }}
 union all
 {{ scalars_differ(
