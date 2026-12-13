@@ -17,6 +17,7 @@ with surveys as (
     coalesce(zone_id, 'unknown') as zone_id,
     cast(date_trunc('month', _event_day) as date) as month_start,
     count(*) as surveys,
+    count(agb_mg_ha) as surveys_measured,
     sum(agb_mg_ha) as agb_mg_ha_sum
   from {{ source('silver', 'bioguardia_ops__canopy_surveys') }}
   where _event_day is not null
@@ -40,7 +41,8 @@ months as (
     coalesce(s.zone_id, l.zone_id) as zone_id,
     coalesce(s.month_start, l.month_start) as month_start,
     coalesce(s.surveys, 0) as surveys,
-    cast(s.agb_mg_ha_sum * decimal '0.47' as double) / cast(s.surveys as double) as agb_carbon_density_mg_ha,
+    -- A flagged survey without agb_mg_ha stays in surveys, not in the mean.
+    cast(s.agb_mg_ha_sum * decimal '0.47' as double) / nullif(cast(s.surveys_measured as double), 0) as agb_carbon_density_mg_ha,
     coalesce(l.soil_samples, 0) as soil_samples,
     coalesce(l.soil_samples_measured, 0) as soil_samples_measured,
     cast(l.soil_carbon_mg_ha_sum as double) / nullif(cast(l.soil_samples_measured as double), 0) as soil_carbon_density_mg_ha

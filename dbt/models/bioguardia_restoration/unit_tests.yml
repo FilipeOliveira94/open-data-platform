@@ -44,7 +44,9 @@ unit_tests:
     its above-ground carbon and total stay NULL, never filled from September,
     and the drop of 2026-11-01 that would carry October's flights failed. A
     sample with a NULL zone counts under zone unknown, which has no area, so
-    no stock. A month with one part only has no total.
+    no stock. A month with one part only has no total. z2's survey C5 has no
+    agb_mg_ha (a flagged row): it counts in surveys but not in the mean, so
+    z2 still reads 23.5, not 11.75.
   model: mart_bioguardia_carbon_stock
   given:
   - input: source('silver', 'bioguardia_ops__canopy_surveys')
@@ -53,6 +55,7 @@ unit_tests:
     - {survey_id: C2, zone_id: z1, _event_day: "2026-09-20", agb_mg_ha: 200.00}
     - {survey_id: C3, zone_id: z2, _event_day: "2026-09-15", agb_mg_ha: 50.00}
     - {survey_id: C4, zone_id: z2, _event_day: null, agb_mg_ha: 999.00}
+    - {survey_id: C5, zone_id: z2, _event_day: "2026-09-25", agb_mg_ha: null}
   - input: source('silver', 'bioguardia_ops__soil_lab_results')
     rows:
     - {sample_id: S1, result_version: 1, zone_id: z1, _event_day: "2026-09-05", analytes: '[{"analyte":"organic_carbon","value":"2.0","unit":"%"},{"analyte":"bulk_density","value":"1.0","unit":"g/cm3"}]'}
@@ -74,7 +77,7 @@ unit_tests:
   expect:
     rows:
     - {zone_id: z1, month_start: "2026-09-01", surveys: 2, survey_drop_landed: true, agb_carbon_density_mg_ha: 70.5, soil_samples: 2, soil_samples_measured: 2, soil_carbon_density_mg_ha: 67.5, total_carbon_density_mg_ha: 138.0, zone_area_ha: 10.00, agb_carbon_stock_mg: 705.0, soil_carbon_stock_mg: 675.0, total_carbon_stock_mg: 1380.0}
-    - {zone_id: z2, month_start: "2026-09-01", surveys: 1, survey_drop_landed: true, agb_carbon_density_mg_ha: 23.5, soil_samples: 0, soil_samples_measured: 0, soil_carbon_density_mg_ha: null, total_carbon_density_mg_ha: null, zone_area_ha: 4.00, agb_carbon_stock_mg: 94.0, soil_carbon_stock_mg: null, total_carbon_stock_mg: null}
+    - {zone_id: z2, month_start: "2026-09-01", surveys: 2, survey_drop_landed: true, agb_carbon_density_mg_ha: 23.5, soil_samples: 0, soil_samples_measured: 0, soil_carbon_density_mg_ha: null, total_carbon_density_mg_ha: null, zone_area_ha: 4.00, agb_carbon_stock_mg: 94.0, soil_carbon_stock_mg: null, total_carbon_stock_mg: null}
     - {zone_id: z1, month_start: "2026-10-01", surveys: 0, survey_drop_landed: false, agb_carbon_density_mg_ha: null, soil_samples: 3, soil_samples_measured: 1, soil_carbon_density_mg_ha: 60.0, total_carbon_density_mg_ha: null, zone_area_ha: 10.00, agb_carbon_stock_mg: null, soil_carbon_stock_mg: 600.0, total_carbon_stock_mg: null}
     - {zone_id: unknown, month_start: "2026-09-01", surveys: 0, survey_drop_landed: true, agb_carbon_density_mg_ha: null, soil_samples: 1, soil_samples_measured: 1, soil_carbon_density_mg_ha: 30.0, total_carbon_density_mg_ha: null, zone_area_ha: null, agb_carbon_stock_mg: null, soil_carbon_stock_mg: null, total_carbon_stock_mg: null}
 

@@ -58,7 +58,9 @@ models:
   - name: lots_planted
     description: Lots planted in the month, including flagged ones.
   - name: seedlings_planted
-    description: Seedlings of those lots, including a flagged non-positive count.
+    description: >-
+      Seedlings of those lots. A flagged non-positive count stays in it, so
+      the total can be lower than the seedlings of the valid lots.
   - name: lots_checked
     description: Lots with this check and a positive seedlings_count, the lots in the weights.
   - name: seedlings_checked
@@ -117,9 +119,13 @@ models:
     description: >-
       Whether the ops drop of the next month's first day, which delivers the
       month's surveys, landed (mart_bioguardia_export_days). False with no
-      surveys means a gap, not an absence of flights.
+      surveys means a gap, not an absence of flights. The latest month reads
+      false until that drop arrives, as export days end at the last landed
+      date.
   - name: agb_carbon_density_mg_ha
-    description: Mean agb_mg_ha x 0.47, Mg C per hectare; NULL without a survey.
+    description: >-
+      Mean agb_mg_ha x 0.47 over the surveys with a value, Mg C per hectare;
+      NULL without one.
   - name: soil_samples
     description: Soil samples collected in the month, each at its latest result_version.
   - name: soil_samples_measured

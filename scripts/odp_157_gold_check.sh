@@ -21,6 +21,8 @@
 #                then the same build again; plus a failing CREATE OR REPLACE
 #                on a scratch copy, which must leave the copy as it was
 # scale1    One scale-1 drop (11-04): dbt durations of the new models.
+# recheck   Rebuilds the BioGuardia models over the loaded Silver and runs
+#           the unit tests and the round checks (after a model change).
 #
 # Checks per round: each new mart against an independent reference over
 # Silver (doubles at 6 decimals, money and survivors exact), the dbt
@@ -271,12 +273,22 @@ rounds() {
   kill_round
 }
 
+# After a model change: rebuild the BioGuardia models over the Silver already
+# loaded, then the unit tests and every check of a round.
+recheck() {
+  SCENARIO=recheck
+  dbt_bg r7 build || { FAILURES=$((FAILURES + 1)); return 1; }
+  check "r7: dbt unit tests of the BioGuardia models pass" dbt_bg r7 unit
+  report r7
+}
+
 case "${1:-}" in
   generate) generate ;;
   rounds) rounds ;;
   scale1) scale1 ;;
+  recheck) recheck ;;
   all) generate; rounds; scale1 ;;
-  *) echo "usage: $0 all|generate|rounds|scale1" >&2; exit 2 ;;
+  *) echo "usage: $0 all|generate|rounds|scale1|recheck" >&2; exit 2 ;;
 esac
 log "failures: ${FAILURES}"
 exit $(( FAILURES > 0 ))
