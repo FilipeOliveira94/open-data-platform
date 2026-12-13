@@ -55,10 +55,7 @@ unparsed as (
 -- An alert whose linked incident Silver does not hold: a merged duplicate
 -- deleted through deleted_records, or an incident listed only in a failed
 -- drop. The alert stays in mart_bioguardia_alert_response with NULL incident
--- columns (ODP-138). The alert id names no person. The mart reads
--- infraction_notices, so a notices-only refresh rebuilds these findings too
--- (their infraction_notices contract violations).
--- depends_on: {{ ref('mart_bioguardia_alert_response') }}
+-- columns (ODP-138). The alert id names no person.
 incident_unknown as (
   select
     {{ finding_id("array['bioguardia_operations', 'incident_unknown', alert_id]") }} as finding_id,
@@ -76,6 +73,33 @@ incident_unknown as (
       from {{ source('silver', 'bioguardia_ops__incidents') }} as i
       where i.incident_id = a.linked_incident_id
     )
+),
+
+-- A duration below zero in alert response: kept there as computed, listed
+-- here once per alert and column (ODP-138). Reading the mart also makes a
+-- notices-only refresh rebuild these findings (infraction_notices
+-- contract violations).
+duration_negative as (
+  select
+    {{ finding_id("array['bioguardia_operations', 'duration_negative', m.alert_id, d.field]") }} as finding_id,
+    'business_anomaly' as issue_class,
+    'duration_negative' as reason,
+    'bioguardia_ops.deforestation_alerts' as source_dataset,
+    m.alert_id as business_key,
+    d.field,
+    'Alert response duration below zero; kept as computed' as detail,
+    cast(null as varchar) as silver_action
+  from {{ ref('mart_bioguardia_alert_response') }} as m
+  cross join unnest(
+    array['days_to_validation', 'hours_validation_to_incident', 'days_incident_to_notice', 'days_to_notice'],
+    array[
+      cast(m.days_to_validation as double),
+      m.hours_validation_to_incident,
+      cast(m.days_incident_to_notice as double),
+      cast(m.days_to_notice as double)
+    ]
+  ) as d (field, duration)
+  where d.duration < 0
 )
 
 select * from contract_violations
@@ -85,3 +109,5 @@ union all
 select * from unparsed
 union all
 select * from incident_unknown
+union all
+select * from duration_negative

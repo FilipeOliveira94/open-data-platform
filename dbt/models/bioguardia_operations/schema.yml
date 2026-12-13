@@ -98,30 +98,43 @@ models:
     description: When the incident was reported, local (-03:00).
   - name: notice_id
     description: The infraction notice issued for the incident, if any.
+  # A negative duration stays as computed and is a duration_negative finding;
+  # the range tests warn instead of stopping the Gold refresh (D-013 keeps
+  # data anomalies in findings).
   - name: days_to_validation
     description: Local day of validated_at minus detected_on.
     data_tests:
     - accepted_range:
         arguments:
           min_value: 0
+        config:
+          severity: warn
   - name: hours_validation_to_incident
-    description: incident_reported_at minus validated_at, in hours.
+    description: >-
+      incident_reported_at minus validated_at, in hours. Negative when the
+      alert is linked to an incident reported before its validation.
     data_tests:
     - accepted_range:
         arguments:
           min_value: 0
+        config:
+          severity: warn
   - name: days_incident_to_notice
     description: notice_issued_on minus the local day of incident_reported_at.
     data_tests:
     - accepted_range:
         arguments:
           min_value: 0
+        config:
+          severity: warn
   - name: days_to_notice
     description: notice_issued_on minus detected_on.
     data_tests:
     - accepted_range:
         arguments:
           min_value: 0
+        config:
+          severity: warn
   - name: export_gap_days
     description: >-
       bioguardia_ops drops that failed their manifest checks between
@@ -136,8 +149,8 @@ models:
     Quality findings of the operations marts: contract violations of patrols,
     patrol_track_points, deforestation_alerts, incidents and
     infraction_notices (flagged rows stay in Silver and Gold), hours with
-    fixes of a patrol missing from patrols, and alerts whose linked incident
-    is missing from Silver.
+    fixes of a patrol missing from patrols, alerts whose linked incident is
+    missing from Silver, and alert response durations below zero.
   data_tests:
   - column_types:
       arguments:

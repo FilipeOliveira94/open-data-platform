@@ -70,7 +70,7 @@ unit_tests:
     rows: select cast(null as varchar) as incident_id where false
   - input: ref('mart_bioguardia_alert_response')
     format: sql
-    rows: select cast(null as varchar) as alert_id where false
+    rows: select cast(null as varchar) as alert_id, cast(null as bigint) as days_to_validation, cast(null as double) as hours_validation_to_incident, cast(null as bigint) as days_incident_to_notice, cast(null as bigint) as days_to_notice where false
   expect:
     rows:
     # The staged key names the patrol; Gold keys the finding by sidecar and row.
@@ -164,12 +164,17 @@ unit_tests:
   - input: source('silver', 'bioguardia_ops__incidents')
     rows:
     - {incident_id: i1}
-  # Lineage only (depends_on): the findings read no column of the mart.
+  # a1 has nothing negative; a2 a negative hour; a3 two negative day columns.
   - input: ref('mart_bioguardia_alert_response')
-    format: sql
-    rows: select cast(null as varchar) as alert_id where false
+    rows:
+    - {alert_id: a1, days_to_validation: 1, hours_validation_to_incident: 0.0, days_incident_to_notice: 7, days_to_notice: 9}
+    - {alert_id: a2, days_to_validation: 2, hours_validation_to_incident: -11.5, days_incident_to_notice: null, days_to_notice: null}
+    - {alert_id: a3, days_to_validation: 3, hours_validation_to_incident: 1.0, days_incident_to_notice: -2, days_to_notice: -1}
   expect:
     rows:
     - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.deforestation_alerts, business_key: 'quarantine/bioguardia_ops/deforestation_alerts/dt=2026-10-01/execution_id=2026-10-01-v1/q.jsonl#2', field: area_ha, silver_action: flagged}
     - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.infraction_notices, business_key: 'quarantine/bioguardia_ops/infraction_notices/dt=2026-10-01/execution_id=2026-10-01-v1/q.jsonl#5', field: fine_amount_brl, silver_action: flagged}
     - {issue_class: business_anomaly, reason: incident_unknown, source_dataset: bioguardia_ops.deforestation_alerts, business_key: a5, field: linked_incident_id, silver_action: null}
+    - {issue_class: business_anomaly, reason: duration_negative, source_dataset: bioguardia_ops.deforestation_alerts, business_key: a2, field: hours_validation_to_incident, silver_action: null}
+    - {issue_class: business_anomaly, reason: duration_negative, source_dataset: bioguardia_ops.deforestation_alerts, business_key: a3, field: days_incident_to_notice, silver_action: null}
+    - {issue_class: business_anomaly, reason: duration_negative, source_dataset: bioguardia_ops.deforestation_alerts, business_key: a3, field: days_to_notice, silver_action: null}

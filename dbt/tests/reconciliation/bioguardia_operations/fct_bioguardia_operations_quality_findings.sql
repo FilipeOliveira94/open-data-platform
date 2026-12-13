@@ -15,6 +15,12 @@ union all
 ) }}
 union all
 {{ scalars_differ(
+  'duration_negative',
+  "select count(*) from " ~ ref('fct_bioguardia_operations_quality_findings') ~ " where reason = 'duration_negative'",
+  "select count_if(days_to_validation < 0) + count_if(hours_validation_to_incident < 0) + count_if(days_incident_to_notice < 0) + count_if(days_to_notice < 0) from " ~ ref('mart_bioguardia_alert_response')
+) }}
+union all
+{{ scalars_differ(
   'patrol_unknown',
   "select count(*) from " ~ ref('fct_bioguardia_operations_quality_findings') ~ " where reason = 'patrol_unknown'",
   "select count(*) from " ~ ref('mart_bioguardia_patrol_coverage') ~ " where zone_id = 'unknown'"
