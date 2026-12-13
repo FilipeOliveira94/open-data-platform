@@ -5,7 +5,19 @@
 {{ scalars_differ(
   'bioguardia_operations_contract_violation',
   "select count(*) from " ~ ref('fct_bioguardia_operations_quality_findings') ~ " where issue_class = 'contract_violation'",
-  "select count(*) from " ~ staged ~ " q where q.source_id = 'bioguardia_ops' and q.dataset in ('patrol_track_points', 'patrols') and " ~ in_force
+  "select count(*) from " ~ staged ~ " q where q.source_id = 'bioguardia_ops' and q.dataset in ('patrol_track_points', 'patrols', 'deforestation_alerts', 'incidents', 'infraction_notices') and " ~ in_force
+) }}
+union all
+{{ scalars_differ(
+  'incident_unknown',
+  "select count(*) from " ~ ref('fct_bioguardia_operations_quality_findings') ~ " where reason = 'incident_unknown'",
+  "select count(*) from " ~ source('silver', 'bioguardia_ops__deforestation_alerts') ~ " a left join " ~ source('silver', 'bioguardia_ops__incidents') ~ " i on i.incident_id = a.linked_incident_id where a.linked_incident_id is not null and i.incident_id is null"
+) }}
+union all
+{{ scalars_differ(
+  'duration_negative',
+  "select count(*) from " ~ ref('fct_bioguardia_operations_quality_findings') ~ " where reason = 'duration_negative'",
+  "select count_if(days_to_validation < 0) + count_if(hours_validation_to_incident < 0) + count_if(days_incident_to_notice < 0) + count_if(days_to_notice < 0) from " ~ ref('mart_bioguardia_alert_response')
 ) }}
 union all
 {{ scalars_differ(

@@ -39,11 +39,118 @@ models:
   - name: event_day
     data_tests:
     - not_null
+- name: mart_bioguardia_alert_response
+  description: >-
+    Deforestation alert response time (ODP-138). Grain: one row per
+    deforestation alert in Silver, in its latest state. Detection date, field
+    validation, the incident a confirmed alert opened, that incident's
+    infraction notice, and the durations between them. Days are local
+    (-03:00); the export has the detection date only, so durations from
+    detection are whole days. A duration is NULL when either end is missing.
+    No offender, fine amount, notice status, notes, reporter or coordinate.
+    A full table, rebuilt from Silver on each build.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          alert_id: varchar
+          detected_on: date
+          sensor: varchar
+          area_ha: decimal
+          confidence: decimal
+          reserve_id: varchar
+          zone_id: varchar
+          validation_status: varchar
+          validated_at: timestamp
+          incident_id: varchar
+          incident_type: varchar
+          incident_status: varchar
+          incident_reported_at: timestamp
+          notice_id: varchar
+          notice_issued_on: date
+          days_to_validation: bigint
+          hours_validation_to_incident: double
+          days_incident_to_notice: bigint
+          days_to_notice: bigint
+          export_gap_days: bigint
+  - gold_boundary
+  columns:
+  - name: alert_id
+    data_tests:
+    - not_null
+    - unique
+  - name: zone_id
+    description: The alert's zone; NULL when the alert is outside every zone.
+  - name: validation_status
+    data_tests:
+    - accepted_values:
+        arguments:
+          values: [pending, confirmed, false_positive]
+  - name: validated_at
+    description: Field validation time, local (-03:00).
+  - name: incident_id
+    description: >-
+      The incident the alert opened (the alert's linked_incident_id). The
+      incident columns are NULL when Silver does not hold it (an
+      incident_unknown finding).
+  - name: incident_reported_at
+    description: When the incident was reported, local (-03:00).
+  - name: notice_id
+    description: The infraction notice issued for the incident, if any.
+  # A negative duration stays as computed and is a duration_negative finding;
+  # the range tests warn instead of stopping the Gold refresh (D-013 keeps
+  # data anomalies in findings).
+  - name: days_to_validation
+    description: Local day of validated_at minus detected_on.
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+        config:
+          severity: warn
+  - name: hours_validation_to_incident
+    description: >-
+      incident_reported_at minus validated_at, in hours. Negative when the
+      alert is linked to an incident reported before its validation.
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+        config:
+          severity: warn
+  - name: days_incident_to_notice
+    description: notice_issued_on minus the local day of incident_reported_at.
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+        config:
+          severity: warn
+  - name: days_to_notice
+    description: notice_issued_on minus detected_on.
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+        config:
+          severity: warn
+  - name: export_gap_days
+    description: >-
+      bioguardia_ops drops that failed their manifest checks between
+      detected_on and the alert's last observed state (its validation day,
+      or the last landed drop while it is not validated). A pending alert
+      with gaps may have a validation that never arrived; Gold never fills
+      it. Counts only dates up to the last landed drop.
+    data_tests:
+    - not_null
 - name: fct_bioguardia_operations_quality_findings
   description: >-
-    Quality findings of the operations marts: contract violations of patrols
-    and patrol_track_points (flagged rows stay in Silver and Gold) and hours
-    with fixes of a patrol missing from patrols.
+    Quality findings of the operations marts: contract violations of patrols,
+    patrol_track_points, deforestation_alerts, incidents and
+    infraction_notices (flagged rows stay in Silver and Gold), hours with
+    fixes of a patrol missing from patrols, alerts whose linked incident is
+    missing from Silver, and alert response durations below zero.
   data_tests:
   - column_types:
       arguments:
