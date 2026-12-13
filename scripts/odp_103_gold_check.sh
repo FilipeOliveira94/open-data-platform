@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ODP-103 live evidence: incremental BioGuardia Gold on this checkout's stack.
 #
-#   scripts/odp_103_gold_check.sh all|generate|rounds|scale1|rebuild
+#   scripts/odp_103_gold_check.sh all|generate|rounds|notices|scale1|rebuild
 #
 # generate  Drops 2026-10-01..14 at scale 0.1, seed 7 (10-01 has a version 2;
 #           10-12 is a defect day with a missing file).
@@ -16,7 +16,9 @@
 #                10-12 is a gap, the week of 10-12 has days_landed 1
 #             r7 10-14 with the dbt build killed during the species MERGE
 #                (client and Trino query), then the same build again
-# scale1    One scale-1 drop (10-15): incremental dbt durations.
+# notices   n1 10-15..10-21 at scale 0.1 (ODP-138): incidents opened by alerts
+#           get their infraction notices (1 to 15 days later).
+# scale1    One scale-1 drop (10-22): incremental dbt durations.
 # rebuild   Saves the incremental marts, drops them and the applied log,
 #           rebuilds every BioGuardia model from Silver, and compares
 #           (full-build time).
@@ -27,6 +29,9 @@
 # dbt reconciliation tests of the BioGuardia models (the boundary and column
 # tests run inside dbt-build). The dbt unit tests run after r1 and r7. Output
 # is names, counts and durations, never row values.
+# ODP-138 adds the alert response mart to each round's compares, an r4 check
+# that a forced build gives the same rows, and an r6 check that pending
+# alerts across the 10-12 gap carry it.
 # Logs go to .local/odp-103/.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -142,6 +147,12 @@ report() {  # report <label>
   compare "occupancy against effort" \
     "SELECT zone_id, week_start, camera_days_active FROM ${B}.mart_bioguardia_camera_occupancy" \
     "SELECT o.zone_id, o.week_start, e.camera_days_active FROM ${B}.mart_bioguardia_camera_occupancy o JOIN ${B}.mart_bioguardia_camera_effort e ON e.zone_id = o.zone_id AND e.week_start = o.week_start"
+  # ODP-138: links, durations (seconds for the hour column) and gap days, with
+  # the last landed date taken from the manifest, not from export days.
+  compare "alert response" \
+    "SELECT alert_id, validation_status, incident_id, incident_reported_at IS NOT NULL, notice_id, days_to_validation, cast(round(hours_validation_to_incident * 3600) AS bigint), days_incident_to_notice, days_to_notice, export_gap_days FROM ${O}.mart_bioguardia_alert_response" \
+    "WITH f AS (SELECT export_date d FROM ${H}.mart_bioguardia_export_days WHERE source_id = 'bioguardia_ops' AND NOT drop_landed), a AS (SELECT x.*, coalesce(date(x.validated_at AT TIME ZONE '-03:00'), (SELECT max(export_date) FROM ${S}.bioguardia_ops__export_manifest)) e FROM ${S}.bioguardia_ops__deforestation_alerts x), g AS (SELECT a.alert_id, count_if(f.d BETWEEN a.detected_on AND a.e) n FROM a CROSS JOIN f GROUP BY 1) SELECT a.alert_id, a.validation_status, a.linked_incident_id, i.incident_id IS NOT NULL, n.notice_id, date_diff('day', a.detected_on, date(a.validated_at AT TIME ZONE '-03:00')), date_diff('second', a.validated_at, i.reported_at), date_diff('day', date(i.reported_at AT TIME ZONE '-03:00'), n.issued_on), date_diff('day', a.detected_on, n.issued_on), coalesce(g.n, 0) FROM a LEFT JOIN ${S}.bioguardia_ops__incidents i ON i.incident_id = a.linked_incident_id LEFT JOIN ${S}.bioguardia_ops__infraction_notices n ON n.incident_id = a.linked_incident_id LEFT JOIN g ON g.alert_id = a.alert_id"
+  log "    alert response: $(q "SELECT 'alerts=' || cast(count(*) AS varchar) || ' pending=' || cast(count_if(validation_status = 'pending') AS varchar) || ' with_incident=' || cast(count(incident_reported_at) AS varchar) || ' with_notice=' || cast(count(notice_id) AS varchar) || ' pending_with_gap=' || cast(count_if(validation_status = 'pending' AND export_gap_days > 0) AS varchar) || ' incident_unknown=' || cast(count_if(incident_id IS NOT NULL AND incident_reported_at IS NULL) AS varchar) FROM ${O}.mart_bioguardia_alert_response")"
   local pending
   pending="$(q "SELECT count(*) FROM iceberg.silver_audit.changed_days c JOIN (VALUES $(printf "('%s'),"  "${INCREMENTAL[@]##*.}" | sed 's/,$//')) m (model_name) ON true WHERE (c.source_id, c.dataset) IN (('bioguardia_ops', 'acoustic_detections'), ('bioguardia_ops', 'camera_trap_images'), ('bioguardia_ops', 'patrol_track_points'), ('bioguardia_ops', 'export_manifest')) AND NOT EXISTS (SELECT 1 FROM iceberg.gold_audit.gold_applied_changes a WHERE a.model_name = m.model_name AND a.run_label = c.run_label AND a.source_id = c.source_id AND a.dataset = c.dataset AND a.scope = c.scope AND a.event_day IS NOT DISTINCT FROM c.event_day) AND (c.dataset <> 'export_manifest' OR m.model_name IN ('mart_bioguardia_zone_diversity', 'mart_bioguardia_camera_effort')) AND (m.model_name <> 'mart_bioguardia_patrol_coverage' OR c.dataset = 'patrol_track_points') AND (m.model_name NOT IN ('mart_bioguardia_camera_effort', 'mart_bioguardia_camera_occupancy') OR c.dataset IN ('camera_trap_images', 'export_manifest')) AND (m.model_name <> 'mart_bioguardia_species_activity' OR c.dataset IN ('acoustic_detections', 'camera_trap_images')) AND (m.model_name <> 'mart_bioguardia_zone_diversity' OR c.dataset <> 'patrol_track_points')")"
   check "${LABEL}: no changed day left unapplied (${pending})" test "${pending}" = 0
@@ -174,11 +185,17 @@ round() {  # round <label> <date:version>...
 noop_round() {  # r4: nothing new, then a forced build with nothing pending
   local before after
   before="$(snapshots)"
+  # ODP-138: the alert response is a full table; a forced build must give
+  # the same rows.
+  q "CREATE SCHEMA IF NOT EXISTS iceberg.odp103_check" > /dev/null
+  q "CREATE OR REPLACE TABLE iceberg.odp103_check.alert_response_r4 AS SELECT * FROM ${O}.mart_bioguardia_alert_response" > /dev/null
   refresh r4
   check "r4: dbt-build skips with nothing new" grep -q "Gold is not pending" "${OUT}/r4-dbt-build.out"
   dbt_bg r4b build || { FAILURES=$((FAILURES + 1)); return 1; }
   after="$(snapshots)"
   check "r4: a forced build with nothing pending commits to no incremental mart" test "${before}" = "${after}"
+  LABEL=r4b compare "alert response, forced build against the build before" \
+    "SELECT * FROM ${O}.mart_bioguardia_alert_response" "SELECT * FROM iceberg.odp103_check.alert_response_r4"
   report r4b
 }
 
@@ -192,6 +209,9 @@ gap_round() {  # r6: 10-12 rejected at landing, 10-13 lands
   round r6 2026-10-13:1
   check "r6: 10-12 shows as a gap" test "$(q "SELECT count(*) FROM ${H}.mart_bioguardia_export_days WHERE source_id = 'bioguardia_ops' AND export_date = DATE '2026-10-12' AND NOT drop_landed AND rows_landed = 0")" = 1
   check "r6: the week of 10-12 has one landed day" test "$(q "SELECT count(*) FROM ${B}.mart_bioguardia_zone_diversity WHERE week_start = DATE '2026-10-12' AND days_landed <> 1")" = 0
+  # ODP-138: alerts validated on 10-12 stay pending, marked by the gap, never
+  # filled (the round's compare already matches them to Silver).
+  check "r6: pending alerts across 10-12 carry a gap day" test "$(q "SELECT count(*) FROM ${O}.mart_bioguardia_alert_response WHERE validation_status = 'pending' AND export_gap_days > 0 AND detected_on <= DATE '2026-10-12'")" -gt 0
 }
 
 kill_round() {  # r7: kill the dbt build during the species MERGE, then retry
@@ -216,11 +236,19 @@ kill_round() {  # r7: kill the dbt build during the species MERGE, then retry
   report "${label}"
 }
 
+notices() {  # ODP-138: a week more at scale 0.1, so alert incidents get notices
+  SCENARIO=notices
+  timed generate-notices uv run python -m open_data_platform.simulators.bioguardia \
+    export generate --start 2026-10-15 --end 2026-10-21 --source all --workers 4 || return 1
+  round n1 2026-10-15:1 2026-10-16:1 2026-10-17:1 2026-10-18:1 2026-10-19:1 2026-10-20:1 2026-10-21:1
+  check "n1: alerts link to infraction notices" test "$(q "SELECT count(notice_id) FROM ${O}.mart_bioguardia_alert_response")" -gt 0
+}
+
 scale1() {
   SCENARIO=scale1
   ODP_BIOGUARDIA_SCALE=1 timed generate-scale1 uv run python -m open_data_platform.simulators.bioguardia \
-    export generate --start 2026-10-15 --end 2026-10-15 --source all --workers 4 || return 1
-  round r8 2026-10-15:1
+    export generate --start 2026-10-22 --end 2026-10-22 --source all --workers 4 || return 1
+  round r8 2026-10-22:1
 }
 
 rebuild() {  # save the incremental marts, rebuild every model from Silver, compare
@@ -279,8 +307,9 @@ case "${1:-}" in
   rounds) rounds ;;
   scale1) scale1 ;;
   rebuild) rebuild ;;
-  all) generate; rounds; scale1; rebuild ;;
-  *) echo "usage: $0 all|generate|rounds|scale1|rebuild" >&2; exit 2 ;;
+  notices) notices ;;
+  all) generate; rounds; notices; scale1; rebuild ;;
+  *) echo "usage: $0 all|generate|rounds|notices|scale1|rebuild" >&2; exit 2 ;;
 esac
 log "failures: ${FAILURES}"
 exit $(( FAILURES > 0 ))

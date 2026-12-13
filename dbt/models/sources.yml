@@ -29,8 +29,7 @@ sources:
       - name: bioguardia_ops__camera_trap_images
       - name: bioguardia_ops__patrol_track_points
       - name: bioguardia_ops__patrols
-      - name: bioguardia_ops__incidents
-      - name: bioguardia_ops__infraction_notices
+      # Restoration (ODP-157); incidents and notices are declared below.
       - name: bioguardia_ops__planting_lots
       - name: bioguardia_ops__canopy_surveys
       - name: bioguardia_ops__soil_lab_results
@@ -40,6 +39,11 @@ sources:
       - name: bioguardia_ops__species
       - name: bioguardia_ops__export_manifest
       - name: bioguardia_finance__export_manifest
+      # Deforestation alert response time (ODP-138); incidents and notices
+      # also feed incident lifecycle and enforcement outcomes (ODP-157).
+      - name: bioguardia_ops__deforestation_alerts
+      - name: bioguardia_ops__incidents
+      - name: bioguardia_ops__infraction_notices
 
   - name: silver_audit
     database: iceberg

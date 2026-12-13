@@ -20,6 +20,7 @@ covered:
 - fct_storefront_quality_findings
 - gold_pending_changes
 - int_order_primary_payment
+- mart_bioguardia_alert_response
 - mart_bioguardia_camera_effort
 - mart_bioguardia_camera_occupancy
 - mart_bioguardia_carbon_stock
