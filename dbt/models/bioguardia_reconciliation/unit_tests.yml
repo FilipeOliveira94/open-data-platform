@@ -1,0 +1,226 @@
+version: 2
+
+# ODP-101 R1. The ephemeral record views are given as SQL fixtures, so these
+# tests fix the rules of the models that read them: the generator's sum
+# (digits cut, not rounded; malformed and NULL left out), each Silver rule,
+# and two positive controls for unexplained rows.
+
+unit_tests:
+- name: export_control_sums_bronze_text_as_the_generator
+  description: >-
+    1.2009 counts as 1.200 (cut at the scale, never rounded: rounding would
+    give 2.601), 0.5 as 0.500, 'abc' and NULL are left out, negatives keep
+    their sign. A listed table with no Bronze record has 0 rows and 0 sums;
+    a manifest total outside the var and an extra Bronze record do not match.
+  model: mart_bioguardia_export_control
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: source('bronze', 'bioguardia_ops__export_manifest')
+    rows:
+    - {execution_id: 2026-10-01-v1, export_date: '2026-10-01', export_version: '1', table: acoustic_detections, rows: '5', control_totals: '{"sum_confidence":"2.600"}'}
+    - {execution_id: 2026-10-01-v1, export_date: '2026-10-01', export_version: '1', table: patrols, rows: '0', control_totals: '{"sum_distance_km":"0.00","sum_extra":"1.00"}'}
+    - {execution_id: 2026-10-01-v1, export_date: '2026-10-01', export_version: '1', table: species, rows: '2', control_totals: '{}'}
+  - input: source('bronze', 'bioguardia_finance__export_manifest')
+    rows:
+    - {execution_id: 2026-10-01-v1, export_date: '2026-10-01', export_version: '1', table: fine_payments, rows: '2', control_totals: '{"sum_amount_brl":"-1.50"}'}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows: []
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows: []
+  - input: ref('int_bioguardia_bronze_records')
+    format: sql
+    rows: |
+      select source_id, table_name, change_type, execution_id, dt, raw_object_key,
+        cast(record_index as bigint) as record_index, key_json, key_is_null,
+        cast(null as varchar) as updated_at_text, measures
+      from (values
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a', 0, '{}', false, map(array['rows', 'sum_confidence'], array['1', '0.900'])),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a', 1, '{}', false, map(array['rows', 'sum_confidence'], array['1', '1.2009'])),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a', 2, '{}', false, map(array['rows', 'sum_confidence'], array['1', '0.5'])),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a', 3, '{}', false, map(array['rows', 'sum_confidence'], array['1', 'abc'])),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a', 4, '{}', false, map(array['rows', 'sum_confidence'], array['1', cast(null as varchar)])),
+        ('bioguardia_ops', 'species', 'snapshot', '2026-10-01-v1', '2026-10-01', 's', 0, '{}', false, map(array['rows'], array['1'])),
+        ('bioguardia_ops', 'species', 'snapshot', '2026-10-01-v1', '2026-10-01', 's', 1, '{}', false, map(array['rows'], array['1'])),
+        ('bioguardia_ops', 'species', 'snapshot', '2026-10-01-v1', '2026-10-01', 's', 2, '{}', false, map(array['rows'], array['1'])),
+        ('bioguardia_finance', 'fine_payments', 'append', '2026-10-01-v1', '2026-10-01', 'f', 0, '{}', false, map(array['rows', 'sum_amount_brl'], array['1', '-2.00'])),
+        ('bioguardia_finance', 'fine_payments', 'append', '2026-10-01-v1', '2026-10-01', 'f', 1, '{}', false, map(array['rows', 'sum_amount_brl'], array['1', '0.50']))
+      ) as t (source_id, table_name, change_type, execution_id, dt, raw_object_key, record_index, key_json, key_is_null, measures)
+  expect:
+    rows:
+    - {source_id: bioguardia_ops, table_name: acoustic_detections, measure: rows, manifest_value: 5, bronze_value: 5, matches: true}
+    - {source_id: bioguardia_ops, table_name: acoustic_detections, measure: sum_confidence, manifest_value: 2.6, bronze_value: 2.6, matches: true}
+    - {source_id: bioguardia_ops, table_name: patrols, measure: rows, manifest_value: 0, bronze_value: 0, matches: true}
+    - {source_id: bioguardia_ops, table_name: patrols, measure: sum_distance_km, manifest_value: 0, bronze_value: 0, matches: true}
+    - {source_id: bioguardia_ops, table_name: patrols, measure: sum_extra, manifest_value: 1, bronze_value: null, matches: false}
+    - {source_id: bioguardia_ops, table_name: species, measure: rows, manifest_value: 2, bronze_value: 3, matches: false}
+    - {source_id: bioguardia_finance, table_name: fine_payments, measure: rows, manifest_value: 2, bronze_value: 2, matches: true}
+    - {source_id: bioguardia_finance, table_name: fine_payments, measure: sum_amount_brl, manifest_value: -1.5, bronze_value: -1.5, matches: true}
+
+- name: export_duplicate_keys_names_record_keys_by_file_and_row
+  description: >-
+    A key with two records in one execution is one row with records 2. A
+    patrol key (record_key) is named by the Bronze file and row of its first
+    record, never by patrol_id; NULL keys and single records are left out.
+  model: fct_bioguardia_export_duplicate_keys
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: source('bronze', 'bioguardia_ops__export_manifest')
+    rows:
+    - {execution_id: 2026-10-01-v1, export_date: '2026-10-01', export_version: '1', table: acoustic_detections}
+    - {execution_id: 2026-10-01-v1, export_date: '2026-10-01', export_version: '1', table: patrols}
+  - input: source('bronze', 'bioguardia_finance__export_manifest')
+    rows: []
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows: []
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows: []
+  - input: ref('int_bioguardia_bronze_records')
+    format: sql
+    rows: |
+      select source_id, table_name, change_type, execution_id, dt, raw_object_key,
+        cast(record_index as bigint) as record_index, key_json, key_is_null,
+        cast(null as varchar) as updated_at_text, cast(map() as map(varchar, varchar)) as measures
+      from (values
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a', 3, '{"detection_id":"D1"}', false),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a', 5, '{"detection_id":"D1"}', false),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a', 6, '{"detection_id":"D2"}', false),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a', 7, '{"detection_id":null}', true),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a', 8, '{"detection_id":null}', true),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-01-v1', '2026-10-01', 'p.csv.gz', 9, '{"patrol_id":"P2"}', false),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-01-v1', '2026-10-01', 'p.csv.gz', 4, '{"patrol_id":"P2"}', false)
+      ) as t (source_id, table_name, change_type, execution_id, dt, raw_object_key, record_index, key_json, key_is_null)
+  expect:
+    rows:
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, table_name: acoustic_detections, business_key: '{"detection_id":"D1"}', records: 2}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, table_name: patrols, business_key: 'p.csv.gz#4', records: 2}
+
+- name: export_lineage_explains_each_row_by_its_silver_rule
+  description: >-
+    patrols (change): v1 of 10-01 is superseded by v2; in v2, P1 lost to a
+    newer row, P2 has a duplicate, P3 was tombstoned, and P4's Silver row
+    ranks below it (unexplained: positive control); in 10-02, a NULL key and
+    P5 missing from Silver with no rule (unexplained: positive control).
+    species (snapshot): 10-01 v1 superseded, 10-01 v2 not the latest, 10-02
+    with one duplicate. acoustic_detections (append): counts from Silver, the
+    duplicate-key model and NULL keys.
+  model: mart_bioguardia_export_lineage
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('mart_bioguardia_export_control')
+    rows:
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, export_date: 2026-10-01, export_version: 1, table_name: patrols, measure: rows, bronze_value: 2}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v2, export_date: 2026-10-01, export_version: 2, table_name: patrols, measure: rows, bronze_value: 5}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-02-v1, export_date: 2026-10-02, export_version: 1, table_name: patrols, measure: rows, bronze_value: 4}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, export_date: 2026-10-01, export_version: 1, table_name: species, measure: rows, bronze_value: 2}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v2, export_date: 2026-10-01, export_version: 2, table_name: species, measure: rows, bronze_value: 2}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-02-v1, export_date: 2026-10-02, export_version: 1, table_name: species, measure: rows, bronze_value: 3}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, export_date: 2026-10-01, export_version: 1, table_name: acoustic_detections, measure: rows, bronze_value: 1}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v2, export_date: 2026-10-01, export_version: 2, table_name: acoustic_detections, measure: rows, bronze_value: 1}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-02-v1, export_date: 2026-10-02, export_version: 1, table_name: acoustic_detections, measure: rows, bronze_value: 4}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-02-v1, export_date: 2026-10-02, export_version: 1, table_name: acoustic_detections, measure: sum_confidence, bronze_value: 2.5}
+  - input: ref('fct_bioguardia_export_duplicate_keys')
+    rows:
+    - {source_id: bioguardia_ops, execution_id: 2026-10-02-v1, table_name: acoustic_detections, business_key: '{"detection_id":"D1"}', records: 2}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-02-v1, table_name: species, business_key: '{"species_id":"S1"}', records: 2}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {export_date: 2026-10-01, export_version: 2, table: patrols}
+    - {export_date: 2026-10-01, export_version: 2, table: species}
+    - {export_date: 2026-10-01, export_version: 2, table: acoustic_detections}
+    - {export_date: 2026-10-02, export_version: 1, table: patrols}
+    - {export_date: 2026-10-02, export_version: 1, table: species}
+    - {export_date: 2026-10-02, export_version: 1, table: acoustic_detections}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows: []
+  - input: source('silver', 'bioguardia_ops__deleted_records')
+    rows:
+    - {table_name: patrols, record_id: P3, deleted_at: '2026-10-01 11:00:00.000000 -03:00'}
+  - input: ref('int_bioguardia_bronze_records')
+    format: sql
+    rows: |
+      select source_id, table_name, change_type, execution_id, dt, raw_object_key,
+        cast(record_index as bigint) as record_index, key_json, key_is_null,
+        updated_at_text, cast(map() as map(varchar, varchar)) as measures
+      from (values
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-01-v1', '2026-10-01', 'p1v1', 0, '{"patrol_id":"P1"}', false, '2026-10-01T10:00:00-03:00'),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-01-v1', '2026-10-01', 'p1v1', 1, '{"patrol_id":"P2"}', false, '2026-10-01T10:00:00-03:00'),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-01-v2', '2026-10-01', 'p1v2', 0, '{"patrol_id":"P1"}', false, '2026-10-01T10:00:00-03:00'),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-01-v2', '2026-10-01', 'p1v2', 1, '{"patrol_id":"P2"}', false, '2026-10-01T10:00:00-03:00'),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-01-v2', '2026-10-01', 'p1v2', 2, '{"patrol_id":"P2"}', false, '2026-10-01T10:00:00-03:00'),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-01-v2', '2026-10-01', 'p1v2', 3, '{"patrol_id":"P3"}', false, '2026-10-01T09:00:00-03:00'),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-01-v2', '2026-10-01', 'p1v2', 4, '{"patrol_id":"P4"}', false, '2026-10-01T11:00:00-03:00'),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-02-v1', '2026-10-02', 'p2', 0, '{"patrol_id":"P1"}', false, '2026-10-02T12:00:00-03:00'),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-02-v1', '2026-10-02', 'p2', 1, '{"patrol_id":"P4"}', false, '2026-10-01T08:00:00-03:00'),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-02-v1', '2026-10-02', 'p2', 2, '{"patrol_id":null}', true, '2026-10-02T08:00:00-03:00'),
+        ('bioguardia_ops', 'patrols', 'change', '2026-10-02-v1', '2026-10-02', 'p2', 3, '{"patrol_id":"P5"}', false, '2026-10-02T12:00:00-03:00'),
+        ('bioguardia_ops', 'species', 'snapshot', '2026-10-01-v1', '2026-10-01', 's1v1', 0, '{"species_id":"S1"}', false, null),
+        ('bioguardia_ops', 'species', 'snapshot', '2026-10-01-v1', '2026-10-01', 's1v1', 1, '{"species_id":"S2"}', false, null),
+        ('bioguardia_ops', 'species', 'snapshot', '2026-10-01-v2', '2026-10-01', 's1v2', 0, '{"species_id":"S1"}', false, null),
+        ('bioguardia_ops', 'species', 'snapshot', '2026-10-01-v2', '2026-10-01', 's1v2', 1, '{"species_id":"S2"}', false, null),
+        ('bioguardia_ops', 'species', 'snapshot', '2026-10-02-v1', '2026-10-02', 's2', 0, '{"species_id":"S1"}', false, null),
+        ('bioguardia_ops', 'species', 'snapshot', '2026-10-02-v1', '2026-10-02', 's2', 1, '{"species_id":"S1"}', false, null),
+        ('bioguardia_ops', 'species', 'snapshot', '2026-10-02-v1', '2026-10-02', 's2', 2, '{"species_id":"S2"}', false, null),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v1', '2026-10-01', 'a1v1', 0, '{"detection_id":"D0"}', false, null),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-01-v2', '2026-10-01', 'a1v2', 0, '{"detection_id":"D0"}', false, null),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-02-v1', '2026-10-02', 'a2', 0, '{"detection_id":"D1"}', false, null),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-02-v1', '2026-10-02', 'a2', 1, '{"detection_id":"D1"}', false, null),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-02-v1', '2026-10-02', 'a2', 2, '{"detection_id":"D2"}', false, null),
+        ('bioguardia_ops', 'acoustic_detections', 'append', '2026-10-02-v1', '2026-10-02', 'a2', 3, '{"detection_id":null}', true, null)
+      ) as t (source_id, table_name, change_type, execution_id, dt, raw_object_key, record_index, key_json, key_is_null, updated_at_text)
+  - input: ref('int_bioguardia_silver_records')
+    format: sql
+    rows: |
+      select source_id, table_name, execution_id, dt, cast(export_version as bigint) as export_version,
+        raw_object_key, cast(record_index as bigint) as record_index, key_json,
+        cast(updated_at as timestamp(6) with time zone) as updated_at, cast(event_day as date) as event_day
+      from (values
+        ('bioguardia_ops', 'patrols', '2026-10-02-v1', '2026-10-02', 1, 'p2', 0, '{"patrol_id":"P1"}', timestamp '2026-10-02 12:00:00 -03:00', date '2026-10-02'),
+        ('bioguardia_ops', 'patrols', '2026-10-01-v2', '2026-10-01', 2, 'p1v2', 1, '{"patrol_id":"P2"}', timestamp '2026-10-01 10:00:00 -03:00', date '2026-10-01'),
+        ('bioguardia_ops', 'patrols', '2026-10-02-v1', '2026-10-02', 1, 'p2', 1, '{"patrol_id":"P4"}', timestamp '2026-10-01 08:00:00 -03:00', date '2026-10-02'),
+        ('bioguardia_ops', 'species', '2026-10-02-v1', '2026-10-02', 1, 's2', 0, '{"species_id":"S1"}', cast(null as timestamp(6) with time zone), cast(null as date)),
+        ('bioguardia_ops', 'species', '2026-10-02-v1', '2026-10-02', 1, 's2', 2, '{"species_id":"S2"}', cast(null as timestamp(6) with time zone), cast(null as date)),
+        ('bioguardia_ops', 'acoustic_detections', '2026-10-01-v2', '2026-10-01', 2, 'a1v2', 0, '{"detection_id":"D0"}', cast(null as timestamp(6) with time zone), date '2026-10-01'),
+        ('bioguardia_ops', 'acoustic_detections', '2026-10-02-v1', '2026-10-02', 1, 'a2', 0, '{"detection_id":"D1"}', cast(null as timestamp(6) with time zone), date '2026-10-02'),
+        ('bioguardia_ops', 'acoustic_detections', '2026-10-02-v1', '2026-10-02', 1, 'a2', 2, '{"detection_id":"D2"}', cast(null as timestamp(6) with time zone), date '2026-10-02')
+      ) as t (source_id, table_name, execution_id, dt, export_version, raw_object_key, record_index, key_json, updated_at, event_day)
+  expect:
+    rows:
+    - {execution_id: 2026-10-01-v1, table_name: patrols, in_force: false, bronze_rows: 2, silver_rows: 0, superseded_by_version_rows: 2, duplicate_key_rows: 0, null_key_rows: 0, superseded_by_newer_row_rows: 0, deleted_rows: 0, not_latest_snapshot_rows: 0, unexplained_rows: 0}
+    - {execution_id: 2026-10-01-v2, table_name: patrols, in_force: true, bronze_rows: 5, silver_rows: 1, superseded_by_version_rows: 0, duplicate_key_rows: 1, null_key_rows: 0, superseded_by_newer_row_rows: 1, deleted_rows: 1, not_latest_snapshot_rows: 0, unexplained_rows: 1}
+    - {execution_id: 2026-10-02-v1, table_name: patrols, in_force: true, bronze_rows: 4, silver_rows: 2, superseded_by_version_rows: 0, duplicate_key_rows: 0, null_key_rows: 1, superseded_by_newer_row_rows: 0, deleted_rows: 0, not_latest_snapshot_rows: 0, unexplained_rows: 1}
+    - {execution_id: 2026-10-01-v1, table_name: species, in_force: false, bronze_rows: 2, silver_rows: 0, superseded_by_version_rows: 2, duplicate_key_rows: 0, null_key_rows: 0, superseded_by_newer_row_rows: 0, deleted_rows: 0, not_latest_snapshot_rows: 0, unexplained_rows: 0}
+    - {execution_id: 2026-10-01-v2, table_name: species, in_force: true, bronze_rows: 2, silver_rows: 0, superseded_by_version_rows: 0, duplicate_key_rows: 0, null_key_rows: 0, superseded_by_newer_row_rows: 0, deleted_rows: 0, not_latest_snapshot_rows: 2, unexplained_rows: 0}
+    - {execution_id: 2026-10-02-v1, table_name: species, in_force: true, bronze_rows: 3, silver_rows: 2, superseded_by_version_rows: 0, duplicate_key_rows: 1, null_key_rows: 0, superseded_by_newer_row_rows: 0, deleted_rows: 0, not_latest_snapshot_rows: 0, unexplained_rows: 0}
+    - {execution_id: 2026-10-01-v1, table_name: acoustic_detections, in_force: false, bronze_rows: 1, silver_rows: 0, superseded_by_version_rows: 1, duplicate_key_rows: 0, null_key_rows: 0, superseded_by_newer_row_rows: 0, deleted_rows: 0, not_latest_snapshot_rows: 0, unexplained_rows: 0}
+    - {execution_id: 2026-10-01-v2, table_name: acoustic_detections, in_force: true, bronze_rows: 1, silver_rows: 1, superseded_by_version_rows: 0, duplicate_key_rows: 0, null_key_rows: 0, superseded_by_newer_row_rows: 0, deleted_rows: 0, not_latest_snapshot_rows: 0, unexplained_rows: 0}
+    - {execution_id: 2026-10-02-v1, table_name: acoustic_detections, in_force: true, bronze_rows: 4, silver_rows: 2, superseded_by_version_rows: 0, duplicate_key_rows: 1, null_key_rows: 1, superseded_by_newer_row_rows: 0, deleted_rows: 0, not_latest_snapshot_rows: 0, unexplained_rows: 0}
+
+- name: reconciliation_findings_hold_keys_and_counts
+  description: >-
+    One finding per control mismatch, per duplicate key, and per lineage row
+    whose unexplained count is not 0, negative included (Silver holding more
+    rows than the rules allow); a lineage row with 0 is not a finding.
+  model: fct_bioguardia_reconciliation_findings
+  given:
+  - input: ref('mart_bioguardia_export_control')
+    rows:
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, export_date: 2026-10-01, export_version: 1, table_name: species, measure: rows, matches: false}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, export_date: 2026-10-01, export_version: 1, table_name: zones, measure: rows, matches: true}
+  - input: ref('fct_bioguardia_export_duplicate_keys')
+    rows:
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, export_date: 2026-10-01, export_version: 1, table_name: patrols, business_key: 'p.csv.gz#4', records: 2}
+  - input: ref('mart_bioguardia_export_lineage')
+    rows:
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, export_date: 2026-10-01, export_version: 1, table_name: patrols, unexplained_rows: -1}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, export_date: 2026-10-01, export_version: 1, table_name: zones, unexplained_rows: 0}
+  expect:
+    rows:
+    - {reason: manifest_mismatch, source_dataset: bioguardia_ops.species, business_key: 2026-10-01-v1/species, field: rows, records: 1}
+    - {reason: duplicate_key, source_dataset: bioguardia_ops.patrols, business_key: 'p.csv.gz#4', field: null, records: 2}
+    - {reason: unexplained_difference, source_dataset: bioguardia_ops.patrols, business_key: 2026-10-01-v1/patrols, field: null, records: -1}

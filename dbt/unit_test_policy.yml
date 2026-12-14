@@ -9,6 +9,8 @@ covered:
 - dim_zip_prefix
 - fct_acquisition_quality_findings
 - fct_bioguardia_biodiversity_quality_findings
+- fct_bioguardia_export_duplicate_keys
+- fct_bioguardia_reconciliation_findings
 - fct_bioguardia_operations_quality_findings
 - fct_bioguardia_restoration_quality_findings
 - fct_bioguardia_shared_quality_findings
@@ -25,6 +27,8 @@ covered:
 - mart_bioguardia_camera_occupancy
 - mart_bioguardia_carbon_stock
 - mart_bioguardia_enforcement_outcomes
+- mart_bioguardia_export_control
+- mart_bioguardia_export_lineage
 - mart_bioguardia_export_days
 - mart_bioguardia_incident_lifecycle
 - mart_bioguardia_patrol_coverage
@@ -65,6 +69,8 @@ exempt:
   dim_storefront_products: distinct product ids
   dim_storefront_users: distinct user ids
   fct_catalog_reviews: unnest of the reviews array, one row per element
+  int_bioguardia_bronze_records: ephemeral union of one branch per Bronze table, values kept as text; the R1 models' unit tests read it as a fixture
+  int_bioguardia_silver_records: ephemeral union of one branch per Silver table with its lineage columns; the R1 models' unit tests read it as a fixture
   fct_closed_deals: cast and rename of one Silver row
   fct_leads: cast and rename of one Silver row
   fct_olist_synth_order_items: cast and rename plus a many-to-one lookup

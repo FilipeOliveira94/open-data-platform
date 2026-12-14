@@ -1,0 +1,15 @@
+version: 2
+
+# Ephemeral inputs of the BioGuardia reconciliation (ODP-101). Not Gold
+# tables: dbt inlines them into the R1 models, so they have no data tests
+# and sit outside the bioguardia_* folders the Gold boundary test reads.
+
+models:
+- name: int_bioguardia_bronze_records
+  description: >-
+    Every Bronze record of the export tables (var bioguardia_export_tables),
+    with its key as JSON, updated_at and control-total values as text.
+- name: int_bioguardia_silver_records
+  description: >-
+    Every Silver row of the export tables with the Bronze record it came
+    from and the columns of Silver's survivor order.

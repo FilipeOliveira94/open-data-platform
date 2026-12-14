@@ -44,6 +44,52 @@ sources:
       - name: bioguardia_ops__deforestation_alerts
       - name: bioguardia_ops__incidents
       - name: bioguardia_ops__infraction_notices
+      # Reconciliation R1 (ODP-101) reads every export table: only its keys
+      # and lineage columns, never a person's data.
+      - name: bioguardia_ops__staff
+      - name: bioguardia_ops__citizen_reporters
+      - name: bioguardia_ops__citizen_reports
+      - name: bioguardia_ops__acoustic_recordings
+      - name: bioguardia_ops__fire_hotspots
+      - name: bioguardia_ops__device_daily_counters
+      - name: bioguardia_ops__erasure_requests
+      - name: bioguardia_ops__deleted_records
+      - name: bioguardia_finance__fine_payments
+
+  - name: bronze
+    database: iceberg
+    schema: bronze
+    description: >-
+      Bronze BioGuardia drops (ODP-95): every record of every execution, all
+      payload columns as text. Only reconciliation R1 (ODP-101) reads them,
+      for row counts, control totals and keys. The per-source Gold selection
+      (ODP-147) follows the Silver sources, which Silver writes after Bronze.
+    tables:
+      - name: bioguardia_ops__export_manifest
+      - name: bioguardia_finance__export_manifest
+      - name: bioguardia_ops__reserves
+      - name: bioguardia_ops__zones
+      - name: bioguardia_ops__staff
+      - name: bioguardia_ops__devices
+      - name: bioguardia_ops__species
+      - name: bioguardia_ops__citizen_reporters
+      - name: bioguardia_ops__patrol_track_points
+      - name: bioguardia_ops__patrols
+      - name: bioguardia_ops__incidents
+      - name: bioguardia_ops__citizen_reports
+      - name: bioguardia_ops__infraction_notices
+      - name: bioguardia_ops__acoustic_recordings
+      - name: bioguardia_ops__acoustic_detections
+      - name: bioguardia_ops__camera_trap_images
+      - name: bioguardia_ops__fire_hotspots
+      - name: bioguardia_ops__deforestation_alerts
+      - name: bioguardia_ops__planting_lots
+      - name: bioguardia_ops__soil_lab_results
+      - name: bioguardia_ops__canopy_surveys
+      - name: bioguardia_ops__device_daily_counters
+      - name: bioguardia_ops__erasure_requests
+      - name: bioguardia_ops__deleted_records
+      - name: bioguardia_finance__fine_payments
 
   - name: silver_audit
     database: iceberg
