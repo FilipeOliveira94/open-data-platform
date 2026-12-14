@@ -19,9 +19,11 @@
 
 {#
   A Bronze text value as the generator sums it into control_totals
-  (simulators/bioguardia/spec.py parse_scaled): optional '-', digits, optional
-  '.' and digits; extra fraction digits are cut, never rounded; empty or any
-  other text is left out (NULL). Decimal(38, 4) holds every scale of the
+  (simulators/bioguardia/spec.py parse_scaled) for the plain decimal text the
+  generator writes: optional '-', digits, optional '.' and digits; extra
+  fraction digits are cut, never rounded; empty or any other text is left out
+  (NULL). parse_scaled also accepts shapes the generator never writes ('+5',
+  ' 12', '1.2x'); here they are left out, and the control row mismatches. Decimal(38, 4) holds every scale of the
   export (at most 4). `scale` is a SQL expression (a column or a literal).
 #}
 {% macro bioguardia_manifest_decimal(expr, scale) -%}
@@ -94,18 +96,33 @@ json_format(cast(map(
     version 2 recomputes its version 1 too.
   `tracked_by` names another model of this schema whose rows mark the
   executions done (one with a row per execution); none if it has no table.
+  `entries_from` names the model of this schema whose manifest entries
+  (measure 'rows') are the candidates instead of the Bronze manifest: the
+  control table, built earlier in the same build, so the models after it
+  share one set even when a drop reaches Bronze during the build. The model
+  declares it as a depends_on.
 #}
-{% macro bioguardia_pending_executions(grain, tracked_by=none) -%}
+{% macro bioguardia_pending_executions(grain, tracked_by=none, entries_from=none) -%}
   {%- if not execute or not is_incremental() -%}{{ return(none) }}{%- endif -%}
   {%- set tracker = this -%}
   {%- if tracked_by is not none -%}
     {%- set tracker = adapter.get_relation(database=this.database, schema=this.schema, identifier=tracked_by) -%}
     {%- if tracker is none -%}{{ return(none) }}{%- endif -%}
   {%- endif -%}
+  {%- if entries_from is none -%}
+    {%- set entries = bioguardia_bronze_manifest() -%}
+  {%- else -%}
+    {%- set entry_relation = adapter.get_relation(database=this.database, schema=this.schema, identifier=entries_from) -%}
+    {%- if entry_relation is none -%}{{ return(none) }}{%- endif -%}
+    {%- set entries -%}
+      (select distinct source_id, execution_id, export_date, table_name
+       from {{ entry_relation }} where measure = 'rows')
+    {%- endset -%}
+  {%- endif -%}
   {%- if grain == 'execution' -%}
     {%- set query -%}
       select distinct m.source_id, m.execution_id
-      from {{ bioguardia_bronze_manifest() }} as m
+      from {{ entries }} as m
       where not exists (
         select 1 from {{ tracker }} as t
         where t.source_id = m.source_id and t.execution_id = m.execution_id
@@ -113,7 +130,7 @@ json_format(cast(map(
     {%- endset -%}
   {%- else -%}
     {%- set query -%}
-      with m as (select * from {{ bioguardia_bronze_manifest() }}),
+      with m as (select * from {{ entries }}),
       dates as (
         select distinct m.source_id, m.export_date
         from m
@@ -151,6 +168,53 @@ json_format(cast(map(
     {%- endfor -%}
     ({% for source_id, ids in by_source.items() | sort %}({{ source_column }} = '{{ source_id }}' and {{ execution_column }} in ({% for i in ids | sort %}'{{ i }}'{% if not loop.last %}, {% endif %}{% endfor %})){% if not loop.last %} or {% endif %}{% endfor %})
   {%- endif -%}
+{%- endmacro %}
+
+{#
+  Each key with more than one Bronze record in one execution, as a subquery:
+  source_id, execution_id, table_name, key_json, records, first_record (the
+  Bronze object and row index of its lowest row). `records` is the Bronze
+  view (a ref), `table_filter` an extra SQL condition on table_name.
+  Two steps, so a build over many executions fits Trino's memory: a 64-bit
+  hash of the execution, table and key finds the candidate keys (one bigint
+  per group; a full refresh over 14M rows ran out of memory grouping by the
+  key text), then only the candidates' records are grouped by the key text.
+  A hash collision only adds a candidate; the second step is exact.
+#}
+{% macro bioguardia_bronze_duplicates(records, pending, table_filter='true') -%}
+(
+  select
+    r.source_id,
+    r.execution_id,
+    r.table_name,
+    r.key_json,
+    count(*) as records,
+    min_by(r.raw_object_key || '#' || cast(r.record_index as varchar), r.record_index) as first_record
+  from (
+    select source_id, execution_id, table_name, key_json, raw_object_key, record_index,
+      {{ bioguardia_record_key_hash() }} as key_hash
+    from {{ records }}
+    where {{ bioguardia_execution_filter(pending) }}
+      and not key_is_null
+      and ({{ table_filter }})
+  ) as r
+  inner join (
+    select {{ bioguardia_record_key_hash() }} as key_hash
+    from {{ records }}
+    where {{ bioguardia_execution_filter(pending) }}
+      and not key_is_null
+      and ({{ table_filter }})
+    group by 1
+    having count(*) > 1
+  ) as c
+    on c.key_hash = r.key_hash
+  group by r.source_id, r.execution_id, r.table_name, r.key_json
+  having count(*) > 1
+)
+{%- endmacro %}
+
+{% macro bioguardia_record_key_hash() -%}
+from_big_endian_64(xxhash64(to_utf8(source_id || '|' || execution_id || '|' || table_name || '|' || key_json)))
 {%- endmacro %}
 
 {#

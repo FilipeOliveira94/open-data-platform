@@ -150,7 +150,9 @@ def main() -> int:
     extra = len(set(found) - set(wanted))
     lineage = f"{R}.mart_bioguardia_export_lineage"
     lineage_null = int(
-        trino(f"SELECT coalesce(sum(null_key_rows), 0) FROM {lineage}")[0][0]
+        trino(
+            f"SELECT coalesce(sum(null_key_rows), 0) FROM {lineage} WHERE in_force"
+        )[0][0]
     )
     # File defects: version 1 only; a date with no landed drop is a gap.
     landed = {(s, e.rpartition("-v")[0]) for s, e in executions}

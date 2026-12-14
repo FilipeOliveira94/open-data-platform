@@ -27,10 +27,14 @@
 -- - append tables: only the executions of export dates that have a manifest
 --   entry not in this table yet (a late version 2 recomputes its version 1),
 --   with counts: Silver rows by execution (inside the pending event days),
---   NULL keys, and duplicate keys from fct_bioguardia_export_duplicate_keys.
+--   NULL keys and duplicate keys counted from Bronze (the reconciliation
+--   test compares them with fct_bioguardia_export_duplicate_keys, which
+--   builds first: it tracks its executions by this table's rows).
 --   A key that repeats across drops is not a rule, so it shows as
---   unexplained.
-{%- set pending = bioguardia_pending_executions('date') %}
+--   unexplained. The candidates are the control table's entries, as for the
+--   duplicate keys.
+-- depends_on: {{ ref('fct_bioguardia_export_duplicate_keys') }}
+{%- set pending = bioguardia_pending_executions('date', entries_from='mart_bioguardia_export_control') %}
 {%- set event_days = bioguardia_pending_event_days(pending) %}
 {%- set latest = bioguardia_latest_snapshots() %}
 {%- set append_tables = bioguardia_export_tables('append') %}
@@ -194,12 +198,36 @@ per_row as (
   group by source_id, execution_id, table_name
 ),
 
-append_bronze as (
+{%- set append_filter -%}
+table_name in ({% for t in append_tables %}'{{ t["table"] }}'{% if not loop.last %}, {% endif %}{% endfor %})
+{%- endset %}
+
+append_null_keys as (
   select source_id, execution_id, table_name, count_if(key_is_null) as null_key_rows
   from {{ ref('int_bioguardia_bronze_records') }}
-  where table_name in ({% for t in append_tables %}'{{ t["table"] }}'{% if not loop.last %}, {% endif %}{% endfor %})
+  where {{ append_filter }}
     and {{ bioguardia_execution_filter(pending) }}
   group by source_id, execution_id, table_name
+),
+
+append_duplicates as (
+  select source_id, execution_id, table_name, sum(records - 1) as duplicate_key_rows
+  from {{ bioguardia_bronze_duplicates(ref('int_bioguardia_bronze_records'), pending, append_filter) }}
+  group by source_id, execution_id, table_name
+),
+
+append_bronze as (
+  select
+    n.source_id,
+    n.execution_id,
+    n.table_name,
+    n.null_key_rows,
+    coalesce(d.duplicate_key_rows, 0) as duplicate_key_rows
+  from append_null_keys as n
+  left join append_duplicates as d
+    on d.source_id = n.source_id
+    and d.execution_id = n.execution_id
+    and d.table_name = n.table_name
 ),
 
 append_silver as (
@@ -214,12 +242,6 @@ append_silver as (
       or event_day between date '{{ event_days["first"] }}' and date '{{ event_days["last"] }}'
     )
   {%- endif %}
-  group by source_id, execution_id, table_name
-),
-
-append_duplicates as (
-  select source_id, execution_id, table_name, sum(records - 1) as duplicate_key_rows
-  from {{ ref('fct_bioguardia_export_duplicate_keys') }}
   group by source_id, execution_id, table_name
 ),
 
@@ -240,7 +262,7 @@ counted as (
     case when e.superseded then cast(e.bronze_rows_decimal as bigint) else 0 end as superseded_by_version_rows,
     case
       when e.superseded then 0
-      when e.change_type = 'append' then coalesce(ad.duplicate_key_rows, 0)
+      when e.change_type = 'append' then coalesce(ab.duplicate_key_rows, 0)
       else coalesce(p.duplicate_key_rows, 0)
     end as duplicate_key_rows,
     case
@@ -267,10 +289,6 @@ counted as (
     on asv.source_id = e.source_id
     and asv.execution_id = e.execution_id
     and asv.table_name = e.table_name
-  left join append_duplicates as ad
-    on ad.source_id = e.source_id
-    and ad.execution_id = e.execution_id
-    and ad.table_name = e.table_name
   where e.change_type <> 'append'
     or {{ bioguardia_execution_filter(pending, 'e.source_id', 'e.execution_id') }}
 )

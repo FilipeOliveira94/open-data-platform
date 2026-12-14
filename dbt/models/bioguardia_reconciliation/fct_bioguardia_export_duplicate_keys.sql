@@ -5,6 +5,7 @@
 -- Selected with every drop that reaches Silver (ODP-147), as the control.
 -- depends_on: {{ source('silver', 'bioguardia_ops__export_manifest') }}
 -- depends_on: {{ source('silver', 'bioguardia_finance__export_manifest') }}
+-- depends_on: {{ ref('mart_bioguardia_export_control') }}
 
 -- R1 (ODP-101): each key with more than one Bronze record in one execution
 -- (an exact or a conflicting duplicate; Silver keeps one of them), and how
@@ -14,27 +15,18 @@
 -- and row of its first record: Gold boundary. Keys and counts only.
 --
 -- Incremental: an execution without duplicates leaves no row here, so the
--- executions still to do are those with no row in
--- mart_bioguardia_export_lineage, which builds after this model and reads
--- it. A build that fails between the two recomputes the same executions
--- next time, with the same rows.
-{%- set pending = bioguardia_pending_executions('execution', 'mart_bioguardia_export_lineage') %}
+-- executions still to do are the control table's executions (built earlier
+-- in this build) with no row in mart_bioguardia_export_lineage, which builds
+-- after this model. Both take their candidates from the control table, so a
+-- drop that reaches Bronze during the build waits for the next one in both.
+-- A build that fails between the two recomputes the same executions next
+-- time, with the same rows.
+{%- set pending = bioguardia_pending_executions('execution', 'mart_bioguardia_export_lineage', 'mart_bioguardia_export_control') %}
 {%- set record_key_tables = [] %}
 {%- for t in bioguardia_export_tables() %}{% if t.get('record_key') %}{% do record_key_tables.append(t['table']) %}{% endif %}{% endfor %}
 
 with duplicated as (
-  select
-    source_id,
-    execution_id,
-    table_name,
-    key_json,
-    count(*) as records,
-    min_by(raw_object_key || '#' || cast(record_index as varchar), record_index) as first_record
-  from {{ ref('int_bioguardia_bronze_records') }}
-  where {{ bioguardia_execution_filter(pending) }}
-    and not key_is_null
-  group by source_id, execution_id, table_name, key_json
-  having count(*) > 1
+  select * from {{ bioguardia_bronze_duplicates(ref('int_bioguardia_bronze_records'), pending) }}
 )
 
 select

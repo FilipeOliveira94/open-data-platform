@@ -78,6 +78,8 @@ unit_tests:
     rows: []
   - input: source('silver', 'bioguardia_finance__export_manifest')
     rows: []
+  - input: ref('mart_bioguardia_export_control')
+    rows: []
   - input: ref('int_bioguardia_bronze_records')
     format: sql
     rows: |
@@ -105,8 +107,9 @@ unit_tests:
     ranks below it (unexplained: positive control); in 10-02, a NULL key and
     P5 missing from Silver with no rule (unexplained: positive control).
     species (snapshot): 10-01 v1 superseded, 10-01 v2 not the latest, 10-02
-    with one duplicate. acoustic_detections (append): counts from Silver, the
-    duplicate-key model and NULL keys.
+    with one duplicate. acoustic_detections (append): Silver counts, and
+    duplicate and NULL keys counted from Bronze; the duplicate-key model
+    (a build-order dependency only) says 9 records, which must not be read.
   model: mart_bioguardia_export_lineage
   overrides:
     macros:
@@ -126,8 +129,7 @@ unit_tests:
     - {source_id: bioguardia_ops, execution_id: 2026-10-02-v1, export_date: 2026-10-02, export_version: 1, table_name: acoustic_detections, measure: sum_confidence, bronze_value: 2.5}
   - input: ref('fct_bioguardia_export_duplicate_keys')
     rows:
-    - {source_id: bioguardia_ops, execution_id: 2026-10-02-v1, table_name: acoustic_detections, business_key: '{"detection_id":"D1"}', records: 2}
-    - {source_id: bioguardia_ops, execution_id: 2026-10-02-v1, table_name: species, business_key: '{"species_id":"S1"}', records: 2}
+    - {source_id: bioguardia_ops, execution_id: 2026-10-02-v1, table_name: acoustic_detections, business_key: '{"detection_id":"D1"}', records: 9}
   - input: source('silver', 'bioguardia_ops__export_manifest')
     rows:
     - {export_date: 2026-10-01, export_version: 2, table: patrols}

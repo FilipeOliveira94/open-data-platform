@@ -107,7 +107,7 @@ report() {  # report <label>
   check "${LABEL}: dbt reconciliation tests pass" dbt_bg "${LABEL}" reconcile
   log "    lineage totals: $(q "SELECT 'executions=' || cast(count(DISTINCT source_id || execution_id) AS varchar) || ' bronze=' || cast(sum(bronze_rows) AS varchar) || ' silver=' || cast(sum(silver_rows) AS varchar) || ' version=' || cast(sum(superseded_by_version_rows) AS varchar) || ' duplicate=' || cast(sum(duplicate_key_rows) AS varchar) || ' null_key=' || cast(sum(null_key_rows) AS varchar) || ' newer=' || cast(sum(superseded_by_newer_row_rows) AS varchar) || ' deleted=' || cast(sum(deleted_rows) AS varchar) || ' not_latest_snapshot=' || cast(sum(not_latest_snapshot_rows) AS varchar) FROM ${R}.mart_bioguardia_export_lineage")"
   log "    findings: $(q "SELECT array_join(array_agg(reason || '=' || cast(n AS varchar) ORDER BY reason), ' ') FROM (SELECT reason, count(*) n FROM ${R}.fct_bioguardia_reconciliation_findings GROUP BY 1)")"
-  log "    R1 model seconds: $(grep -oE "(mart|fct)_bioguardia_(export|reconciliation)_[a-z_]+ .*\[[A-Z]+ [^]]* in [0-9.]+s\]" "${OUT}/${LABEL}-dbt-build.out" 2>/dev/null | sed -E 's/ \.+ / /' | tr '\n' ';')"
+  log "    R1 model seconds: $(sed 's/\x1b\[[0-9;]*m//g' "${OUT}/${LABEL}-dbt-build.out" 2>/dev/null | grep -oE "OK created sql [a-z]+ model bioguardia_reconciliation\.[a-z_]+ .* in [0-9.]+s" | sed -E 's/.*bioguardia_reconciliation\.([a-z_]+) .*\((.*)\) in ([0-9.]+s)/\1 \3 (\2)/; s/.*bioguardia_reconciliation\.([a-z_]+) .* in ([0-9.]+s)/\1 \2/' | tr '\n' ';')"
 }
 
 generate() {
