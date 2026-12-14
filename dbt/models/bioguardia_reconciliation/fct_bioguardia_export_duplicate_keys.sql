@@ -20,7 +20,8 @@
 -- after this model. Both take their candidates from the control table, so a
 -- drop that reaches Bronze during the build waits for the next one in both.
 -- A build that fails between the two recomputes the same executions next
--- time, with the same rows.
+-- time, with the same rows. Build the two together: the lineage built alone
+-- would mark new executions done before this model saw them.
 {%- set pending = bioguardia_pending_executions('execution', 'mart_bioguardia_export_lineage', 'mart_bioguardia_export_control') %}
 {%- set record_key_tables = [] %}
 {%- for t in bioguardia_export_tables() %}{% if t.get('record_key') %}{% do record_key_tables.append(t['table']) %}{% endif %}{% endfor %}

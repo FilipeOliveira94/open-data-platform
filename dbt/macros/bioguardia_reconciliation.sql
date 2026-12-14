@@ -177,8 +177,8 @@ json_format(cast(map(
   view (a ref), `table_filter` an extra SQL condition on table_name.
   Two steps, so a build over many executions fits Trino's memory: a 64-bit
   hash of the execution, table and key finds the candidate keys (one bigint
-  per group; a full refresh over 14M rows ran out of memory grouping by the
-  key text), then only the candidates' records are grouped by the key text.
+  per group; a full refresh over 31M Bronze rows ran out of memory grouping
+  by the key text), then only the candidates' records are grouped by the key text.
   A hash collision only adds a candidate; the second step is exact.
 #}
 {% macro bioguardia_bronze_duplicates(records, pending, table_filter='true') -%}
