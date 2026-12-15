@@ -15,6 +15,6 @@ The 2026-11-20 review found four defects that these rows would have caught: a da
 | Ownership and concurrency | Which process writes each table, what may run at the same time, and which paths (staging, work dirs, caches) are shared |
 | Trigger | What starts the step, what it starts downstream, and what happens when N upstream runs land close together |
 | Failure | The state a failure leaves: raw, tables, markers, and what a retry does |
-| Evidence | The live check exercises the gap, re-run, failure, and no-new-data paths that apply, not only the happy path. Durations and row counts are measured, not estimated |
+| Evidence | The live check exercises the gap, re-run, failure, and no-new-data paths that apply, not only the happy path. Durations and row counts are measured, not estimated. Unit fixtures cover a superseded version, a snapshot delivered on two dates, an empty catalog, and the run state each new leaf task leaves |
 
-Moved from the phase-era `ROADMAP.md` at the epics migration (2026-12-02); the text is unchanged.
+Moved from the phase-era `ROADMAP.md` at the epics migration (2026-12-02).

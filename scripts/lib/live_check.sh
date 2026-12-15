@@ -8,6 +8,16 @@
 # ${OUT}/${SCENARIO}.log. check() counts failures in FAILURES. The helpers read
 # the Airflow metadata database, the Iceberg JDBC catalog, and Trino, and print
 # states, counts, names, and durations only, never row values.
+#
+# Rules for a live check script:
+# - Run each new Trino check builder once against Trino before the rounds.
+# - Each check states how many tables or rows it read; an empty result fails.
+# - Rounds that land one source version pass --lookback-days 0.
+# - Split runs over 2 hours into subcommands; compare floats at a set precision.
+# - The stack bind-mounts the repo: edit nothing while a round runs.
+# - --full-rebuild needs every source's raw data on this checkout's stack.
+# - Quarantine findings need the staged Olist CSVs (data/raw/olist_*, ignored
+#   by git): copy them from the main checkout or fetch them from Kaggle.
 # shellcheck shell=bash
 
 set -a
