@@ -424,11 +424,12 @@ def dbt_command(
             "--exclude",
             "tag:reconciliation",
             "test_type:unit",
+            "tag:test_control",
         ]
     if action == "reconcile":
         return [*base, "test", *tail, "--select", "tag:reconciliation"]
     if action == "unit":
-        return [*base, "test", *tail, "--select", "test_type:unit"]
+        return [*base, "test", *tail, "--select", "test_type:unit", "tag:test_control"]
     msg = f"unknown dbt action: {action}"
     raise MedallionBuildError(msg)
 

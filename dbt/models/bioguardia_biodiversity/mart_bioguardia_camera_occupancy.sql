@@ -8,11 +8,15 @@
 -- zone-week's active camera-days (mart_bioguardia_camera_effort) on which
 -- the species was found. Over a longer period, sum both counts first:
 -- detected camera-days / active camera-days of the weeks in it.
+-- An image without a device (a flagged contract violation) is no camera-day,
+-- so it counts in effort's image counts but detects nothing here: every row
+-- has 1 <= camera_days_detected <= camera_days_active, never 0/0 (ODP-166).
 with images as (
   select i._event_day as event_day, i.device_id, camera_detection.species_id
   from {{ source('silver', 'bioguardia_ops__camera_trap_images') }} as i
   cross join {{ bioguardia_camera_detections('i.detections') }}
   where {{ gold_day_predicate('i._event_day') }}
+    and i.device_id is not null
     and not i.is_human
     and camera_detection.label = 'animal'
     and camera_detection.species_id is not null

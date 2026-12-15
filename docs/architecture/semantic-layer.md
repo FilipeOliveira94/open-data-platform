@@ -39,7 +39,7 @@ The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `t
 | `bioguardia_acoustic_detections`, `bioguardia_camera_trap_detections`, `bioguardia_camera_trap_individuals` | sum, filtered to one method | Acoustic segments and camera images are different units, so there is no detection total over both methods |
 | `bioguardia_species_richness` | distinct species | Valid at any grouping; by zone, week and method it equals the zone_diversity column |
 | `bioguardia_mean_weekly_shannon_index` | average | The mean of weekly per-zone-method values, not the index of pooled detections (Filipe, 2026-12-15) |
-| `bioguardia_naive_occupancy` and its two inputs | ratio of sums | Group by species; the denominator repeats per species row. NULL where camera-days active is 0; the mart column is NaN there until [ODP-166](https://github.com/FilipeOliveira94/open-data-platform/issues/166) |
+| `bioguardia_naive_occupancy` and its two inputs | ratio of sums | Group by species; the denominator repeats per species row. The mart has no row with 0 camera-days, so no group divides by 0 ([ODP-166](https://github.com/FilipeOliveira94/open-data-platform/issues/166)) |
 | `bioguardia_seedling_survival_30d`, `_90d`, `_365d` | ratio of sums, filtered to one check_day | Fraction 0 to 1; `bioguardia_seedlings_checked` and `bioguardia_surviving_seedlings` need a check_day grouping or filter |
 | `bioguardia_agb_carbon_stock_mg`, `_soil_`, `_total_` | semi-additive | Latest month per zone in the period, summed across zones (Filipe, 2026-12-15); a zone whose latest month lacks the value adds nothing |
 | `bioguardia_patrolled_zone_hours` | count of zone-hours | Not a count of patrols: Gold keeps no patrol id |
