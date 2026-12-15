@@ -2,8 +2,9 @@ version: 2
 
 # Reconciliation R1 of the BioGuardia daily exports (ODP-101): docs/
 # architecture/gold-layer.md#bioguardia-reconciliation-odp-101. The three
-# R1 tables are incremental (strategy upsert_changed); the findings are a
-# full table. Keys and counts only: the Gold boundary tests run on each.
+# R1 tables are incremental (strategy upsert_changed); the R3 fines mart
+# and the findings are full tables. Keys, counts and class-level sums only:
+# the Gold boundary tests run on each.
 
 models:
 - name: mart_bioguardia_export_control
@@ -165,6 +166,66 @@ models:
     data_tests:
     - not_null
 
+- name: mart_bioguardia_fine_reconciliation
+  description: >-
+    R3: every Silver infraction notice against the finance payments that name
+    it, by class, in exact BRL (decimal sums, no tolerance), on the current
+    Silver state; a full table each build. One row per class present:
+    invalid_amount, matched, partial, overpaid, in_transit, no_payment,
+    paid_after_cancellation, refunded, refund_without_payment, and
+    unmatched_payment (payments whose notice_id matches no notice; notices
+    0). due_brl is the fine (0 when cancelled); paid_brl the payments;
+    refunded_brl the refunds. ops_as_of and finance_as_of are the last export
+    dates landed in Silver. Rules: dbt/macros/bioguardia_fines.sql.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          reconciliation_class: varchar
+          notices: bigint
+          payments: bigint
+          refunds: bigint
+          due_brl: decimal
+          paid_brl: decimal
+          refunded_brl: decimal
+          ops_as_of: date
+          finance_as_of: date
+  - gold_boundary
+  columns:
+  - name: reconciliation_class
+    data_tests:
+    - not_null
+    - unique
+    - accepted_values:
+        arguments:
+          values:
+          - invalid_amount
+          - matched
+          - partial
+          - overpaid
+          - in_transit
+          - no_payment
+          - paid_after_cancellation
+          - refunded
+          - refund_without_payment
+          - unmatched_payment
+  - name: notices
+    data_tests:
+    - not_null
+  - name: payments
+    data_tests:
+    - not_null
+  - name: refunds
+    data_tests:
+    - not_null
+  - name: paid_brl
+    data_tests:
+    - not_null
+  - name: refunded_brl
+    data_tests:
+    - not_null
+
 - name: fct_bioguardia_reconciliation_findings
   description: >-
     Reconciliation findings, keys and counts only, never an amount or a row
@@ -172,7 +233,12 @@ models:
     duplicate_key (a key or a Bronze file and row, with its record count),
     unexplained_difference (Bronze rows no Silver rule explains; may be
     negative). A drop rejected at landing is the export_date_missing finding
-    of fct_bioguardia_shared_quality_findings.
+    of fct_bioguardia_shared_quality_findings. R3 (r3_fines, current state,
+    no export date or version): one finding per notice classed
+    invalid_amount, partial, overpaid, in_transit, paid_after_cancellation
+    or refund_without_payment (business_key = notice_id, records = its
+    payment and refund rows), and one per unmatched_payment (business_key =
+    payment_id).
   data_tests:
   - column_types:
       arguments:
@@ -200,6 +266,7 @@ models:
         arguments:
           values:
           - r1_export_totals
+          - r3_fines
   - name: reason
     data_tests:
     - accepted_values:
@@ -208,6 +275,13 @@ models:
           - manifest_mismatch
           - duplicate_key
           - unexplained_difference
+          - invalid_amount
+          - partial
+          - overpaid
+          - in_transit
+          - paid_after_cancellation
+          - refund_without_payment
+          - unmatched_payment
   - name: business_key
     data_tests:
     - not_null

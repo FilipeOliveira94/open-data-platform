@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# ODP-101 live evidence: reconciliation R1 of the BioGuardia exports on this
-# checkout's stack (fresh volumes).
+# ODP-101 live evidence: reconciliation R1 (export totals) and R3 (fines) of
+# the BioGuardia exports on this checkout's stack (fresh volumes).
 #
 #   scripts/odp_101_reconciliation_check.sh all|generate|rounds|scale1|refresh
 #
-# generate  Drops 2026-10-01..14 at scale 0.1, seed 7 (10-01 has a version 2;
+# generate  Drops 2026-10-01..15 at scale 0.1, seed 7 (10-01 has a version 2;
 #           10-12 is a defect day with a missing file).
 # rounds    Lands drops, runs bronze through dbt-build, and checks after each
 #           round:
@@ -17,16 +17,21 @@
 #             r6 10-12 rejected at landing (missing file), 10-13 lands
 #             r7 10-14 with the dbt build killed during the lineage MERGE,
 #                then the same build again
-# scale1    One scale-1 drop (10-15): R1 durations at full size.
+#             r8 the ops drop of 10-15 alone: notices paid that day are
+#                in_transit; r8b its finance drop: none of them is
+# scale1    One scale-1 drop (10-16, r10): durations at full size. The
+#           scale-1 world reuses notice and payment ids of the scale-0.1
+#           history, so R3 checks its reference only there.
 # refresh   Saves the incremental R1 tables, rebuilds them with
-#           --full-refresh and compares.
+#           --full-refresh and compares (r9).
 #
-# Checks per round: every planted R1 defect of every landed drop is in the
-# findings and every finding is planted (scripts/odp_101_planted_compare.py,
-# which reads odp-evaluation; the pipeline never does), every control row
-# matches, no unexplained difference, and the dbt reconciliation tests of
-# the schema pass. Output is names, counts and durations, never row values
-# or keys. Logs go to .local/odp-101/.
+# Checks per round: every planted R1 and R3 defect of every landed drop is in
+# the findings and every finding is explained (scripts/odp_101_planted_compare.py,
+# which reads odp-evaluation; the pipeline never does), R3 equals an
+# independent SQL reference over Silver, every control row matches, no
+# unexplained difference, and the dbt reconciliation tests of the schema
+# pass. Output is names, counts and durations, never row values or keys.
+# Logs go to .local/odp-101/.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 OUT=".local/odp-101"
@@ -95,9 +100,9 @@ latest_snapshot() { q "SELECT snapshot_id FROM ${R}.\"$1\$snapshots\" ORDER BY c
 report() {  # report <label>
   LABEL="$1"
   log "== ${LABEL}"
-  check "${LABEL}: planted R1 defects equal the findings" \
+  check "${LABEL}: planted R1 and R3 defects equal the findings; R3 equals its reference" \
     timed "${LABEL}-compare" uv run python scripts/odp_101_planted_compare.py
-  tail -n 12 "${OUT}/${LABEL}-compare.out" | while IFS= read -r line; do log "    ${line}"; done
+  while IFS= read -r line; do log "    ${line}"; done < "${OUT}/${LABEL}-compare.out"
   check "${LABEL}: every control row matches its manifest" \
     test "$(q "SELECT count_if(NOT matches) FROM ${R}.mart_bioguardia_export_control")" = 0
   check "${LABEL}: every manifest entry has a lineage row" \
@@ -107,7 +112,8 @@ report() {  # report <label>
   check "${LABEL}: dbt reconciliation tests pass" dbt_bg "${LABEL}" reconcile
   log "    lineage totals: $(q "SELECT 'executions=' || cast(count(DISTINCT source_id || execution_id) AS varchar) || ' bronze=' || cast(sum(bronze_rows) AS varchar) || ' silver=' || cast(sum(silver_rows) AS varchar) || ' version=' || cast(sum(superseded_by_version_rows) AS varchar) || ' duplicate=' || cast(sum(duplicate_key_rows) AS varchar) || ' null_key=' || cast(sum(null_key_rows) AS varchar) || ' newer=' || cast(sum(superseded_by_newer_row_rows) AS varchar) || ' deleted=' || cast(sum(deleted_rows) AS varchar) || ' not_latest_snapshot=' || cast(sum(not_latest_snapshot_rows) AS varchar) FROM ${R}.mart_bioguardia_export_lineage")"
   log "    findings: $(q "SELECT array_join(array_agg(reason || '=' || cast(n AS varchar) ORDER BY reason), ' ') FROM (SELECT reason, count(*) n FROM ${R}.fct_bioguardia_reconciliation_findings GROUP BY 1)")"
-  log "    R1 model seconds: $(sed 's/\x1b\[[0-9;]*m//g' "${OUT}/${LABEL}-dbt-build.out" 2>/dev/null | grep -oE "OK created sql [a-z]+ model bioguardia_reconciliation\.[a-z_]+ .* in [0-9.]+s" | sed -E 's/.*bioguardia_reconciliation\.([a-z_]+) .*\((.*)\) in ([0-9.]+s)/\1 \3 (\2)/; s/.*bioguardia_reconciliation\.([a-z_]+) .* in ([0-9.]+s)/\1 \2/' | tr '\n' ';')"
+  log "    R3 classes: $(q "SELECT array_join(array_agg(reconciliation_class || '=' || cast(notices AS varchar) || '/' || cast(payments + refunds AS varchar) ORDER BY reconciliation_class), ' ') || ' as of ops ' || cast(max(ops_as_of) AS varchar) || ', finance ' || cast(max(finance_as_of) AS varchar) FROM ${R}.mart_bioguardia_fine_reconciliation")"
+  log "    reconciliation model seconds: $(sed 's/\x1b\[[0-9;]*m//g' "${OUT}/${LABEL}-dbt-build.out" 2>/dev/null | grep -oE "OK created sql [a-z]+ model bioguardia_reconciliation\.[a-z_]+ .* in [0-9.]+s" | sed -E 's/.*bioguardia_reconciliation\.([a-z_]+) .*\((.*)\) in ([0-9.]+s)/\1 \3 (\2)/; s/.*bioguardia_reconciliation\.([a-z_]+) .* in ([0-9.]+s)/\1 \2/' | tr '\n' ';')"
 }
 
 generate() {
@@ -120,7 +126,7 @@ for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "O
     ensure_bucket(client, os.environ[name])
 '
   timed generate uv run python -m open_data_platform.simulators.bioguardia \
-    export generate --start 2026-10-01 --end 2026-10-14 --source all --workers 4 \
+    export generate --start 2026-10-01 --end 2026-10-15 --source all --workers 4 \
     || { log "FAIL generate"; FAILURES=$((FAILURES + 1)); }
 }
 
@@ -213,11 +219,30 @@ kill_round() {  # r7: kill the dbt build during the lineage MERGE, then retry
   report "${label}"
 }
 
-scale1() {
+in_transit_15() {  # notices paid on 10-15 that R3 classes in_transit
+  q "SELECT count(*) FROM ${R}.fct_bioguardia_reconciliation_findings f JOIN iceberg.silver.bioguardia_ops__infraction_notices n ON n.notice_id = f.business_key WHERE f.reason = 'in_transit' AND n.status = 'paid' AND date(n.status_changed_at AT TIME ZONE 'America/Sao_Paulo') = DATE '2026-10-15'"
+}
+
+transit_round() {  # r8: the ops drop of 10-15 lands a day before its finance drop
+  local waiting
+  timed "land-2026-10-15-v1-ops" "${LAND[@]}" python -m open_data_platform.ingestion.bioguardia.landing \
+    land --source bioguardia_ops --export-date 2026-10-15 --export-version 1 --lookback-days 0 --no-coverage \
+    || { log "FAIL land 10-15 ops"; FAILURES=$((FAILURES + 1)); }
+  refresh r8 && report r8
+  waiting="$(in_transit_15)"
+  check "r8: notices paid on 10-15 wait for the finance drop (in_transit=${waiting})" test "${waiting}" -gt 0
+  timed "land-2026-10-15-v1-finance" "${LAND[@]}" python -m open_data_platform.ingestion.bioguardia.landing \
+    land --source bioguardia_finance --export-date 2026-10-15 --export-version 1 --lookback-days 0 --no-coverage \
+    || { log "FAIL land 10-15 finance"; FAILURES=$((FAILURES + 1)); }
+  refresh r8b && report r8b
+  check "r8b: once the finance drop lands, no notice of 10-15 is in transit" test "$(in_transit_15)" = 0
+}
+
+scale1() {  # r10; the scale-1 world reuses ids, so R3 checks its reference only
   SCENARIO=scale1
   ODP_BIOGUARDIA_SCALE=1 timed generate-scale1 uv run python -m open_data_platform.simulators.bioguardia \
-    export generate --start 2026-10-15 --end 2026-10-15 --source all --workers 4 || return 1
-  round r8 2026-10-15:1
+    export generate --start 2026-10-16 --end 2026-10-16 --source all --workers 4 || return 1
+  ODP_101_R3_PLANTED=0 round r10 2026-10-16:1
 }
 
 full_refresh() {  # incremental tables against a full refresh of the same inputs
@@ -238,6 +263,7 @@ rounds() {
   delete_round
   gap_round
   kill_round
+  transit_round
 }
 
 case "${1:-}" in

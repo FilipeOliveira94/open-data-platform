@@ -29,6 +29,7 @@ covered:
 - mart_bioguardia_enforcement_outcomes
 - mart_bioguardia_export_control
 - mart_bioguardia_export_lineage
+- mart_bioguardia_fine_reconciliation
 - mart_bioguardia_export_days
 - mart_bioguardia_incident_lifecycle
 - mart_bioguardia_patrol_coverage

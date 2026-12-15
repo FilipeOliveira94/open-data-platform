@@ -1,15 +1,18 @@
-"""Reconciliation R1 (ODP-101): the dbt table list matches its sources.
+"""Reconciliation R1 and R3 (ODP-101): the dbt lists match their sources.
 
 The R1 models are generated from the dbt var ``bioguardia_export_tables``.
 A table missing from it, a wrong key or a missing control total would make
 R1 silently check less, so the var must equal the generator's table specs,
-the contracts and the Silver policies. Positive controls change one entry
-each and expect a problem.
+the contracts and the Silver policies. R3's classes must be the same in its
+macro, the mart's accepted values and the findings' reasons, so a class can
+neither vanish from the findings nor publish unchecked. Positive controls
+change one entry each and expect a problem.
 """
 
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 from typing import Any
 
@@ -166,3 +169,110 @@ def test_the_bronze_source_declares_every_export_table() -> None:
     }
     assert wanted | manifests <= tables["bronze"]
     assert wanted | manifests <= tables["silver"]
+
+
+# -- R3: fines against payments ------------------------------------------------
+
+FINES_MACRO = DBT / "macros" / "bioguardia_fines.sql"
+FINDINGS_SQL = (
+    DBT
+    / "models"
+    / "bioguardia_reconciliation"
+    / "fct_bioguardia_reconciliation_findings.sql"
+)
+R1_REASONS = frozenset({"manifest_mismatch", "duplicate_key", "unexplained_difference"})
+# Classes Filipe set as not findings (ODP-101 plan, 2026-12-13).
+SILENT = frozenset({"matched", "refunded", "no_payment"})
+PERSONAL = ("offender_", "payer_document", "bank_reference")
+
+
+def macro_classes(text: str) -> set[str]:
+    """Every class the R3 macro can assign: the literals after then or else."""
+    return set(re.findall(r"(?:then|else) '([a-z_]+)'", text)) | set(
+        re.findall(r"'payment',\s*p\.payment_id,\s*'([a-z_]+)'", text)
+    )
+
+
+def accepted(model: str, column: str) -> set[str]:
+    schema = yaml.safe_load(
+        (DBT / "models" / "bioguardia_reconciliation" / "schema.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    entry = next(m for m in schema["models"] if m["name"] == model)
+    tests = next(c for c in entry["columns"] if c["name"] == column)["data_tests"]
+    return set(
+        next(t for t in tests if isinstance(t, dict) and "accepted_values" in t)[
+            "accepted_values"
+        ]["arguments"]["values"]
+    )
+
+
+def class_problems(
+    classes: set[str], mart: set[str], reasons: set[str], silent_sql: set[str]
+) -> list[str]:
+    problems: list[str] = []
+    if classes != mart:
+        problems.append(f"mart classes differ from the macro: {sorted(classes ^ mart)}")
+    flagged = (classes - SILENT) | R1_REASONS
+    if reasons != flagged:
+        problems.append(f"finding reasons differ: {sorted(reasons ^ flagged)}")
+    if silent_sql != SILENT:
+        problems.append(
+            f"findings leave out {sorted(silent_sql)}, not {sorted(SILENT)}"
+        )
+    return problems
+
+
+def silent_in_findings(text: str) -> set[str]:
+    match = re.search(r"reconciliation_class not in \(([^)]*)\)", text)
+    return set(re.findall(r"'([a-z_]+)'", match.group(1))) if match else set()
+
+
+def test_the_r3_classes_agree_across_macro_mart_and_findings() -> None:
+    classes = macro_classes(FINES_MACRO.read_text(encoding="utf-8"))
+    # Nine notice classes and unmatched_payment (Filipe, 2026-12-13 and -15).
+    assert len(classes) == 10
+    assert (
+        class_problems(
+            classes,
+            accepted("mart_bioguardia_fine_reconciliation", "reconciliation_class"),
+            accepted("fct_bioguardia_reconciliation_findings", "reason"),
+            silent_in_findings(FINDINGS_SQL.read_text(encoding="utf-8")),
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (lambda c, m, r, s: m.discard("in_transit"), "mart classes"),
+        (lambda c, m, r, s: r.discard("overpaid"), "finding reasons"),
+        (lambda c, m, r, s: r.add("matched"), "finding reasons"),
+        (lambda c, m, r, s: s.discard("no_payment"), "findings leave out"),
+    ],
+)
+def test_r3_class_positive_controls(change, expected: str) -> None:
+    classes = macro_classes(FINES_MACRO.read_text(encoding="utf-8"))
+    mart = accepted("mart_bioguardia_fine_reconciliation", "reconciliation_class")
+    reasons = accepted("fct_bioguardia_reconciliation_findings", "reason")
+    silent = silent_in_findings(FINDINGS_SQL.read_text(encoding="utf-8"))
+    change(classes, mart, reasons, silent)
+    assert any(expected in p for p in class_problems(classes, mart, reasons, silent))
+
+
+def personal_columns(text: str) -> list[str]:
+    return [column for column in PERSONAL if column in text]
+
+
+def test_r3_reads_no_personal_or_bank_column() -> None:
+    for path in (
+        FINES_MACRO,
+        DBT
+        / "models"
+        / "bioguardia_reconciliation"
+        / "mart_bioguardia_fine_reconciliation.sql",
+    ):
+        assert personal_columns(path.read_text(encoding="utf-8")) == [], path.name
+    assert personal_columns("select n.offender_document from x") == ["offender_"]

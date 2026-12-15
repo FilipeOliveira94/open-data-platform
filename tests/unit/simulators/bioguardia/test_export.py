@@ -159,6 +159,60 @@ def test_file_defects_are_planted_against_the_manifest(tmp_path: Path) -> None:
     assert planted["file_defects"] == summary.file_defects
 
 
+def _finance_planted(world: World, root: Path, day: date) -> tuple[dict, Path]:
+    _, _, folder = _drop(world, root, day=day, source=FINANCE_SOURCE)
+    planted = json.loads(
+        (
+            root / "evaluation" / drop_prefix(FINANCE_SOURCE, day, 1) / "planted.json"
+        ).read_text()
+    )
+    return planted, folder
+
+
+def test_finance_planted_lists_each_payment_once_with_its_case(
+    tmp_path: Path,
+) -> None:
+    """Reconciliation R3 (ODP-101): keys and case names only, one per payment."""
+    world = build_world(WorldConfig(seed=7, scale=0.1))
+    cases: list[dict] = []
+    seen_unmatched = False
+    for n in range(6):
+        day = DAY + timedelta(days=n)
+        planted, folder = _finance_planted(world, tmp_path / str(n), day)
+        rows = {r["payment_id"]: r for r in _rows(folder / "fine_payments.csv.gz")}
+        listed = [c["payment_id"] for c in planted["payment_cases"]]
+        # A planted duplicate_exact row repeats a payment; the list does not.
+        assert sorted(listed) == sorted(rows)
+        assert planted["counts"]["payment_cases"] == len(listed)
+        for case in planted["payment_cases"]:
+            assert set(case) == {"payment_id", "notice_id", "case"}
+            referenced = rows[case["payment_id"]]["notice_id"]
+            if case["case"] == "unmatched":
+                seen_unmatched = True
+                assert referenced != case["notice_id"]
+            else:
+                assert referenced == case["notice_id"]
+        cases.extend(planted["payment_cases"])
+    assert {c["case"] for c in cases} >= {"full", "installment", "partial"}
+    assert seen_unmatched
+    text = json.dumps(cases)
+    assert "amount" not in text and "document" not in text and "BR" not in text
+
+
+def test_the_payment_case_list_leaves_the_drop_bytes_unchanged(
+    tmp_path: Path,
+) -> None:
+    world = build_world(WorldConfig(seed=7, scale=0.1))
+    with_list, _, _ = _drop(world, tmp_path / "a", source=FINANCE_SOURCE)
+    landing = DirectoryTarget(tmp_path / "b" / "landing")
+    without = generate_drop(world, FINANCE_SOURCE, DAY, 1, landing, None)
+    assert [t.sha256 for t in with_list.tables] == [t.sha256 for t in without.tables]
+    manifest = drop_prefix(FINANCE_SOURCE, DAY, 1) + "/" + MANIFEST
+    assert (tmp_path / "a" / "landing" / manifest).read_bytes() == (
+        tmp_path / "b" / "landing" / manifest
+    ).read_bytes()
+
+
 def test_defects_off_plants_nothing_and_never_redelivers(tmp_path: Path) -> None:
     world = World(WorldConfig(seed=11, scale=SCALE, defects=False))
     summary, _, _ = _drop(world, tmp_path)

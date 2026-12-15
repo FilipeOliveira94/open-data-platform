@@ -25,6 +25,8 @@ class Planted:
     free_text_pii: list[dict[str, Any]] = field(default_factory=list)
     file_defects: list[dict[str, Any]] = field(default_factory=list)
     corrections: list[dict[str, Any]] = field(default_factory=list)
+    # Reconciliation R3 (ODP-101): the case of each payment in the drop.
+    payment_cases: list[dict[str, Any]] = field(default_factory=list)
 
     def as_document(self) -> dict[str, Any]:
         return {
@@ -32,11 +34,13 @@ class Planted:
             "record_defects": self.record_defects,
             "free_text_pii": self.free_text_pii,
             "corrections": self.corrections,
+            "payment_cases": self.payment_cases,
             "counts": {
                 "file_defects": len(self.file_defects),
                 "record_defects": len(self.record_defects),
                 "free_text_pii": len(self.free_text_pii),
                 "corrections": len(self.corrections),
+                "payment_cases": len(self.payment_cases),
             },
         }
 
@@ -103,3 +107,13 @@ class DayContext:
 
     def note_correction(self, table: str, key: str, column: str) -> None:
         self.planted.corrections.append({"table": table, "key": key, "column": column})
+
+    def note_payment_case(self, payment_id: str, notice_id: str, case: str) -> None:
+        """Keys and the case name only: no amount, document or bank reference.
+
+        ``notice_id`` is the notice the payment belongs to, also when the
+        payer referenced a wrong one (case ``unmatched``).
+        """
+        self.planted.payment_cases.append(
+            {"payment_id": payment_id, "notice_id": notice_id, "case": case}
+        )
