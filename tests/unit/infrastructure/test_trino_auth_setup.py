@@ -148,13 +148,16 @@ def test_an_open_directory_is_refused(root: Path) -> None:
         trino_auth.setup(root, run=FakeOpenssl())
 
 
-def test_openssl_failure_names_the_status_only(root: Path) -> None:
+def test_openssl_failure_names_the_status_and_its_last_line(root: Path) -> None:
     def failing(argv, **kwargs):
-        return subprocess.CompletedProcess(argv, 3, b"", b"planted stderr")
+        return subprocess.CompletedProcess(
+            argv, 3, b"", b"first\nreq: unknown option\n"
+        )
 
     with pytest.raises(TrinoAuthError) as raised:
         trino_auth.setup(root, run=failing)
-    assert str(raised.value) == "openssl exited with status 3"
+    assert str(raised.value) == "openssl exited with status 3: req: unknown option"
+    assert not list((root / "server").glob("*.pem"))
 
 
 def test_unknown_rotation_is_refused(root: Path) -> None:

@@ -6,7 +6,7 @@ Every Trino client authenticates with a password over HTTPS ([ADR-0030](../decis
 
 | Listener | Published on the host | Serves |
 | --- | --- | --- |
-| HTTPS 8443 | `localhost:${ODP_TRINO_HTTPS_HOST_PORT}` (default 8443) | every user request, with a password; `trino:8443` inside Compose |
+| HTTPS 8443 | `127.0.0.1:${ODP_TRINO_HTTPS_HOST_PORT}` (default 8443), loopback only | every user request, with a password; `trino:8443` inside Compose |
 | HTTP 8080 | no | the node's own discovery and the image healthcheck; a user request gets `403 Authentication over HTTP is not enabled` |
 
 `ODP_TRINO_HOST_PORT` (HTTP, before ODP-141) is gone. An old `.env` that still sets it has no effect, so the HTTPS port never lands on 8080 by accident.
@@ -50,6 +50,7 @@ How each client passes the password without putting it in argv, Compose or SQL:
 
 - dbt: `medallion_build` reads `ODP_TRINO_PASSWORD_FILE` and gives the dbt process `DBT_ENV_SECRET_TRINO_PASSWORD`, which `dbt/profiles.yml` uses (`method: ldap`, `http_scheme: https`, `cert` from `ODP_TRINO_CA_FILE`). dbt scrubs `DBT_ENV_SECRET_*` values from its logs, and the ODP-139 artifact scan also checks the published manifest for that value.
 - `medallion_build.trino_scalar`: HTTPS with a Basic `Authorization` header, trusting only `ODP_TRINO_CA_FILE`. It sends the header only to the origin of its first request, and its errors name the HTTP status, never the value.
+- Check scripts that run dbt with their own selection: `python -m open_data_platform.lakehouse.dbt_exec <dbt args>` in the `spark` container. It sets `DBT_ENV_SECRET_TRINO_PASSWORD` the same way and execs dbt; a unit test fails if a script under `scripts/` calls the dbt binary directly.
 - Shell checks and scripts: `docker compose exec -T trino odp-trino --execute "..."`. The wrapper (`docker/trino/odp-trino.sh`) reads the password into `TRINO_PASSWORD`, which the Trino CLI reads itself. A plain `trino` call in the container uses HTTP and is refused.
 
 ### Rotation
@@ -77,6 +78,7 @@ For example `trino.dbapi.connect(host="localhost", port=8443, user="governed-met
 
 ## Limits
 
-- Self-signed certificate; clients must trust `trino-cert.pem`.
+- Self-signed certificate; clients must trust `trino-cert.pem`. It lasts 825 days and `setup` does not check its expiry: when clients start failing TLS, run `make trino-auth TRINO_AUTH_ARGS="--rotate tls"` and recreate Trino. Generating it needs OpenSSL 3 (`-noenc`).
+- A Compose command that starts `trino`, `spark` or Airflow without a Make target (for example `docker compose run spark` on a fresh machine) stops on the missing secrets directory until `make trino-auth` has run once.
 - Whoever can read `~/.config/odp/trino/odp/` can log in as `odp` on 8443. Those files are as private as `.env`, which already holds the MinIO root credentials that read every table directly.
 - Superset (ODP-75) and JupyterLab (ODP-74) need their own users and rules when they arrive.

@@ -191,7 +191,12 @@ def _new_tls(server: Path, run: Runner) -> tuple[bytes, bytes]:
         finally:
             os.umask(old_umask)
         if done.returncode != 0:
+            # No passphrase is involved, so openssl's own message holds no secret.
+            detail = (done.stderr or b"").decode(errors="replace").strip()
+            last = detail.splitlines()[-1][:200] if detail else ""
             msg = f"openssl exited with status {done.returncode}"
+            if last:
+                msg += f": {last}"
             raise TrinoAuthError(msg)
         return key.read_bytes(), cert.read_bytes()
 

@@ -289,9 +289,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-odp}
       ICEBERG_CATALOG_DB: ${ICEBERG_CATALOG_DB:-iceberg}
     # Only the HTTPS listener is published (ODP-141). HTTP 8080 serves the
-    # node's discovery and the healthcheck and refuses user requests.
+    # node's discovery and the healthcheck and refuses user requests. It binds
+    # to loopback, matching the certificate; Windows reaches WSL2 through it.
     ports:
-      - "${ODP_TRINO_HTTPS_HOST_PORT:-8443}:8443"
+      - "127.0.0.1:${ODP_TRINO_HTTPS_HOST_PORT:-8443}:8443"
     volumes:
       - ./docker/trino/catalog/iceberg.properties:/etc/trino/catalog/iceberg.properties:ro
       # The only catalog governed-metrics-mcp may use: same tables, and the

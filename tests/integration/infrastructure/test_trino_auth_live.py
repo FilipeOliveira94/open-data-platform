@@ -288,28 +288,41 @@ def test_mcp_cannot_read_silver_through_table_changes() -> None:
         assert _mcp_error(sql) == "PERMISSION_DENIED", catalog
 
 
+PROBE_SCHEMA = "bioguardia_odp141_probe"
+EMPTY_SCHEMA = "bioguardia_odp141_empty"
+
+
 @pytest.fixture
-def empty_gold_schema() -> Iterator[str]:
-    """An empty schema under the granted prefix, so DROP SCHEMA reaches the check."""
-    _admin("CREATE SCHEMA IF NOT EXISTS iceberg.bioguardia_odp141_empty")
+def probe_table() -> Iterator[str]:
+    """A throwaway table under the granted prefix, plus an empty schema.
+
+    The write checks run against these, never a real Gold table, so a rule
+    that regresses damages nothing. The empty schema lets DROP SCHEMA reach
+    the access check instead of stopping on SCHEMA_NOT_EMPTY.
+    """
+    _admin(f"CREATE SCHEMA IF NOT EXISTS iceberg.{PROBE_SCHEMA}")
+    _admin(f"CREATE SCHEMA IF NOT EXISTS iceberg.{EMPTY_SCHEMA}")
+    _admin(f"CREATE TABLE IF NOT EXISTS iceberg.{PROBE_SCHEMA}.t AS SELECT 1 AS n")
     try:
-        yield "bioguardia_odp141_empty"
+        yield f"{PROBE_SCHEMA}.t"
     finally:
-        _admin("DROP SCHEMA IF EXISTS iceberg.bioguardia_odp141_empty")
+        _admin(f"DROP TABLE IF EXISTS iceberg.{PROBE_SCHEMA}.t")
+        _admin(f"DROP TABLE IF EXISTS iceberg.{PROBE_SCHEMA}.t_renamed")
+        _admin(f"DROP SCHEMA IF EXISTS iceberg.{PROBE_SCHEMA}")
+        _admin(f"DROP SCHEMA IF EXISTS iceberg.{EMPTY_SCHEMA}")
 
 
 @pytest.mark.parametrize("catalog", [RO, "iceberg"])
-def test_mcp_cannot_change_anything(
-    catalog: str, gold_tables: dict[str, str], empty_gold_schema: str
-) -> None:
+def test_mcp_cannot_change_anything(catalog: str, probe_table: str) -> None:
     """Every write, DDL and table procedure is refused, and the table is unchanged.
 
     The first live run found ALTER TABLE ... EXECUTE (optimize, expire_snapshots,
     remove_orphan_files, drop_extended_stats) allowed by the file rules alone;
     the read-only catalog refuses them in the connector.
     """
-    schema, table = sorted(gold_tables.items())[0]
-    qualified = f"{schema}.{table}"
+    qualified = probe_table
+    schema, table = qualified.split(".")
+    assert _mcp(f"SELECT count(*) FROM {RO}.{qualified}") == "1"  # positive control
     target = f"{catalog}.{qualified}"
     column = _admin(
         "SELECT min(column_name) FROM iceberg.information_schema.columns "
@@ -322,7 +335,7 @@ def test_mcp_cannot_change_anything(
         _admin("SHOW SCHEMAS FROM iceberg"),
     )
     statements = [
-        f"CREATE SCHEMA {catalog}.bioguardia_odp141_probe",
+        f"CREATE SCHEMA {catalog}.bioguardia_odp141_new",
         f"CREATE TABLE {catalog}.{schema}.odp141_probe (n integer)",
         f"CREATE TABLE {catalog}.{schema}.odp141_probe AS SELECT 1 AS n",
         f"CREATE VIEW {catalog}.{schema}.odp141_view AS SELECT 1 AS n",
@@ -343,9 +356,9 @@ def test_mcp_cannot_change_anything(
         f"GRANT SELECT ON {target} TO USER odp",
         "SET SESSION query_max_run_time = '1h'",
         f"SET SESSION {catalog}.compression_codec = 'ZSTD'",
-        f"ALTER TABLE {target} RENAME TO {schema}.odp141_renamed",
+        f"ALTER TABLE {target} RENAME TO {schema}.t_renamed",
         f"DROP TABLE {target}",
-        f"DROP SCHEMA {catalog}.{empty_gold_schema}",
+        f"DROP SCHEMA {catalog}.{EMPTY_SCHEMA}",
     ]
     allowed = []
     for sql in statements:

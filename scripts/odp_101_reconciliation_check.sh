@@ -81,7 +81,7 @@ dbt_bg() {  # dbt_bg <label> build|rbuild|refresh|reconcile|unit
     unit) args="test --select test_type:unit,${R_MODELS}" ;;
   esac
   timed "${label}-dbt-${action}" "${COMPOSE[@]}" --profile lakehouse run --rm -T --entrypoint bash spark -c \
-    "/opt/dbt-venv/bin/dbt ${args} --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
+    "python -m open_data_platform.lakehouse.dbt_exec ${args} --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
 }
 refresh() {  # refresh <label>: medallion steps through Gold
   local s

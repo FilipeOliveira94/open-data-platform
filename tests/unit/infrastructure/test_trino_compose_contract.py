@@ -28,7 +28,7 @@ def _properties(name: str) -> dict[str, str]:
 
 def test_only_the_https_listener_is_published() -> None:
     ports = SERVICES["trino"]["ports"]
-    assert ports == ["${ODP_TRINO_HTTPS_HOST_PORT:-8443}:8443"]
+    assert ports == ["127.0.0.1:${ODP_TRINO_HTTPS_HOST_PORT:-8443}:8443"]
     assert "ODP_TRINO_HOST_PORT" not in COMPOSE_TEXT  # renamed: an old .env is ignored
 
 
