@@ -44,9 +44,14 @@ x-lakehouse-env: &lakehouse-env
   ODP_REPO: /opt/odp/repo
   ODP_SPARK_DIR: /opt/odp/spark
   ODP_WORK_ROOT: /opt/odp/work
+  # Every Trino client authenticates over HTTPS (ODP-141, ADR-0030). The
+  # password and certificate come from the odp_trino_client_auth volume that
+  # trino-auth-init fills; only their paths are here.
   ODP_TRINO_HOST: trino
-  ODP_TRINO_PORT: "8080"
-  ODP_TRINO_USER: ${ODP_TRINO_USER:-odp}
+  ODP_TRINO_PORT: "8443"
+  ODP_TRINO_USER: odp
+  ODP_TRINO_PASSWORD_FILE: /run/odp-trino/odp.password
+  ODP_TRINO_CA_FILE: /run/odp-trino/trino-cert.pem
   # Spark local-mode caps and scratch retention (P3-10).
   ODP_SPARK_CORES: ${ODP_SPARK_CORES:-2}
   ODP_SPARK_DRIVER_MEMORY: ${ODP_SPARK_DRIVER_MEMORY:-2g}
@@ -137,6 +142,7 @@ x-airflow-common: &airflow-common
     - odp_lakehouse_work:/opt/odp/work
     - ./docker/airflow/check_ingest_env.py:/opt/odp/check_ingest_env.py:ro
     - odp_airflow_logs:/opt/airflow/logs
+    - odp_trino_client_auth:/run/odp-trino:ro
 
 services:
   postgres:
@@ -202,6 +208,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      trino-auth-init:
+        condition: service_completed_successfully
     environment: *lakehouse-env
     volumes:
       - ./src:/opt/odp/repo/src:ro
@@ -214,14 +222,47 @@ services:
       # Host Ivy cache for --packages (P2-08). Survives `compose run --rm`.
       - ./.local/spark-ivy:/tmp/.ivy2
       - odp_lakehouse_work:/opt/odp/work
+      - odp_trino_client_auth:/run/odp-trino:ro
     working_dir: /opt/odp/repo
     entrypoint: ["/usr/bin/env"]
     command: ["sleep", "infinity"]
 
+  # Copies the Trino secrets that `make trino-auth` wrote on the host
+  # (ODP-141) into one volume per reader, mode 600: the Trino server files
+  # for uid 1000 (trino) and the odp client files for AIRFLOW_UID (dbt and
+  # the checks). The governed-metrics-mcp password is never mounted. Fails
+  # with a named file when a secret is missing; never creates the host dir.
+  trino-auth-init:
+    image: trinodb/trino:484
+    profiles: [lakehouse, orchestration]
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/opt/odp/trino-auth-init.sh"]
+    environment:
+      AIRFLOW_UID: ${AIRFLOW_UID:-50000}
+    volumes:
+      - ./docker/trino/auth-init.sh:/opt/odp/trino-auth-init.sh:ro
+      - type: bind
+        source: ${ODP_TRINO_SECRETS_DIR:-${HOME}/.config/odp/trino}/server
+        target: /odp-auth/server
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ODP_TRINO_SECRETS_DIR:-${HOME}/.config/odp/trino}/odp
+        target: /odp-auth/odp
+        read_only: true
+        bind:
+          create_host_path: false
+      - odp_trino_server_auth:/out/server
+      - odp_trino_client_auth:/out/odp
+
   # Read-only query side of the JDBC catalog. Start after the catalog
   # database exists (`make live-bronze` and `make live-refresh` run
   # `ensure-catalog` first). The image sizes the JVM from the memory
-  # Docker gives the container.
+  # Docker gives the container. Clients authenticate with a password over
+  # HTTPS 8443 (ODP-141, ADR-0030); the entrypoint reads the shared secret
+  # from its file, so the value is in no argv and no Compose setting.
   trino:
     image: trinodb/trino:484
     profiles: [lakehouse]
@@ -230,6 +271,15 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      trino-auth-init:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        ODP_TRINO_SHARED_SECRET="$$(cat /etc/trino/odp-auth/shared-secret)"
+        export ODP_TRINO_SHARED_SECRET
+        exec /usr/lib/trino/bin/launcher run --etc-dir /etc/trino
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
@@ -238,11 +288,22 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-odp}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-odp}
       ICEBERG_CATALOG_DB: ${ICEBERG_CATALOG_DB:-iceberg}
-    # Host port (P2-06). Inside Compose the service remains trino:8080.
+    # Only the HTTPS listener is published (ODP-141). HTTP 8080 serves the
+    # node's discovery and the healthcheck and refuses user requests. It binds
+    # to loopback, matching the certificate; Windows reaches WSL2 through it.
     ports:
-      - "${ODP_TRINO_HOST_PORT:-8080}:8080"
+      - "127.0.0.1:${ODP_TRINO_HTTPS_HOST_PORT:-8443}:8443"
     volumes:
       - ./docker/trino/catalog/iceberg.properties:/etc/trino/catalog/iceberg.properties:ro
+      # The only catalog governed-metrics-mcp may use: same tables, and the
+      # connector refuses every write and table procedure (ODP-141).
+      - ./docker/trino/catalog/iceberg_readonly.properties:/etc/trino/catalog/iceberg_readonly.properties:ro
+      - ./docker/trino/config.properties:/etc/trino/config.properties:ro
+      - ./docker/trino/password-authenticator.properties:/etc/trino/password-authenticator.properties:ro
+      - ./docker/trino/access-control.properties:/etc/trino/access-control.properties:ro
+      - ./docker/trino/rules.json:/etc/trino/rules.json:ro
+      - ./docker/trino/odp-trino.sh:/usr/local/bin/odp-trino:ro
+      - odp_trino_server_auth:/etc/trino/odp-auth:ro
     healthcheck:
       test: ["CMD", "/usr/lib/trino/bin/health-check"]
       interval: 10s
@@ -354,6 +415,9 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      # LocalExecutor tasks run dbt and the Trino checks here.
+      trino-auth-init:
+        condition: service_completed_successfully
 
   airflow-dag-processor:
     <<: *airflow-common
@@ -554,6 +618,9 @@ volumes:
   odp_airflow_logs:
   # Rendered SQL, Bronze counts, and dbt target/logs per run label.
   odp_lakehouse_work:
+  # Trino secrets copied from ODP_TRINO_SECRETS_DIR by trino-auth-init (ODP-141).
+  odp_trino_server_auth:
+  odp_trino_client_auth:
   # Scratch files of the BioGuardia export service while it writes a drop.
   odp_bioguardia_work:
   # Kafka log segments (72-hour retention) and the producer's checkpoint.

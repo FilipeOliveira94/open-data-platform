@@ -145,7 +145,7 @@ make live-gold
 make dbt-test-reconciliation
 ```
 
-Since P3-03 dbt runs only in the shared runtime image (`docker/runtime`). The Make targets call `python -m open_data_platform.lakehouse.medallion_build dbt-parse|dbt-build|dbt-reconcile` in the `spark` service. Airflow calls the same module. The profile `dbt/profiles.yml` reaches Trino at `ODP_TRINO_HOST:ODP_TRINO_PORT` (default `trino:8080`) on the Compose network. dbt `target/` and logs go to the `odp_lakehouse_work` volume under the run label. The host does not install dbt. Before P3-03, dbt ran on the host through `uv run dbt` against `localhost:8080`; the 2026-11-06 result below used that path.
+Since P3-03 dbt runs only in the shared runtime image (`docker/runtime`). The Make targets call `python -m open_data_platform.lakehouse.medallion_build dbt-parse|dbt-build|dbt-reconcile` in the `spark` service. Airflow calls the same module. The profile `dbt/profiles.yml` reaches Trino at `ODP_TRINO_HOST:ODP_TRINO_PORT` (`trino:8443`, HTTPS with the `odp` password since ODP-141) on the Compose network. dbt `target/` and logs go to the `odp_lakehouse_work` volume under the run label. The host does not install dbt. Before P3-03, dbt ran on the host through `uv run dbt` against `localhost:8080`; the 2026-11-06 result below used that path.
 
 ## Verification (2026-11-06)
 
@@ -163,7 +163,7 @@ Against Silver from `odp-raw` / `execution_id=run-001` (same snapshot as the mod
 
 ## Limitations
 
-- dbt reaches Trino inside the Compose network. Trino stays on the `lakehouse` profile and still publishes `ODP_TRINO_HOST_PORT` (default 8080; `TRINO_PORT` before P3-10) for host clients.
+- dbt reaches Trino inside the Compose network over HTTPS with the `odp` password (ODP-141, [Trino access](trino-access.md)). Trino stays on the `lakehouse` profile and publishes HTTPS `ODP_TRINO_HTTPS_HOST_PORT` (default 8443) for host clients; HTTP 8080 is no longer published.
 - Quarantine staging replaces `gold_staging.quarantine_findings` through Spark with one `CREATE OR REPLACE TABLE … AS SELECT` (P3-11), so `make stage-quarantine` needs the JDBC catalog database and the runtime image Spark, same as Bronze. Trino reads the table afterwards. The staging JSONL is the finding payload at rest in the warehouse bucket. A malformed staging line can still surface in a Spark `FAILFAST` exception.
 - Accidental schemas from early misconfigured runs should be dropped if present; `generate_schema_name` now uses the model schema as the Iceberg namespace with no `target.schema` prefix.
 - dbt SSL warning from dbt-trino on HTTP local Trino is expected.

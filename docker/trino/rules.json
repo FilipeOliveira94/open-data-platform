@@ -1,0 +1,52 @@
+{
+  "catalogs": [
+    {"user": "odp", "catalog": ".*", "allow": "all"},
+    {"user": "governed-metrics-mcp", "catalog": "iceberg_readonly", "allow": "read-only"},
+    {"catalog": ".*", "allow": "none"}
+  ],
+  "schemas": [
+    {"user": "odp", "schema": ".*", "owner": true},
+    {"schema": ".*", "owner": false}
+  ],
+  "tables": [
+    {
+      "user": "odp",
+      "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP", "GRANT_SELECT"]
+    },
+    {
+      "user": "governed-metrics-mcp",
+      "catalog": "iceberg_readonly",
+      "schema": "bioguardia_.*",
+      "privileges": ["SELECT"]
+    },
+    {"privileges": []}
+  ],
+  "functions": [
+    {"user": "odp", "privileges": ["EXECUTE", "GRANT_EXECUTE", "OWNERSHIP"]},
+    {"catalog": "system", "schema": "builtin", "privileges": ["EXECUTE"]},
+    {"privileges": []}
+  ],
+  "procedures": [
+    {"user": "odp", "privileges": ["EXECUTE", "GRANT_EXECUTE"]},
+    {"privileges": []}
+  ],
+  "queries": [
+    {"user": "odp", "allow": ["execute", "kill", "view"]},
+    {"allow": ["execute"]}
+  ],
+  "impersonation": [
+    {"original_user": ".*", "new_user": ".*", "allow": false}
+  ],
+  "system_session_properties": [
+    {"user": "odp", "allow": true},
+    {"allow": false}
+  ],
+  "catalog_session_properties": [
+    {"user": "odp", "allow": true},
+    {"allow": false}
+  ],
+  "system_information": [
+    {"user": "odp", "allow": ["read", "write"]},
+    {"allow": []}
+  ]
+}

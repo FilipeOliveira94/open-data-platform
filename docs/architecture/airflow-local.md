@@ -10,7 +10,7 @@ P3-01 runs Apache Airflow on the Compose `orchestration` profile. `docker compos
 | UI | `http://localhost:8081` (`AIRFLOW_PORT`) |
 | Task logs | `s3://odp-airflow-logs/task-logs` on the Compose MinIO |
 
-The host port is 8081 because Trino already publishes 8080. Inside the network the API server listens on 8080.
+The host port is 8081 because Trino published 8080 when Airflow was added (since ODP-141 Trino publishes HTTPS 8443 only). Inside the network the API server listens on 8080.
 
 Services: `airflow-db-create`, `airflow-init`, `airflow-apiserver`, `airflow-scheduler`, and `airflow-dag-processor`. There is no Redis, Celery worker, Flower, or triggerer. Celery and Flower are not a later issue. The revisit condition is a written requirement for self-hosted multi-node workers.
 
@@ -194,7 +194,7 @@ Since P3-13 the write steps are incremental. A step with nothing to do writes no
 | `dbt-parse` / `dbt-reconcile` | `dbt parse`, `dbt test --select tag:reconciliation` |
 | `prune-work` | Deletes the scratch folders of earlier runs past `ODP_WORK_RETENTION_DAYS` ([retention](#work-directory-retention-p3-10)). Skips when none is old enough |
 
-`medallion_build` runs each process with an argument vector and no shell. Credentials stay in the container environment. Trino checks use the HTTP protocol at `ODP_TRINO_HOST:ODP_TRINO_PORT` (`trino:8080`). A mismatch prints the statement, the expected value, and the result, then fails the step.
+`medallion_build` runs each process with an argument vector and no shell. Credentials stay in the container environment. Trino checks use the client protocol over HTTPS at `ODP_TRINO_HOST:ODP_TRINO_PORT` (`trino:8443`) as `odp`, with the password from `ODP_TRINO_PASSWORD_FILE` ([Trino access](trino-access.md), ODP-141). A mismatch prints the statement, the expected value, and the result, then fails the step.
 
 `spark-sql` writes `derby.log` and `metastore_db` to its working directory. The runtime user cannot write the mounted repository, so each Spark script changes to `${TMPDIR:-/tmp}` first.
 

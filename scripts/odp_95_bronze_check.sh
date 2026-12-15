@@ -36,7 +36,7 @@ set +a
 
 COMPOSE=(docker compose)
 trino() {
-  "${COMPOSE[@]}" --profile lakehouse exec -T trino trino --output-format TSV_HEADER --execute "$1"
+  "${COMPOSE[@]}" --profile lakehouse exec -T trino odp-trino --output-format TSV_HEADER --execute "$1"
 }
 psql_state() {
   "${COMPOSE[@]}" exec -T postgres psql -U "${POSTGRES_USER}" -d iceberg -A -F $'\t' -P footer=off -c "$1"

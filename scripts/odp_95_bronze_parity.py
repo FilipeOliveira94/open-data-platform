@@ -51,7 +51,7 @@ def _trino_rows(sql: str) -> list[dict[str, object]]:
             "exec",
             "-T",
             "trino",
-            "trino",
+            "odp-trino",
             "--output-format",
             "JSON",
             "--execute",

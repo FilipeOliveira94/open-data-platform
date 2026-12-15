@@ -61,7 +61,7 @@ refresh() {  # refresh <label>: the live-refresh steps in order, stop at a failu
 snapshot() { catalog_versions > "${OUT}/$1.txt"; }
 dbt_ls() {  # dbt_ls <selector>: schema.model of each model dbt selects, sorted
   "${COMPOSE[@]}" --profile lakehouse run --rm -T spark bash -c \
-    'cd /opt/odp/repo/dbt && "${ODP_DBT_BIN:-/opt/dbt-venv/bin/dbt}" ls --project-dir . --profiles-dir . --target-path /tmp/odp147-ls --log-path /tmp/odp147-ls --resource-type model --quiet --select "$0"' "$1" 2>/dev/null \
+    'cd /opt/odp/repo/dbt && python -m open_data_platform.lakehouse.dbt_exec ls --project-dir . --profiles-dir . --target-path /tmp/odp147-ls --log-path /tmp/odp147-ls --resource-type model --quiet --select "$0"' "$1" 2>/dev/null \
     | grep '^open_data_platform\.' | awk -F. '{print $(NF-1) "." $NF}' | sort
 }
 changed() {  # changed <before> <after>: tables whose metadata location changed

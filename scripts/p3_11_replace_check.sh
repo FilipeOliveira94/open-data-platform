@@ -36,7 +36,7 @@ GOLD="iceberg.marketplace_operations.fct_orders"
 TABLES=("${BRONZE}" "${SILVER}" "${QUARANTINE}" "${GOLD}")
 
 trino() {
-  "${COMPOSE[@]}" --profile lakehouse exec -T trino trino --output-format TSV --execute "$1"
+  "${COMPOSE[@]}" --profile lakehouse exec -T trino odp-trino --output-format TSV --execute "$1"
 }
 
 snapshots() {
