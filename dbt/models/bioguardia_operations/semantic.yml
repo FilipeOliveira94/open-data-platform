@@ -1,0 +1,301 @@
+# Semantic models and metrics of BioGuardia operations Gold (ODP-140).
+# Each metric is a published number. Rules: docs/architecture/semantic-layer.md;
+# tests/unit/lakehouse/test_bioguardia_semantic_layer.py checks the columns.
+semantic_models:
+  - name: bioguardia_patrol_coverage
+    description: >-
+      Patrol presence per zone and local (-03:00) hour: GPS fixes and patrol
+      minutes (one fix every 10 seconds).
+    model: ref('mart_bioguardia_patrol_coverage')
+    primary_entity: patrol_coverage
+    defaults:
+      agg_time_dimension: hour_start
+    entities:
+      - name: zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: hour_start
+        type: time
+        type_params:
+          time_granularity: hour
+    measures:
+      - name: patrol_coverage_fixes
+        agg: sum
+        expr: fix_count
+      - name: patrol_coverage_minutes
+        agg: sum
+        expr: patrol_minutes
+      - name: patrol_coverage_zone_hours
+        agg: sum
+        expr: "1"
+
+  - name: bioguardia_alert_response
+    description: >-
+      One deforestation alert with its validation, the incident it opened and
+      the infraction notice issued for that incident, if any.
+    model: ref('mart_bioguardia_alert_response')
+    defaults:
+      agg_time_dimension: detected_on
+    entities:
+      - name: alert
+        type: primary
+        expr: alert_id
+      - name: incident
+        type: foreign
+        expr: incident_id
+      - name: zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: detected_on
+        type: time
+        type_params:
+          time_granularity: day
+      - name: sensor
+        type: categorical
+      - name: validation_status
+        type: categorical
+      - name: reserve_id
+        type: categorical
+    measures:
+      - name: alert_response_alerts
+        agg: sum
+        expr: "1"
+      - name: alert_response_area_ha
+        agg: sum
+        expr: area_ha
+      - name: alert_response_mean_days_to_validation
+        agg: average
+        expr: days_to_validation
+      - name: alert_response_mean_days_to_notice
+        agg: average
+        expr: days_to_notice
+
+  - name: bioguardia_incident_lifecycle
+    description: >-
+      One incident at its current status, with the hours to resolution once
+      closed or dismissed.
+    model: ref('mart_bioguardia_incident_lifecycle')
+    defaults:
+      agg_time_dimension: reported_day
+    entities:
+      - name: incident
+        type: primary
+        expr: incident_id
+      - name: zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: reported_day
+        type: time
+        type_params:
+          time_granularity: day
+      - name: incident_type
+        type: categorical
+      - name: status
+        type: categorical
+      - name: is_resolved
+        type: categorical
+      - name: reported_by_type
+        type: categorical
+      - name: severity
+        type: categorical
+      - name: reserve_id
+        type: categorical
+    measures:
+      - name: incident_lifecycle_incidents
+        agg: sum
+        expr: "1"
+      - name: incident_lifecycle_resolved
+        agg: sum
+        expr: case when is_resolved then 1 else 0 end
+      - name: incident_lifecycle_mean_hours_to_resolution
+        agg: average
+        expr: hours_to_resolution
+      - name: incident_lifecycle_area_ha
+        agg: sum
+        expr: estimated_area_ha
+
+  - name: bioguardia_enforcement_outcomes
+    description: >-
+      Infraction notices per reserve, month issued, infraction type, offender
+      type and current status, with the exact decimal fine sum.
+    model: ref('mart_bioguardia_enforcement_outcomes')
+    primary_entity: enforcement_outcome
+    defaults:
+      agg_time_dimension: issued_month
+    dimensions:
+      - name: issued_month
+        type: time
+        type_params:
+          time_granularity: month
+      - name: reserve_id
+        type: categorical
+      - name: infraction_type
+        type: categorical
+      - name: offender_type
+        type: categorical
+      - name: status
+        type: categorical
+    measures:
+      - name: enforcement_outcomes_notices
+        agg: sum
+        expr: notices
+      - name: enforcement_outcomes_fines_brl
+        agg: sum
+        expr: fine_amount_brl
+
+metrics:
+  - name: bioguardia_patrol_fixes
+    label: Patrol GPS fixes
+    description: GPS fixes recorded by patrols inside the zone.
+    type: simple
+    type_params:
+      measure: patrol_coverage_fixes
+    config:
+      meta:
+        grain: "Mart grain: zone, local hour. Adds up over zones and hours."
+
+  - name: bioguardia_patrol_minutes
+    label: Patrol minutes
+    description: Patrol time inside the zone, fixes / 6 (one fix every 10 seconds), in minutes.
+    type: simple
+    type_params:
+      measure: patrol_coverage_minutes
+    config:
+      meta:
+        grain: "Mart grain: zone, local hour. Adds up over zones and hours."
+
+  - name: bioguardia_patrolled_zone_hours
+    label: Patrolled zone-hours
+    description: >-
+      Zone-hours with at least one patrol fix. Not a count of patrols: the
+      mart does not keep patrol ids (Gold boundary).
+    type: simple
+    type_params:
+      measure: patrol_coverage_zone_hours
+    config:
+      meta:
+        grain: "Mart grain: zone, local hour. Adds up over zones and hours."
+
+  - name: bioguardia_deforestation_alerts
+    label: Deforestation alerts
+    description: Deforestation alerts detected, whatever their validation status.
+    type: simple
+    type_params:
+      measure: alert_response_alerts
+    config:
+      meta:
+        grain: "Mart grain: one alert. Adds up over every dimension."
+
+  - name: bioguardia_confirmed_deforestation_alerts
+    label: Confirmed deforestation alerts
+    description: Deforestation alerts that field validation confirmed.
+    type: simple
+    type_params:
+      measure: alert_response_alerts
+    filter: |
+      {{ Dimension('alert__validation_status') }} = 'confirmed'
+    config:
+      meta:
+        grain: "Mart grain: one alert. Adds up over every dimension."
+
+  - name: bioguardia_deforestation_alert_area_ha
+    label: Deforestation alert area (ha)
+    description: Area of the alerts as the sensor reported it, hectares, exact decimal sum.
+    type: simple
+    type_params:
+      measure: alert_response_area_ha
+    config:
+      meta:
+        grain: "Mart grain: one alert. Adds up over every dimension."
+
+  - name: bioguardia_mean_days_to_validation
+    label: Mean days to validation
+    description: >-
+      Average of days from detection to field validation (local day), over the
+      validated alerts in the group; pending alerts have none and are left out.
+    type: simple
+    type_params:
+      measure: alert_response_mean_days_to_validation
+    config:
+      meta:
+        grain: "Mart grain: one alert. An average over alerts: valid at any grouping."
+
+  - name: bioguardia_mean_days_to_notice
+    label: Mean days from alert to notice
+    description: >-
+      Average of days from detection to the infraction notice of the alert's
+      incident, over the alerts that have a notice.
+    type: simple
+    type_params:
+      measure: alert_response_mean_days_to_notice
+    config:
+      meta:
+        grain: "Mart grain: one alert. An average over alerts: valid at any grouping."
+
+  - name: bioguardia_incidents
+    label: Incidents
+    description: >-
+      Incidents reported, at their current status. Incidents whose report time
+      did not parse have no reported_day and fall in a NULL period.
+    type: simple
+    type_params:
+      measure: incident_lifecycle_incidents
+    config:
+      meta:
+        grain: "Mart grain: one incident. Adds up over every dimension."
+
+  - name: bioguardia_resolved_incidents
+    label: Resolved incidents
+    description: Incidents closed or dismissed; referred_to_police stays open for the agency.
+    type: simple
+    type_params:
+      measure: incident_lifecycle_resolved
+    config:
+      meta:
+        grain: "Mart grain: one incident. Adds up over every dimension."
+
+  - name: bioguardia_mean_hours_to_resolution
+    label: Mean hours to resolution
+    description: Average of hours from report to resolution, over the resolved incidents.
+    type: simple
+    type_params:
+      measure: incident_lifecycle_mean_hours_to_resolution
+    config:
+      meta:
+        grain: "Mart grain: one incident. An average over incidents: valid at any grouping."
+
+  - name: bioguardia_incident_area_ha
+    label: Incident area (ha)
+    description: Estimated area of the incidents, hectares, exact decimal sum; incidents without an estimate add nothing.
+    type: simple
+    type_params:
+      measure: incident_lifecycle_area_ha
+    config:
+      meta:
+        grain: "Mart grain: one incident. Adds up over every dimension."
+
+  - name: bioguardia_infraction_notices
+    label: Infraction notices
+    description: Infraction notices issued, at their current status.
+    type: simple
+    type_params:
+      measure: enforcement_outcomes_notices
+    config:
+      meta:
+        grain: "Mart grain: reserve, month issued, infraction type, offender type, status. Adds up over every dimension."
+
+  - name: bioguardia_fines_brl
+    label: Fines (BRL)
+    description: >-
+      Fine amounts of the infraction notices after any reduction, BRL, exact
+      decimal sum. Fines issued, not fines paid. A flagged negative fine stays
+      in it (the quality findings list it).
+    type: simple
+    type_params:
+      measure: enforcement_outcomes_fines_brl
+    config:
+      meta:
+        grain: "Mart grain: reserve, month issued, infraction type, offender type, status. Adds up over every dimension."

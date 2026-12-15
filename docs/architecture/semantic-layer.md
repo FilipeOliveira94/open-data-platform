@@ -1,0 +1,72 @@
+# BioGuardia semantic layer
+
+The BioGuardia Gold metrics are dbt `semantic_models` and `metrics` ([ODP-140](https://github.com/FilipeOliveira94/open-data-platform/issues/140)), in a `semantic.yml` next to the marts they describe under `dbt/models/bioguardia_*/`. Every Gold build publishes them in `semantic_manifest.json` ([dbt artifacts](dbt-artifacts.md)), and `governed-metrics-mcp` answers metric questions from those definitions. A metric is a published number (`hi:published-numbers`).
+
+## Rules for a metric
+
+- A measure is defined only where the mart column adds up over every dimension its semantic model exposes. A column that does not (a distinct count, an index, a percentage, a value repeated across rows) becomes a ratio of two additive sums, an average with a description that says what it averages, or nothing.
+- Every column a semantic model or metric reads, including `expr` and metric filters, is a declared `column_types` column of its model and is allowed by the Gold boundary (`docs/BIOGUARDIA.md`). An `expr` holds column names, SQL words and literals only.
+- Every metric has a `description` and `config.meta.grain`: the mart grain and the grouping it is valid at. When a sum is only meaningful grouped by a dimension (method, species, check_day), both say so.
+- The time dimension is the mart's own time column at its grain (`agg_time_dimension`).
+- Reconciliation marts (`bioguardia_reconciliation`) and the `fct_*_quality_findings` tables are control tables with no semantic model.
+
+## Semantic models
+
+| Semantic model | Mart | Grain | Time dimension | Entities |
+| --- | --- | --- | --- | --- |
+| `bioguardia_species_activity` | `mart_bioguardia_species_activity` | zone, ISO week, method, species | `week_start` (week) | zone, species |
+| `bioguardia_zone_diversity` | `mart_bioguardia_zone_diversity` | zone, ISO week, method | `week_start` (week) | zone |
+| `bioguardia_camera_effort` | `mart_bioguardia_camera_effort` | zone, ISO week | `week_start` (week) | zone |
+| `bioguardia_camera_occupancy` | `mart_bioguardia_camera_occupancy` | zone, ISO week, species | `week_start` (week) | zone, species |
+| `bioguardia_patrol_coverage` | `mart_bioguardia_patrol_coverage` | zone, local hour | `hour_start` (hour) | zone |
+| `bioguardia_export_days` | `mart_bioguardia_export_days` | source, export date | `export_date` (day) | none |
+| `bioguardia_alert_response` | `mart_bioguardia_alert_response` | alert | `detected_on` (day) | alert, incident, zone |
+| `bioguardia_incident_lifecycle` | `mart_bioguardia_incident_lifecycle` | incident | `reported_day` (day) | incident, zone |
+| `bioguardia_enforcement_outcomes` | `mart_bioguardia_enforcement_outcomes` | reserve, month, infraction type, offender type, status | `issued_month` (month) | none |
+| `bioguardia_planting_survival` | `mart_bioguardia_planting_survival` | zone, species, planting month, check_day | `planted_month` (month) | zone, species |
+| `bioguardia_carbon_stock` | `mart_bioguardia_carbon_stock` | zone, month | `month_start` (month) | zone |
+| `bioguardia_zones` | `dim_bioguardia_zones` | zone | none | zone (primary) |
+| `bioguardia_species` | `dim_bioguardia_species` | species | none | species (primary) |
+
+The two dimension models carry no measure. A mart with a `zone` or `species` entity groups by their attributes (`zone__reserve_id`, `zone__uf`, `species__taxon_group`, ...); `alert_response` groups by `incident__status` through the incident entity. A mart row with zone `unknown` or NULL gets NULL attributes.
+
+## Metrics that need care
+
+The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` (38 metrics). Only `simple` and `ratio` metrics are used; the unit check refuses other types until it reads their expressions.
+
+| Metric | Aggregation | Read it as |
+| --- | --- | --- |
+| `bioguardia_acoustic_detections`, `bioguardia_camera_trap_detections`, `bioguardia_camera_trap_individuals` | sum, filtered to one method | Acoustic segments and camera images are different units, so there is no detection total over both methods |
+| `bioguardia_species_richness` | distinct species | Valid at any grouping; by zone, week and method it equals the zone_diversity column |
+| `bioguardia_mean_weekly_shannon_index` | average | The mean of weekly per-zone-method values, not the index of pooled detections (Filipe, 2026-12-15) |
+| `bioguardia_naive_occupancy` and its two inputs | ratio of sums | Group by species; the denominator repeats per species row. NULL where camera-days active is 0; the mart column is NaN there until [ODP-166](https://github.com/FilipeOliveira94/open-data-platform/issues/166) |
+| `bioguardia_seedling_survival_30d`, `_90d`, `_365d` | ratio of sums, filtered to one check_day | Fraction 0 to 1; `bioguardia_seedlings_checked` and `bioguardia_surviving_seedlings` need a check_day grouping or filter |
+| `bioguardia_agb_carbon_stock_mg`, `_soil_`, `_total_` | semi-additive | Latest month per zone in the period, summed across zones (Filipe, 2026-12-15); a zone whose latest month lacks the value adds nothing |
+| `bioguardia_patrolled_zone_hours` | count of zone-hours | Not a count of patrols: Gold keeps no patrol id |
+| `bioguardia_fines_brl` | exact decimal sum | Fines issued after reduction, not fines paid |
+
+Left out because they do not add up: `cameras_active`, `device_count`, `active_days`, `patrol_count`, `days_landed`, the planting counts (repeated on each check_day row) and the carbon densities.
+
+## Time spines
+
+`bioguardia_time_spine_day` (2015-01-01 to 2035-12-31) and `bioguardia_time_spine_hour` (the same range, hourly, for the patrol hour grain) live in `bioguardia_shared`, so the read-only user can read them. They have no Silver parent: tag `gold_static`, built on a full rebuild, while `gold_shared` is empty, or by name. The range starts at the simulator's `WORLD_START`; the live check fails when a mart date falls outside it.
+
+## Reading the metrics from governed-metrics-mcp
+
+`semantic_manifest.json` names its relations in catalog `iceberg`, the catalog dbt writes. The read-only user `governed-metrics-mcp` reads the same tables through `iceberg_readonly` only ([Trino access](trino-access.md)), so a consumer that compiles a metric to SQL maps `iceberg.` to `iceberg_readonly.` before running it. The live check runs MetricFlow's SQL that way.
+
+## MetricFlow CLI
+
+`dbt-metricflow==0.15.0` (Apache-2.0) is in the runtime image's dbt venv. It pins `metricflow==0.213.0`, the version dbt-core 1.12.6 already brings in, and adds the `mf` CLI with five small packages. `mf` reads the semantic manifest only from `<project>/target/`, and the repository's `dbt/` is mounted read-only, so it runs through `dbt_exec --mf`: that links the project into the work volume, runs `dbt parse` there, and starts `mf` with the Trino password in its environment (never argv), as for dbt. A unit test fails if a script or integration test calls `mf` or `dbt` directly.
+
+`mf` checks PyPI for a newer `dbt-metricflow` on each start (one GET to `pypi.org`, 1 s timeout, failures ignored). It sends the package name only. MetricFlow's own telemetry is a local Python log handler; dbt usage stats are off in the image.
+
+## Checks
+
+- Unit, no stack: `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` (the metric list, boundary and column checks with planted positive controls, time grains, descriptions and grains) and `test_dbt_exec.py`.
+- Parse: `make dbt-parse` writes `semantic_manifest.json` with every semantic model and metric.
+- Live: build the spines once (`docker compose --profile lakehouse run --rm -T spark python -m open_data_platform.lakehouse.dbt_exec build --select bioguardia_time_spine_day bioguardia_time_spine_hour --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /opt/odp/work/dbt-target --log-path /opt/odp/work/dbt-logs`), then `uv run pytest -m integration -s tests/integration/lakehouse/test_bioguardia_metrics_live.py`. It runs `mf validate-configs`, compares one metric per mart (plus richness, a ratio by zone, slices by reserve and taxon group, and the latest-month carbon total) against hand-written aggregates as the read-only user, runs one `mf query` end to end, and checks that every mart time column sits on its grain inside the spines. Only differing-row counts and totals leave Trino.
+
+## Adding a metric
+
+Add it to the mart's `semantic.yml` with a description and `config.meta.grain`, add its name to `EXPECTED_METRICS`, and add a live check when it aggregates differently from the metrics already checked. A new `mart_bioguardia_*` outside `bioguardia_reconciliation` fails the unit test until it has a semantic model.

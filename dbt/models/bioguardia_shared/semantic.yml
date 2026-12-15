@@ -1,0 +1,101 @@
+# Semantic models and metrics of BioGuardia shared Gold (ODP-140).
+# The zone and species dimensions carry no measure: they give every mart with
+# a zone or species entity its reserve, UF and taxon attributes. Rules:
+# docs/architecture/semantic-layer.md.
+semantic_models:
+  - name: bioguardia_zones
+    description: >-
+      Monitoring zones with their reserve, current state (Type 1). Joined to a
+      mart through its zone entity; a mart row with zone 'unknown' or NULL
+      gets NULL attributes.
+    model: ref('dim_bioguardia_zones')
+    entities:
+      - name: zone
+        type: primary
+        expr: zone_id
+    dimensions:
+      - name: zone_code
+        type: categorical
+      - name: zone_type
+        type: categorical
+      - name: fire_risk_class
+        type: categorical
+      - name: reserve_id
+        type: categorical
+      - name: reserve_name
+        type: categorical
+      - name: reserve_category
+        type: categorical
+      - name: uf
+        type: categorical
+      - name: protection_tier
+        type: categorical
+
+  - name: bioguardia_species
+    description: >-
+      Species of the agency's reference list, current state. Joined to a mart
+      through its species entity; an orphan species id gets NULL attributes.
+    model: ref('dim_bioguardia_species')
+    entities:
+      - name: species
+        type: primary
+        expr: species_id
+    dimensions:
+      - name: scientific_name
+        type: categorical
+      - name: common_name_pt
+        type: categorical
+      - name: family
+        type: categorical
+      - name: taxon_group
+        type: categorical
+      - name: conservation_status
+        type: categorical
+      - name: endemic
+        type: categorical
+
+  - name: bioguardia_export_days
+    description: >-
+      One export date per source, from the first to the last landed drop; a
+      date whose drop failed its manifest checks has drop_landed false.
+    model: ref('mart_bioguardia_export_days')
+    primary_entity: export_day
+    defaults:
+      agg_time_dimension: export_date
+    dimensions:
+      - name: export_date
+        type: time
+        type_params:
+          time_granularity: day
+      - name: source_id
+        type: categorical
+      - name: drop_landed
+        type: categorical
+    measures:
+      - name: export_days_landed
+        agg: sum
+        expr: case when drop_landed then 1 else 0 end
+      - name: export_days_rows_landed
+        agg: sum
+        expr: rows_landed
+
+metrics:
+  - name: bioguardia_export_days_landed
+    label: Export days landed
+    description: Export dates whose drop landed, per source.
+    type: simple
+    type_params:
+      measure: export_days_landed
+    config:
+      meta:
+        grain: "Mart grain: source, export date. Adds up over dates; group by source_id to read one source."
+
+  - name: bioguardia_export_rows_landed
+    label: Export rows landed
+    description: Rows landed from the export drops, all tables of the source.
+    type: simple
+    type_params:
+      measure: export_days_rows_landed
+    config:
+      meta:
+        grain: "Mart grain: source, export date. Adds up over dates and sources."

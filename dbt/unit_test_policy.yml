@@ -58,6 +58,8 @@ covered:
 - mart_storefront_session
 - mart_storefront_user_behavior
 exempt:
+  bioguardia_time_spine_day: generated calendar; reconciliation checks the range
+  bioguardia_time_spine_hour: generated hours; reconciliation checks the range
   dim_bioguardia_species: cast and rename of one Silver row
   dim_bioguardia_zones: cast and rename plus a many-to-one lookup
   dim_catalog_products: cast and rename of one Silver row

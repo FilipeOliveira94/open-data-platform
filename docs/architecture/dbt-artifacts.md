@@ -50,7 +50,7 @@ The `dbt-build` step of `medallion_build` (the `dbt_build` task of `transform_la
 | Prune fails | A warning on stderr; Gold stays built. The next publish prunes again |
 | Gold not pending | The step skips; nothing is published |
 
-`semantic_manifest.json` is published even when it holds no metric yet; ODP-140 adds the semantic models.
+`semantic_manifest.json` holds the BioGuardia semantic models and metrics (ODP-140, [semantic layer](semantic-layer.md)). Its relations name catalog `iceberg`; a reader on the read-only user maps them to `iceberg_readonly`.
 
 ## How a reader finds the latest build
 

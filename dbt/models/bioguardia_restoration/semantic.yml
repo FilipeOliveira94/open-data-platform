@@ -1,0 +1,219 @@
+# Semantic models and metrics of BioGuardia restoration Gold (ODP-140).
+# Each metric is a published number. Rules: docs/architecture/semantic-layer.md;
+# tests/unit/lakehouse/test_bioguardia_semantic_layer.py checks the columns.
+semantic_models:
+  - name: bioguardia_planting_survival
+    description: >-
+      Planting survival per zone, species, planting month and check (30, 90
+      and 365 days after planting), seedling-weighted over the lots that had
+      the check. Each check is its own row, so the same seedlings appear once
+      per check_day.
+    model: ref('mart_bioguardia_planting_survival')
+    primary_entity: planting_survival
+    defaults:
+      agg_time_dimension: planted_month
+    entities:
+      - name: zone
+        type: foreign
+        expr: zone_id
+      - name: species
+        type: foreign
+        expr: species_id
+    dimensions:
+      - name: planted_month
+        type: time
+        type_params:
+          time_granularity: month
+      - name: check_day
+        type: categorical
+    measures:
+      - name: planting_survival_seedlings_checked
+        agg: sum
+        expr: seedlings_checked
+      - name: planting_survival_surviving_seedlings
+        agg: sum
+        expr: surviving_seedlings
+
+  - name: bioguardia_carbon_stock
+    description: >-
+      Carbon per zone and month: above-ground (drone LiDAR) and soil (0 to
+      30 cm) density times the zone's current area. A stock is a level, not a
+      flow: its measures take the latest month per zone.
+    model: ref('mart_bioguardia_carbon_stock')
+    primary_entity: carbon_stock
+    defaults:
+      agg_time_dimension: month_start
+    entities:
+      - name: zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: month_start
+        type: time
+        type_params:
+          time_granularity: month
+    measures:
+      - name: carbon_stock_agb_mg
+        agg: sum
+        expr: agb_carbon_stock_mg
+        non_additive_dimension:
+          name: month_start
+          window_choice: max
+          window_groupings:
+            - zone
+      - name: carbon_stock_soil_mg
+        agg: sum
+        expr: soil_carbon_stock_mg
+        non_additive_dimension:
+          name: month_start
+          window_choice: max
+          window_groupings:
+            - zone
+      - name: carbon_stock_total_mg
+        agg: sum
+        expr: total_carbon_stock_mg
+        non_additive_dimension:
+          name: month_start
+          window_choice: max
+          window_groupings:
+            - zone
+      - name: carbon_stock_surveys
+        agg: sum
+        expr: surveys
+      - name: carbon_stock_soil_samples
+        agg: sum
+        expr: soil_samples
+
+metrics:
+  - name: bioguardia_seedlings_checked
+    label: Seedlings checked
+    description: >-
+      Seedlings of the lots that had the check, the survival denominator.
+      Group or filter by check_day: summed over checks it counts the same
+      seedlings once per check.
+    type: simple
+    type_params:
+      measure: planting_survival_seedlings_checked
+    config:
+      meta:
+        grain: "Mart grain: zone, species, planting month, check_day. Group or filter by check_day; adds up over zones, species and months."
+
+  - name: bioguardia_surviving_seedlings
+    label: Surviving seedlings
+    description: >-
+      Exact sum of seedlings x survival / 100 over the checked lots. Group or
+      filter by check_day, as for bioguardia_seedlings_checked.
+    type: simple
+    type_params:
+      measure: planting_survival_surviving_seedlings
+    config:
+      meta:
+        grain: "Mart grain: zone, species, planting month, check_day. Group or filter by check_day; adds up over zones, species and months."
+
+  - name: bioguardia_seedling_survival_30d
+    label: Seedling survival at 30 days
+    description: >-
+      Surviving over checked seedlings at the 30-day check (0 to 1),
+      seedling-weighted. Grouped by zone, species and planting month it is the
+      mart's survival_pct / 100 for check_day 30.
+    type: ratio
+    type_params:
+      numerator: bioguardia_surviving_seedlings
+      denominator: bioguardia_seedlings_checked
+    filter: |
+      {{ Dimension('planting_survival__check_day') }} = 30
+    config:
+      meta:
+        grain: "Mart grain: zone, species, planting month, check_day 30. A ratio of sums: valid at any grouping."
+
+  - name: bioguardia_seedling_survival_90d
+    label: Seedling survival at 90 days
+    description: >-
+      Surviving over checked seedlings at the 90-day check (0 to 1),
+      seedling-weighted. Grouped by zone, species and planting month it is the
+      mart's survival_pct / 100 for check_day 90.
+    type: ratio
+    type_params:
+      numerator: bioguardia_surviving_seedlings
+      denominator: bioguardia_seedlings_checked
+    filter: |
+      {{ Dimension('planting_survival__check_day') }} = 90
+    config:
+      meta:
+        grain: "Mart grain: zone, species, planting month, check_day 90. A ratio of sums: valid at any grouping."
+
+  - name: bioguardia_seedling_survival_365d
+    label: Seedling survival at 365 days
+    description: >-
+      Surviving over checked seedlings at the 365-day check (0 to 1),
+      seedling-weighted. Grouped by zone, species and planting month it is the
+      mart's survival_pct / 100 for check_day 365.
+    type: ratio
+    type_params:
+      numerator: bioguardia_surviving_seedlings
+      denominator: bioguardia_seedlings_checked
+    filter: |
+      {{ Dimension('planting_survival__check_day') }} = 365
+    config:
+      meta:
+        grain: "Mart grain: zone, species, planting month, check_day 365. A ratio of sums: valid at any grouping."
+
+  - name: bioguardia_agb_carbon_stock_mg
+    label: Above-ground carbon stock (Mg C)
+    description: >-
+      Above-ground carbon stock, Mg C, at the latest month per zone in the
+      period, summed across zones. A zone whose latest month has no survey
+      adds nothing.
+    type: simple
+    type_params:
+      measure: carbon_stock_agb_mg
+    config:
+      meta:
+        grain: "Mart grain: zone, month. Semi-additive: latest month per zone, then summed across zones."
+
+  - name: bioguardia_soil_carbon_stock_mg
+    label: Soil carbon stock (Mg C)
+    description: >-
+      Soil carbon stock (0 to 30 cm), Mg C, at the latest month per zone in
+      the period, summed across zones. A zone whose latest month has no
+      measured sample adds nothing.
+    type: simple
+    type_params:
+      measure: carbon_stock_soil_mg
+    config:
+      meta:
+        grain: "Mart grain: zone, month. Semi-additive: latest month per zone, then summed across zones."
+
+  - name: bioguardia_total_carbon_stock_mg
+    label: Total carbon stock (Mg C)
+    description: >-
+      Above-ground plus soil carbon stock, Mg C, at the latest month per zone
+      in the period, summed across zones. NULL for a zone-month missing either
+      part, so such a zone adds nothing; the total can be lower than the sum
+      of the two parts.
+    type: simple
+    type_params:
+      measure: carbon_stock_total_mg
+    config:
+      meta:
+        grain: "Mart grain: zone, month. Semi-additive: latest month per zone, then summed across zones."
+
+  - name: bioguardia_canopy_surveys
+    label: Canopy surveys
+    description: Drone LiDAR surveys flown.
+    type: simple
+    type_params:
+      measure: carbon_stock_surveys
+    config:
+      meta:
+        grain: "Mart grain: zone, month. Adds up over zones and months."
+
+  - name: bioguardia_soil_samples
+    label: Soil samples
+    description: Soil samples collected, each at its latest result_version.
+    type: simple
+    type_params:
+      measure: carbon_stock_soil_samples
+    config:
+      meta:
+        grain: "Mart grain: zone, month. Adds up over zones and months."
