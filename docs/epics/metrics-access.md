@@ -14,6 +14,8 @@ Tools outside the platform read governed Gold metrics and build metadata without
 - The Gold boundary of `docs/BIOGUARDIA.md` applies to every metric: no metric is built on a column that Gold may not select.
 - 2026-12-09 (Filipe, ODP-139 plan): the dbt artifacts go to a dedicated bucket, `odp-dbt-artifacts`, so a reader policy can grant one bucket. The newest 30 per-run copies are kept, by count, so storage does not depend on the build rate. The published manifest has `unit_tests` and `metadata.env` emptied; neither AI project needs unit-test fixture rows. Layout and reader contract: [`docs/architecture/dbt-artifacts.md`](../architecture/dbt-artifacts.md).
 
+- 2026-12-15 (Filipe, ODP-141 plan): every Trino client authenticates, not only the published port, because on native Linux Docker the host reaches the container IPs ([ADR-0030](../decisions/0030-trino-authentication.md)). No admin login is meant for the host; operators use `docker compose exec trino odp-trino`. Secrets live in `~/.config/odp/trino`. `governed-metrics-mcp` gets `SELECT` on `bioguardia_*` schemas, granted per schema so new marts need no edit, through the read-only catalog `iceberg_readonly`: the file rules alone let `ALTER TABLE ... EXECUTE` run for a SELECT-only user (first live run). Setup and connection: [`docs/architecture/trino-access.md`](../architecture/trino-access.md).
+
 ## Reports
 
 None yet.
@@ -24,13 +26,14 @@ None recorded yet.
 
 ## Contributing factors
 
-- Compose Trino has no authentication today and publishes port 8080 to the host, so any client can claim any user name; a read-only user needs authentication first.
+- Before ODP-141, Compose Trino had no authentication and published port 8080 to the host, so any client could claim any user name; a read-only user needed authentication first.
 - The `pipeline-oncall-agent` interfaces (structured logs, OpenLineage, runbooks) are ODP-54, ODP-57 and ODP-59 in the `observability` epic.
 
 ## Limitations
 
 - No metrics server or query API: the tools read the published files and query Trino themselves.
 - The manifest sanitizer removes known value-bearing parts and the secret scan skips values under 8 characters ([limits](../architecture/dbt-artifacts.md#what-is-removed-before-publishing)). Readers of `odp-dbt-artifacts` use the MinIO credentials of `.env`; there is no read-only MinIO user yet.
+- The Trino certificate is self-signed (clients trust `trino-cert.pem`), and whoever can read `~/.config/odp/trino/odp/` can log in as `odp`; those files are as private as `.env`. Superset and JupyterLab need their own Trino users later (ODP-141).
 
 ## Risks
 

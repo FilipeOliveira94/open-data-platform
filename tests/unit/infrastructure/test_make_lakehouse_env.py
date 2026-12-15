@@ -44,17 +44,39 @@ def _recipe_shells(target: str) -> list[str]:
     return shells
 
 
+_TRINO_AUTH = "open_data_platform.trino_auth setup"
+
+
+def _work_shells(target: str) -> list[str]:
+    """Recipe shells that source .env, minus the trino-auth prerequisite."""
+    return [
+        shell
+        for shell in _recipe_shells(target)
+        if ". ./.env" in shell and _TRINO_AUTH not in shell
+    ]
+
+
 def test_sourced_env_reaches_the_lakehouse_command() -> None:
     """A newline inside ensure_spark_ivy must not split source from the command."""
     for target, marker in _SOURCED_WORK.items():
-        sourced = [shell for shell in _recipe_shells(target) if ". ./.env" in shell]
+        sourced = _work_shells(target)
         assert sourced, target
         assert any(marker in shell for shell in sourced), target
 
 
+def test_trino_secrets_are_set_up_before_the_work() -> None:
+    """Targets that start Spark or Trino run `make trino-auth` first (ODP-141)."""
+    for target, marker in _SOURCED_WORK.items():
+        shells = _recipe_shells(target)
+        setup = [i for i, shell in enumerate(shells) if _TRINO_AUTH in shell]
+        work = [i for i, shell in enumerate(shells) if marker in shell]
+        assert setup and work, target
+        assert setup[0] < work[0], target
+
+
 def test_ivy_chmod_does_not_abort_the_bronze_recipe() -> None:
     """Jars owned by the Spark uid can make chmod fail; live-bronze uses set -e."""
-    sourced = [shell for shell in _recipe_shells("live-bronze") if ". ./.env" in shell]
+    sourced = _work_shells("live-bronze")
     assert len(sourced) == 1
     shell = sourced[0]
     assert "set -e" in shell
@@ -62,7 +84,7 @@ def test_ivy_chmod_does_not_abort_the_bronze_recipe() -> None:
 
 
 def test_make_uses_one_unique_run_label_per_invocation() -> None:
-    shell = next(s for s in _recipe_shells("live-refresh") if ". ./.env" in s)
+    shell = next(iter(_work_shells("live-refresh")))
     labels = {part.split()[0] for part in shell.split("--run-label ")[1:]}
     assert len(labels) == 1
     (label,) = labels

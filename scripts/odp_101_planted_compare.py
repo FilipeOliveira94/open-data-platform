@@ -46,7 +46,7 @@ def trino(sql: str) -> list[list[str]]:
             "exec",
             "-T",
             "trino",
-            "trino",
+            "odp-trino",
             "--output-format",
             "TSV",
             "--execute",

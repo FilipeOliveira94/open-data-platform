@@ -46,7 +46,7 @@ printf 'check\texpected\tactual\n' >"${RESULTS}"
 failures=0
 
 trino() {
-  "${COMPOSE[@]}" --profile lakehouse exec -T trino trino --output-format TSV --execute "$1"
+  "${COMPOSE[@]}" --profile lakehouse exec -T trino odp-trino --output-format TSV --execute "$1"
 }
 
 land() { uv run python scripts/p3_12_land_fixtures.py "$1"; }

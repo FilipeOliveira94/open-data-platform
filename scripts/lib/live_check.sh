@@ -39,7 +39,7 @@ airflow() { "${COMPOSE[@]}" exec -T airflow-scheduler airflow "$@" 2>/dev/null; 
 pgq() { docker exec odp-postgres psql -U "${POSTGRES_USER}" -d "$1" -AtF ' ' -c "$2"; }
 afq() { pgq "${AIRFLOW_DB}" "$1"; }
 trino() {
-  "${COMPOSE[@]}" --profile lakehouse exec -T trino trino --output-format TSV --execute "$1" 2>/dev/null
+  "${COMPOSE[@]}" --profile lakehouse exec -T trino odp-trino --output-format TSV --execute "$1" 2>/dev/null
 }
 now() { date -u +%Y-%m-%dT%H:%M:%S+00:00; }
 # Stops a scenario when a run it needs was not created.

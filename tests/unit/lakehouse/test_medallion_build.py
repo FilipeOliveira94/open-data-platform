@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -122,29 +124,94 @@ class _Response(io.BytesIO):
         self.close()
 
 
-def test_trino_scalar_follows_next_uri(monkeypatch: pytest.MonkeyPatch) -> None:
+PLANTED_TRINO_PASSWORD = "planted-trino-password-4417"
+
+
+@pytest.fixture
+def trino_env(tmp_path: Path) -> dict[str, str]:
+    """A password file holding a planted value (ODP-141)."""
+    secret = tmp_path / "odp.password"
+    secret.write_text(PLANTED_TRINO_PASSWORD + "\n", encoding="utf-8")
+    return {"ODP_TRINO_PASSWORD_FILE": str(secret)}
+
+
+def test_trino_scalar_follows_next_uri_over_https_with_the_password(
+    trino_env: dict[str, str],
+) -> None:
     pages = [
-        {"nextUri": "http://trino:8080/v1/statement/q/1"},
-        {"data": [["5571"]], "nextUri": "http://trino:8080/v1/statement/q/2"},
+        {"nextUri": "https://trino:8443/v1/statement/q/1"},
+        {"data": [["5571"]], "nextUri": "https://trino:8443/v1/statement/q/2"},
         {},
     ]
     seen: list[str] = []
+    auth: list[str | None] = []
 
-    def fake_urlopen(request, timeout):
+    def opener(request, timeout):
         seen.append(request.full_url)
+        auth.append(request.get_header("Authorization"))
         return _Response(json.dumps(pages.pop(0)).encode("utf-8"))
 
-    monkeypatch.setattr(medallion_build.urllib.request, "urlopen", fake_urlopen)
-    assert medallion_build.trino_scalar("SELECT COUNT(*) FROM t", {}) == "5571"
-    assert seen[0] == "http://trino:8080/v1/statement"
-    assert seen[1:] == [
-        "http://trino:8080/v1/statement/q/1",
-        "http://trino:8080/v1/statement/q/2",
+    got = medallion_build.trino_scalar(
+        "SELECT COUNT(*) FROM t", trino_env, opener=opener
+    )
+    assert got == "5571"
+    assert seen == [
+        "https://trino:8443/v1/statement",
+        "https://trino:8443/v1/statement/q/1",
+        "https://trino:8443/v1/statement/q/2",
     ]
+    expected = "Basic " + base64.b64encode(
+        f"odp:{PLANTED_TRINO_PASSWORD}".encode()
+    ).decode("ascii")
+    assert auth == [expected] * 3
+
+
+def test_trino_scalar_sends_the_credential_only_to_its_origin(
+    trino_env: dict[str, str],
+) -> None:
+    seen: list[str] = []
+
+    def opener(request, timeout):
+        seen.append(request.full_url)
+        return _Response(
+            json.dumps({"nextUri": "https://elsewhere:8443/v1/statement/q/1"}).encode()
+        )
+
+    with pytest.raises(MedallionBuildError, match="left the server origin"):
+        medallion_build.trino_scalar("SELECT 1", trino_env, opener=opener)
+    assert seen == ["https://trino:8443/v1/statement"]
+
+
+def test_trino_scalar_refuses_without_a_password_file(tmp_path: Path) -> None:
+    def opener(request, timeout):  # pragma: no cover - must not be called
+        raise AssertionError("no request without a credential")
+
+    with pytest.raises(MedallionBuildError, match="ODP_TRINO_PASSWORD_FILE is not set"):
+        medallion_build.trino_scalar("SELECT 1", {}, opener=opener)
+    empty = tmp_path / "empty"
+    empty.write_text("\n", encoding="utf-8")
+    with pytest.raises(MedallionBuildError, match="ODP_TRINO_PASSWORD_FILE is empty"):
+        medallion_build.trino_scalar(
+            "SELECT 1", {"ODP_TRINO_PASSWORD_FILE": str(empty)}, opener=opener
+        )
+
+
+def test_trino_refused_login_names_the_status_not_the_password(
+    trino_env: dict[str, str],
+) -> None:
+    def opener(request, timeout):
+        raise urllib.error.HTTPError(
+            request.full_url, 401, "Unauthorized", None, io.BytesIO(b"")
+        )
+
+    with pytest.raises(MedallionBuildError) as raised:
+        medallion_build.trino_scalar("SELECT 1", trino_env, opener=opener)
+    assert str(raised.value) == "trino request failed: HTTPError status=401"
+    assert PLANTED_TRINO_PASSWORD not in str(raised.value)
 
 
 def test_trino_error_names_the_error_not_the_query(
-    monkeypatch: pytest.MonkeyPatch,
+    trino_env: dict[str, str],
 ) -> None:
     payload = {
         "error": {
@@ -154,13 +221,14 @@ def test_trino_error_names_the_error_not_the_query(
             "message": "row 'planted-value-731'",
         }
     }
-    monkeypatch.setattr(
-        medallion_build.urllib.request,
-        "urlopen",
-        lambda request, timeout: _Response(json.dumps(payload).encode("utf-8")),
-    )
     with pytest.raises(medallion_build.TrinoQueryError) as raised:
-        medallion_build.trino_scalar("SELECT 1", {})
+        medallion_build.trino_scalar(
+            "SELECT 1",
+            trino_env,
+            opener=lambda request, timeout: _Response(
+                json.dumps(payload).encode("utf-8")
+            ),
+        )
     assert str(raised.value) == (
         "trino query failed: errorName=TABLE_NOT_FOUND errorType=USER_ERROR "
         "errorCode=46"
@@ -169,35 +237,68 @@ def test_trino_error_names_the_error_not_the_query(
     assert raised.value.error_type == "USER_ERROR"
 
 
-def test_trino_polling_stops_at_the_total_timeout_and_cancels() -> None:
+def test_trino_polling_stops_at_the_total_timeout_and_cancels(
+    trino_env: dict[str, str],
+) -> None:
     """Each page is fast; the loop as a whole runs out of time (P3-08)."""
     now = [0.0]
-    seen: list[tuple[str, str, float]] = []
+    seen: list[tuple[str, str, float, str | None]] = []
 
     def opener(request, timeout):
-        seen.append((request.get_method(), request.full_url, timeout))
+        seen.append(
+            (
+                request.get_method(),
+                request.full_url,
+                timeout,
+                request.get_header("Authorization"),
+            )
+        )
         now[0] += 4.0
         return _Response(
-            json.dumps({"nextUri": "http://trino:8080/v1/statement/q/n"}).encode()
+            json.dumps({"nextUri": "https://trino:8443/v1/statement/q/n"}).encode()
         )
 
     with pytest.raises(MedallionBuildError, match="ODP_TRINO_QUERY_TIMEOUT=10s"):
         medallion_build.trino_scalar(
             "SELECT 1",
-            {"ODP_TRINO_QUERY_TIMEOUT": "10"},
+            {**trino_env, "ODP_TRINO_QUERY_TIMEOUT": "10"},
             opener=opener,
             clock=lambda: now[0],
         )
-    methods = [method for method, _url, _timeout in seen]
+    methods = [method for method, _url, _timeout, _auth in seen]
     assert methods == ["POST", "GET", "GET", "DELETE"]
-    assert seen[-1][1] == "http://trino:8080/v1/statement/q/n"
+    assert seen[-1][1] == "https://trino:8443/v1/statement/q/n"
+    # The cancel authenticates too, or Trino would refuse it.
+    assert seen[-1][3] is not None and seen[-1][3].startswith("Basic ")
     # Each request waits at most for the time left in the budget.
-    assert [timeout for _m, _u, timeout in seen[:3]] == [10.0, 6.0, 2.0]
+    assert [timeout for _m, _u, timeout, _a in seen[:3]] == [10.0, 6.0, 2.0]
 
 
 def test_trino_timeout_must_be_positive() -> None:
     with pytest.raises(MedallionBuildError, match="must be positive"):
         medallion_build.trino_scalar("SELECT 1", {"ODP_TRINO_QUERY_TIMEOUT": "0"})
+
+
+def test_dbt_gets_the_trino_password_as_a_dbt_secret(
+    tmp_path: Path, trino_env: dict[str, str]
+) -> None:
+    """dbt scrubs DBT_ENV_SECRET_* values; Compose never holds the value (ODP-141)."""
+    recorder = _Recorder([0])
+    medallion_build.run_step("dbt-parse", tmp_path / "w", trino_env, recorder)
+    (_command, env) = recorder.calls[0]
+    assert env["DBT_ENV_SECRET_TRINO_PASSWORD"] == PLANTED_TRINO_PASSWORD
+    assert PLANTED_TRINO_PASSWORD not in " ".join(_command)
+    assert "DBT_ENV_SECRET_TRINO_PASSWORD" not in trino_env
+
+
+def test_dbt_refuses_an_unreadable_password_file(tmp_path: Path) -> None:
+    recorder = _Recorder([0])
+    env = {"ODP_TRINO_PASSWORD_FILE": str(tmp_path / "missing")}
+    with pytest.raises(
+        MedallionBuildError, match="cannot read ODP_TRINO_PASSWORD_FILE"
+    ):
+        medallion_build.run_step("dbt-parse", tmp_path / "w", env, recorder)
+    assert recorder.calls == []
 
 
 def test_main_reports_a_failed_step(

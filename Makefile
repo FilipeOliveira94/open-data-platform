@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild runtime-build up airflow-up down ps logs clean
+.PHONY: help setup sync trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -61,7 +61,15 @@ test-minio: ## MinIO write/read smoke (Compose MinIO must be healthy)
 	set +a; \
 	$(PYTEST) tests/integration/infrastructure/test_minio_smoke.py
 
-spark-ivy-warm: ## Download pinned Spark lakehouse jars into .local/spark-ivy (P2-08)
+trino-auth: ## Create missing Trino secrets in ODP_TRINO_SECRETS_DIR; TRINO_AUTH_ARGS="--rotate NAME" replaces one (ODP-141)
+	@set -e; \
+	set -a; \
+	[ -f .env.example ] && . ./.env.example; \
+	[ -f .env ] && . ./.env; \
+	set +a; \
+	$(UV) run python -m open_data_platform.trino_auth setup $(TRINO_AUTH_ARGS)
+
+spark-ivy-warm: trino-auth ## Download pinned Spark lakehouse jars into .local/spark-ivy (P2-08)
 	@set -a; \
 	[ -f .env.example ] && . ./.env.example; \
 	[ -f .env ] && . ./.env; \
@@ -70,7 +78,7 @@ spark-ivy-warm: ## Download pinned Spark lakehouse jars into .local/spark-ivy (P
 	$(COMPOSE) up -d --wait postgres minio; \
 	$(COMPOSE) --profile lakehouse run --rm -T spark /opt/odp/spark/warm_ivy.sh
 
-live-bronze: ## Promote new raw objects into Bronze, then Trino count checks (runtime image)
+live-bronze: trino-auth ## Promote new raw objects into Bronze, then Trino count checks (runtime image)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -83,7 +91,7 @@ live-bronze: ## Promote new raw objects into Bronze, then Trino count checks (ru
 	$(call medallion_step,bronze); \
 	$(call medallion_step,bronze-checks)
 
-live-silver: ## Rebuild the Silver tables pending after Bronze, then Trino checks (runtime image)
+live-silver: trino-auth ## Rebuild the Silver tables pending after Bronze, then Trino checks (runtime image)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -95,7 +103,7 @@ live-silver: ## Rebuild the Silver tables pending after Bronze, then Trino check
 	$(call medallion_step,silver); \
 	$(call medallion_step,silver-checks)
 
-stage-quarantine: ## Stage MinIO quarantine JSONL into iceberg.gold_staging.quarantine_findings
+stage-quarantine: trino-auth ## Stage MinIO quarantine JSONL into iceberg.gold_staging.quarantine_findings
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -105,7 +113,7 @@ stage-quarantine: ## Stage MinIO quarantine JSONL into iceberg.gold_staging.quar
 	$(COMPOSE) up -d --wait postgres minio; \
 	$(call medallion_step,stage-quarantine)
 
-dbt-parse: ## Parse the Gold dbt project in the runtime image
+dbt-parse: trino-auth ## Parse the Gold dbt project in the runtime image
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -114,7 +122,7 @@ dbt-parse: ## Parse the Gold dbt project in the runtime image
 	$(COMPOSE) --profile lakehouse up -d --wait trino; \
 	$(call medallion_step,dbt-parse)
 
-dbt-build: ## Build Gold models and schema tests (excludes reconciliation)
+dbt-build: trino-auth ## Build Gold models and schema tests (excludes reconciliation)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -123,7 +131,7 @@ dbt-build: ## Build Gold models and schema tests (excludes reconciliation)
 	$(COMPOSE) --profile lakehouse up -d --wait trino; \
 	$(call medallion_step,dbt-build)
 
-dbt-test-reconciliation: ## Run reconciliation tests (separate from live-gold; weekly reconcile_gold DAG)
+dbt-test-reconciliation: trino-auth ## Run reconciliation tests (separate from live-gold; weekly reconcile_gold DAG)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -132,7 +140,7 @@ dbt-test-reconciliation: ## Run reconciliation tests (separate from live-gold; w
 	$(COMPOSE) --profile lakehouse up -d --wait trino; \
 	$(call medallion_step,dbt-reconcile)
 
-dbt-unit: ## Run dbt unit tests on fixtures (needs Trino and built parents; outside dbt-build)
+dbt-unit: trino-auth ## Run dbt unit tests on fixtures (needs Trino and built parents; outside dbt-build)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -143,7 +151,7 @@ dbt-unit: ## Run dbt unit tests on fixtures (needs Trino and built parents; outs
 
 live-gold: stage-quarantine dbt-build ## Stage quarantine sidecars then build Gold models (while Gold is pending)
 
-live-refresh: ## Incremental refresh, the same steps as transform_lakehouse (ADR-0024)
+live-refresh: trino-auth ## Incremental refresh, the same steps as transform_lakehouse (ADR-0024)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -163,7 +171,7 @@ live-refresh: ## Incremental refresh, the same steps as transform_lakehouse (ADR
 live-rebuild: ## Rebuild every table from all complete raw objects (contract change or recovery; never scheduled)
 	$(MAKE) live-refresh REFRESH_FLAGS=--full-rebuild
 
-live-prune-work: ## Delete run scratch folders in odp_lakehouse_work older than ODP_WORK_RETENTION_DAYS (P3-10)
+live-prune-work: trino-auth ## Delete run scratch folders in odp_lakehouse_work older than ODP_WORK_RETENTION_DAYS (P3-10)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -176,7 +184,7 @@ live-prune-work: ## Delete run scratch folders in odp_lakehouse_work older than 
 # (daily, ODP-94).
 FREQUENCY ?= daily
 SOURCE ?= olist_synth_cdc
-coverage-report: ## Gap and overlap report of the extract windows (SOURCE=…, FREQUENCY=daily|weekly; P3-06, ODP-94)
+coverage-report: trino-auth ## Gap and overlap report of the extract windows (SOURCE=…, FREQUENCY=daily|weekly; P3-06, ODP-94)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -187,7 +195,7 @@ coverage-report: ## Gap and overlap report of the extract windows (SOURCE=…, F
 
 # Roles and publication on POSTGRES_DB (ODP-43). Idempotent. The CDC password
 # reaches the container by name (-e), never in argv.
-source-roles: ## Create or update the read-only extract role, the CDC role and publication (ODP-43)
+source-roles: trino-auth ## Create or update the read-only extract role, the CDC role and publication (ODP-43)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -245,7 +253,7 @@ stream-check: ## Measure the stream for MINUTES (default 60): end-offset deltas 
 
 # P11-04: Spark Structured Streaming on Kafka probe. Needs `make stream-up`
 # first. ARGS is one kafka_probe.py mode: run, drain, rewind-commit, check, drop.
-kafka-spark-probe: ## P11-04 Spark-Kafka probe; ARGS="run --run-label r1" (see docs/sources/bioguardia-telemetry.md)
+kafka-spark-probe: trino-auth ## P11-04 Spark-Kafka probe; ARGS="run --run-label r1" (see docs/sources/bioguardia-telemetry.md)
 	@test -n "$(ARGS)" || (echo "ARGS is required, for example ARGS=check" >&2; exit 2)
 	@set -e; \
 	set -a; \
@@ -259,7 +267,7 @@ kafka-spark-probe: ## P11-04 Spark-Kafka probe; ARGS="run --run-label r1" (see d
 
 # ODP-46: the olist_synth CDC consumer (docs/architecture/cdc-stream-consumer.md).
 # One instance at a time: the fixed container name makes a second start fail.
-cdc-stream: ## CDC consumer into the stream namespace; ARGS="run", "drain" or "status" (needs cdc-up)
+cdc-stream: trino-auth ## CDC consumer into the stream namespace; ARGS="run", "drain" or "status" (needs cdc-up)
 	@test -n "$(ARGS)" || (echo "ARGS is required, for example ARGS=status" >&2; exit 2)
 	@set -e; \
 	set -a; \
@@ -280,14 +288,14 @@ cdc-stream-rebuild: ## Rebuild the stream tables from a new Debezium snapshot (c
 kafka-spark-probe-drill: ## P11-04: run, rewind, kill mid-batch, drain, check, drop (RUN_SECONDS, default 120)
 	bash scripts/p11_04_kafka_probe_drill.sh $(or $(RUN_SECONDS),120)
 
-kafka-spark-probe-trino: ## P11-04: count the probe table through Trino
+kafka-spark-probe-trino: trino-auth ## P11-04: count the probe table through Trino
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
 	[ -f .env ] && . ./.env; \
 	set +a; \
 	$(COMPOSE) --profile lakehouse up -d --wait trino; \
-	$(COMPOSE) --profile lakehouse exec -T trino trino --output-format TSV --execute "SELECT count(*) AS probe_rows FROM iceberg.scratch_p11_04.telemetry_probe"
+	$(COMPOSE) --profile lakehouse exec -T trino odp-trino --output-format TSV --execute "SELECT count(*) AS probe_rows FROM iceberg.scratch_p11_04.telemetry_probe"
 
 runtime-build: ## Build the shared runtime image (Airflow + Spark + dbt)
 	$(COMPOSE) --profile lakehouse build spark
@@ -296,7 +304,7 @@ up: ## Start PostgreSQL and MinIO
 	$(COMPOSE) up -d
 	$(COMPOSE) ps
 
-airflow-up: ## Create the Airflow log bucket and start the orchestration profile
+airflow-up: trino-auth ## Create the Airflow log bucket and start the orchestration profile
 	@set -euo pipefail; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \

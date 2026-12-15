@@ -582,4 +582,7 @@ def test_make_stage_quarantine_loads_through_spark() -> None:
         maxsplit=1,
     )[0]
     assert "$(call medallion_step,stage-quarantine)" in block
-    assert "trino" not in block
+    # Spark loads the table; the Trino service is not started (the trino-auth
+    # prerequisite only writes the secrets the spark service mounts, ODP-141).
+    assert "--wait trino" not in block
+    assert "exec -T trino" not in block

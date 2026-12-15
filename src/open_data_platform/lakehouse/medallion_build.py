@@ -26,17 +26,21 @@ record values.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from open_data_platform import trino_auth
 
 if TYPE_CHECKING:
     from open_data_platform.contracts.model import DataContract
@@ -247,8 +251,13 @@ def trino_scalar(
 ) -> str:
     """Return the first column of the last row of ``statement`` as text.
 
-    Uses the Trino HTTP protocol (``/v1/statement``) with the standard library.
-    The value is the same text the Trino CLI prints, without quotes.
+    Uses the Trino client protocol (``/v1/statement``) with the standard
+    library. The value is the same text the Trino CLI prints, without quotes.
+
+    Every request goes over HTTPS with the password in
+    ``ODP_TRINO_PASSWORD_FILE`` and trusts only the certificate in
+    ``ODP_TRINO_CA_FILE`` (ODP-141). The credential is sent only to the
+    origin of the first request: a ``nextUri`` elsewhere fails the call.
 
     ``ODP_TRINO_QUERY_TIMEOUT`` (seconds, default 600) bounds the whole
     ``nextUri`` loop, not each request. When it runs out, the query is
@@ -256,9 +265,8 @@ def trino_scalar(
     error names Trino's ``errorName``, ``errorType``, and ``errorCode``;
     Trino's message is not repeated because it can quote values.
     """
-    opener = opener or urllib.request.urlopen
     host = env.get("ODP_TRINO_HOST", "trino")
-    port = env.get("ODP_TRINO_PORT", "8080")
+    port = env.get("ODP_TRINO_PORT", "8443")
     user = env.get("ODP_TRINO_USER", "odp")
     try:
         budget = float(env.get("ODP_TRINO_QUERY_TIMEOUT", TRINO_TIMEOUT_SECONDS))
@@ -268,26 +276,42 @@ def trino_scalar(
     if budget <= 0:
         msg = "ODP_TRINO_QUERY_TIMEOUT must be positive"
         raise MedallionBuildError(msg)
+    try:
+        password = trino_auth.read_password(env)
+        if opener is None:
+            opener = functools.partial(
+                urllib.request.urlopen, context=trino_auth.ssl_context(env)
+            )
+    except trino_auth.TrinoAuthError as exc:
+        raise MedallionBuildError(str(exc)) from exc
+    origin = f"https://{host}:{port}/"
+    headers = {
+        "X-Trino-User": user,
+        "Authorization": trino_auth.basic_auth(user, password),
+    }
     deadline = clock() + budget
     request = urllib.request.Request(
-        f"http://{host}:{port}/v1/statement",
+        f"{origin}v1/statement",
         data=statement.encode("utf-8"),
-        headers={"X-Trino-User": user},
+        headers=headers,
         method="POST",
     )
     last: object = None
     while True:
         remaining = deadline - clock()
         if remaining <= 0:
-            _cancel_trino(request, user, opener)
+            _cancel_trino(request, headers, opener)
             msg = f"trino query exceeded ODP_TRINO_QUERY_TIMEOUT={budget:g}s"
             raise MedallionBuildError(msg)
         try:
             with opener(request, timeout=min(remaining, 300.0)) as response:  # type: ignore[attr-defined]
                 payload = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            msg = f"trino request failed: HTTPError status={exc.code}"
+            raise MedallionBuildError(msg) from exc
         except OSError as exc:
             if clock() >= deadline:
-                _cancel_trino(request, user, opener)
+                _cancel_trino(request, headers, opener)
                 msg = f"trino query exceeded ODP_TRINO_QUERY_TIMEOUT={budget:g}s"
                 raise MedallionBuildError(msg) from exc
             msg = f"trino request failed: {type(exc).__name__}"
@@ -304,18 +328,23 @@ def trino_scalar(
         next_uri = payload.get("nextUri")
         if not next_uri:
             break
-        request = urllib.request.Request(next_uri, headers={"X-Trino-User": user})
+        if not str(next_uri).startswith(origin):
+            msg = "trino nextUri left the server origin; credential not sent"
+            raise MedallionBuildError(msg)
+        request = urllib.request.Request(next_uri, headers=headers)
     return "" if last is None else str(last)
 
 
 def _cancel_trino(
-    request: urllib.request.Request, user: str, opener: Callable[..., object]
+    request: urllib.request.Request,
+    headers: Mapping[str, str],
+    opener: Callable[..., object],
 ) -> None:
     """Best-effort ``DELETE`` of a running query's ``nextUri``."""
     if request.get_method() != "GET":
         return
     cancel = urllib.request.Request(
-        request.full_url, headers={"X-Trino-User": user}, method="DELETE"
+        request.full_url, headers=dict(headers), method="DELETE"
     )
     try:
         with opener(cancel, timeout=10):  # type: ignore[attr-defined]
@@ -986,7 +1015,8 @@ def _publish_dbt_artifacts(
             bucket,
             work / "dbt-target",
             work.name,
-            env,
+            # The secret scan also covers the Trino password dbt was given.
+            dbt_env(env, required=False),
         )
     except dbt_artifacts.ArtifactPublishError as exc:
         raise MedallionBuildError(f"dbt-build: {exc}") from exc
@@ -1077,6 +1107,29 @@ def _gold_select(
     return selection.select
 
 
+DBT_TRINO_PASSWORD_ENV = "DBT_ENV_SECRET_TRINO_PASSWORD"
+
+
+def dbt_env(env: Mapping[str, str], *, required: bool = True) -> dict[str, str]:
+    """``env`` plus the Trino password for ``dbt/profiles.yml`` (ODP-141).
+
+    The name has dbt's ``DBT_ENV_SECRET_`` prefix: dbt scrubs those values from
+    its logs and never writes them into an artifact. The value is read from
+    ``ODP_TRINO_PASSWORD_FILE`` for the dbt process only, never from Compose.
+    Without that variable ``env`` is returned as is, and dbt itself stops on
+    the missing ``env_var``; a set but unreadable or empty file fails here.
+    """
+    out = dict(env)
+    if not env.get("ODP_TRINO_PASSWORD_FILE", "").strip():
+        return out
+    try:
+        out[DBT_TRINO_PASSWORD_ENV] = trino_auth.read_password(env)
+    except trino_auth.TrinoAuthError as exc:
+        if required:
+            raise MedallionBuildError(str(exc)) from exc
+    return out
+
+
 def _run_dbt(
     step: str,
     work: Path,
@@ -1085,7 +1138,7 @@ def _run_dbt(
     select: Sequence[str] | None = None,
 ) -> None:
     command = dbt_command(step.removeprefix("dbt-"), work, env, select)
-    status = run_command(command, env)
+    status = run_command(command, dbt_env(env))
     if status != 0:
         msg = f"{step} exited with status {status}"
         raise MedallionBuildError(msg)

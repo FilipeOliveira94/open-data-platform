@@ -49,7 +49,7 @@ airflow() {
   "${COMPOSE[@]}" exec -T airflow-scheduler airflow "$@" 2>/dev/null
 }
 trino() {
-  "${COMPOSE[@]}" --profile lakehouse exec -T trino trino --output-format TSV --execute "$1"
+  "${COMPOSE[@]}" --profile lakehouse exec -T trino odp-trino --output-format TSV --execute "$1"
 }
 log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "${OUT}/check.log"; }
 fail() { log "FAIL: $*"; exit 1; }
