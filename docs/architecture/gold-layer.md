@@ -129,6 +129,8 @@ The fixture covers the boundary: the tie, the item that would fan out, the row o
 
 Tests live in `dbt/models/<domain>/unit_tests.yml`. `make dbt-unit` runs them (`dbt test --select test_type:unit`). `make dbt-build`, `make live-gold`, and the Airflow Gold build exclude `test_type:unit`, so a fixture test does not gate promotion of live Gold. They need Trino and the built parent models (dbt reads their column types), so CI does not run them yet. An ephemeral input (`int_order_primary_payment`) is given as `format: sql` with every column cast.
 
+A generic test that guards a published number gets a positive control in `dbt/tests/controls/`: a singular test that runs the generic test's own macro on planted values and fails unless it catches exactly the bad ones. The folder is tagged `test_control`, so `make dbt-unit` runs the controls with the unit tests and `dbt build` excludes them. The first one is `finite_catches_nan_and_infinity.sql`, the control of `finite` (ODP-166), which every BioGuardia Gold double column carries.
+
 Status on 2026-11-22: 26 covered (one test each), 23 exempt, 7 pending (the `fct_*_quality_findings` models; their finding rules are proposed for P3-07).
 
 ## Commands

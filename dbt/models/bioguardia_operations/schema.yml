@@ -39,6 +39,9 @@ models:
   - name: event_day
     data_tests:
     - not_null
+  - name: patrol_minutes
+    data_tests:
+    - finite
 - name: mart_bioguardia_alert_response
   description: >-
     Deforestation alert response time (ODP-138). Grain: one row per
@@ -114,6 +117,7 @@ models:
       incident_reported_at minus validated_at, in hours. Negative when the
       alert is linked to an incident reported before its validation.
     data_tests:
+    - finite
     - accepted_range:
         arguments:
           min_value: 0
@@ -191,8 +195,12 @@ models:
     description: status_changed_at of a resolved incident.
   - name: hours_to_resolution
     description: Hours from report to resolution; NULL while open.
+    data_tests:
+    - finite
   - name: hours_to_current_status
     description: Hours from report to the current status.
+    data_tests:
+    - finite
 - name: mart_bioguardia_enforcement_outcomes
   description: >-
     Infraction notices and their fines per reserve, issued month, infraction

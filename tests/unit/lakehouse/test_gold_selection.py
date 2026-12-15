@@ -144,7 +144,12 @@ def test_build_command_adds_the_selection_and_keeps_the_exclusions(
         "build", tmp_path, ENV, ("source:silver.a__b+", "tag:gold_static")
     )
     assert _selected(command) == ["source:silver.a__b+", "tag:gold_static"]
-    assert command[-3:] == ["--exclude", "tag:reconciliation", "test_type:unit"]
+    assert command[-4:] == [
+        "--exclude",
+        "tag:reconciliation",
+        "test_type:unit",
+        "tag:test_control",
+    ]
     assert "--select" not in medallion_build.dbt_command("build", tmp_path, ENV)
     with pytest.raises(MedallionBuildError, match="empty"):
         medallion_build.dbt_command("build", tmp_path, ENV, ())

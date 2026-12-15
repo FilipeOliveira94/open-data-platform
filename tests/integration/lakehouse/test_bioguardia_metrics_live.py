@@ -112,11 +112,7 @@ CHECKS = (
         "camera_occupancy",
         "bioguardia_naive_occupancy",
         ("metric_time__week", "zone", "species"),
-        # The mart writes NaN for 0/0 (a zone-week with no camera-day); the
-        # ratio metric returns NULL there. ODP-166 fixes the mart, then this
-        # compares naive_occupancy as is.
-        "select week_start, zone_id, species_id, "
-        f"if(is_nan(naive_occupancy), null, naive_occupancy) from {OCCUPANCY}",
+        f"select week_start, zone_id, species_id, naive_occupancy from {OCCUPANCY}",
         exact=False,
     ),
     Check(

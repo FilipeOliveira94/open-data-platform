@@ -109,6 +109,73 @@ unit_tests:
     - {zone_id: z1, week_start: "2026-09-28", camera_days_active: 1, cameras_active: 1, image_count: 2, blank_image_count: 1, days_landed: 2}
     - {zone_id: unknown, week_start: "2026-09-28", camera_days_active: 1, cameras_active: 1, image_count: 1, blank_image_count: 0, days_landed: 2}
 
+- name: mart_bioguardia_camera_effort_images_without_a_device_add_no_camera_day
+  description: >-
+    ODP-166. An image without a device (a flagged contract violation) stays in
+    image_count and blank_image_count under zone unknown, but is no
+    camera-day and no camera: a zone-week with only such images has
+    camera_days_active 0.
+  model: mart_bioguardia_camera_effort
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_pending_changes')
+    format: sql
+    rows: select cast(null as varchar) as model_name where false
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    rows:
+    - {image_id: i1, device_id: cam-a, _event_day: "2026-10-01", is_human: false, is_blank: false}
+    - {image_id: i2, device_id: null, _event_day: "2026-10-01", is_human: false, is_blank: true}
+    - {image_id: i3, device_id: null, _event_day: "2026-10-08", is_human: false, is_blank: false}
+  - input: source('silver', 'bioguardia_ops__devices')
+    rows:
+    - {device_id: cam-a, zone_id: z1}
+  - input: ref('mart_bioguardia_export_days')
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
+  expect:
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", camera_days_active: 1, cameras_active: 1, image_count: 1, blank_image_count: 0, days_landed: 1}
+    - {zone_id: unknown, week_start: "2026-09-28", camera_days_active: 0, cameras_active: 0, image_count: 1, blank_image_count: 1, days_landed: 1}
+    - {zone_id: unknown, week_start: "2026-10-05", camera_days_active: 0, cameras_active: 0, image_count: 1, blank_image_count: 0, days_landed: 0}
+
+- name: mart_bioguardia_camera_occupancy_counts_only_images_with_a_device
+  description: >-
+    ODP-166. i5 is the zone-week with no camera-day: before the fix it gave
+    0/0 = NaN; now no row. i4 is a species seen only in an image without a
+    device, in a zone-week with camera-days: before, occupancy 0.0; now no
+    row. i3 adds nothing to sp1 in zone unknown. cam-x is missing from
+    devices: its detection counts under zone unknown against that zone's
+    effort.
+  model: mart_bioguardia_camera_occupancy
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_pending_changes')
+    format: sql
+    rows: select cast(null as varchar) as model_name where false
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    rows:
+    - {image_id: i1, device_id: cam-a, _event_day: "2026-10-01", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":1}]'}
+    - {image_id: i2, device_id: cam-x, _event_day: "2026-10-01", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":1}]'}
+    - {image_id: i3, device_id: null, _event_day: "2026-10-02", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":2}]'}
+    - {image_id: i4, device_id: null, _event_day: "2026-10-02", is_human: false, detections: '[{"label":"animal","species_id":"sp2","count":1}]'}
+    - {image_id: i5, device_id: null, _event_day: "2026-10-08", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":1}]'}
+  - input: source('silver', 'bioguardia_ops__devices')
+    rows:
+    - {device_id: cam-a, zone_id: z1}
+  - input: ref('mart_bioguardia_camera_effort')
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", camera_days_active: 2}
+    - {zone_id: unknown, week_start: "2026-09-28", camera_days_active: 4}
+    - {zone_id: unknown, week_start: "2026-10-05", camera_days_active: 0}
+  expect:
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", species_id: sp1, camera_days_detected: 1, camera_days_active: 2, naive_occupancy: 0.5}
+    - {zone_id: unknown, week_start: "2026-09-28", species_id: sp1, camera_days_detected: 1, camera_days_active: 4, naive_occupancy: 0.25}
+
 - name: mart_bioguardia_camera_occupancy_denominator_is_all_active_camera_days
   description: >-
     sp1 is found on two of the zone-week's four active camera-days: 0.5, not

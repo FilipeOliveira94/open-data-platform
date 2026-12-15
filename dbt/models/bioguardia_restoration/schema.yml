@@ -72,6 +72,8 @@ models:
       Seedling-weighted survival (%), from the exact sums. A source value
       outside 0 to 100 passes through and is a survival_pct_out_of_range
       finding.
+    data_tests:
+    - finite
 - name: mart_bioguardia_carbon_stock
   description: >-
     Carbon per zone and month. Above ground: mean agb_mg_ha of the month's
@@ -126,22 +128,34 @@ models:
     description: >-
       Mean agb_mg_ha x 0.47 over the surveys with a value, Mg C per hectare;
       NULL without one.
+    data_tests:
+    - finite
   - name: soil_samples
     description: Soil samples collected in the month, each at its latest result_version.
   - name: soil_samples_measured
     description: Those with a readable organic_carbon and bulk_density.
   - name: soil_carbon_density_mg_ha
     description: Mean of organic_carbon x bulk_density x 30, Mg C per hectare (0 to 30 cm).
+    data_tests:
+    - finite
   - name: total_carbon_density_mg_ha
     description: Above-ground plus soil density; NULL when either is missing.
+    data_tests:
+    - finite
   - name: zone_area_ha
     description: The zone's current area; NULL when the zone is missing from zones.
   - name: agb_carbon_stock_mg
     description: Above-ground density x area, Mg C.
+    data_tests:
+    - finite
   - name: soil_carbon_stock_mg
     description: Soil density x area, Mg C.
+    data_tests:
+    - finite
   - name: total_carbon_stock_mg
     description: Total density x area, Mg C; NULL when either part is missing.
+    data_tests:
+    - finite
 - name: fct_bioguardia_restoration_quality_findings
   description: >-
     Quality findings of the restoration marts: contract violations of
