@@ -126,3 +126,41 @@ models:
           values:
           - contract_violation
           - business_anomaly
+- name: bioguardia_time_spine_day
+  description: >-
+    Day time spine of the BioGuardia metrics (ODP-140), one row per day from
+    2015-01-01 to 2035-12-31. MetricFlow reads it for metric_time.
+  time_spine:
+    standard_granularity_column: date_day
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          date_day: date
+  - gold_boundary
+  columns:
+  - name: date_day
+    granularity: day
+    data_tests:
+    - not_null
+    - unique
+- name: bioguardia_time_spine_hour
+  description: >-
+    Hour time spine of the BioGuardia metrics (ODP-140), one row per hour from
+    2015-01-01 00:00 to 2035-12-31 23:00, for the patrol coverage hour grain.
+  time_spine:
+    standard_granularity_column: hour_start
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          hour_start: timestamp
+  - gold_boundary
+  columns:
+  - name: hour_start
+    granularity: hour
+    data_tests:
+    - not_null
+    - unique

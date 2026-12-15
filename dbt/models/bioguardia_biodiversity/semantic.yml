@@ -1,0 +1,249 @@
+# Semantic models and metrics of BioGuardia biodiversity Gold (ODP-140).
+# governed-metrics-mcp answers from these definitions; each metric is a
+# published number. A measure exists only where the mart column adds up over
+# every dimension exposed here. Rules: docs/architecture/semantic-layer.md;
+# tests/unit/lakehouse/test_bioguardia_semantic_layer.py checks the columns.
+semantic_models:
+  - name: bioguardia_species_activity
+    description: >-
+      Species detections per zone, ISO week and method (acoustic or
+      camera_trap), one row per species detected.
+    model: ref('mart_bioguardia_species_activity')
+    primary_entity: species_activity
+    defaults:
+      agg_time_dimension: week_start
+    entities:
+      - name: zone
+        type: foreign
+        expr: zone_id
+      - name: species
+        type: foreign
+        expr: species_id
+    dimensions:
+      - name: week_start
+        type: time
+        type_params:
+          time_granularity: week
+      - name: method
+        type: categorical
+    measures:
+      - name: species_activity_detections
+        agg: sum
+        expr: detection_count
+      - name: species_activity_individuals
+        agg: sum
+        expr: individual_count
+      - name: species_activity_distinct_species
+        agg: count_distinct
+        expr: species_id
+
+  - name: bioguardia_zone_diversity
+    description: >-
+      Species richness and Shannon index per zone, ISO week and method.
+    model: ref('mart_bioguardia_zone_diversity')
+    primary_entity: zone_diversity
+    defaults:
+      agg_time_dimension: week_start
+    entities:
+      - name: zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: week_start
+        type: time
+        type_params:
+          time_granularity: week
+      - name: method
+        type: categorical
+    measures:
+      - name: zone_diversity_mean_shannon_index
+        agg: average
+        expr: shannon_index
+
+  - name: bioguardia_camera_effort
+    description: >-
+      Camera-trap effort per zone and ISO week: camera-days active and images.
+    model: ref('mart_bioguardia_camera_effort')
+    primary_entity: camera_effort
+    defaults:
+      agg_time_dimension: week_start
+    entities:
+      - name: zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: week_start
+        type: time
+        type_params:
+          time_granularity: week
+    measures:
+      - name: camera_effort_camera_days_active
+        agg: sum
+        expr: camera_days_active
+      - name: camera_effort_images
+        agg: sum
+        expr: image_count
+      - name: camera_effort_blank_images
+        agg: sum
+        expr: blank_image_count
+
+  - name: bioguardia_camera_occupancy
+    description: >-
+      Naive occupancy per zone, ISO week and species: camera-days with the
+      species over camera-days active in the zone-week. The zone-week's
+      camera-days active repeat on each species row.
+    model: ref('mart_bioguardia_camera_occupancy')
+    primary_entity: camera_occupancy
+    defaults:
+      agg_time_dimension: week_start
+    entities:
+      - name: zone
+        type: foreign
+        expr: zone_id
+      - name: species
+        type: foreign
+        expr: species_id
+    dimensions:
+      - name: week_start
+        type: time
+        type_params:
+          time_granularity: week
+    measures:
+      - name: camera_occupancy_camera_days_detected
+        agg: sum
+        expr: camera_days_detected
+      - name: camera_occupancy_camera_days_active
+        agg: sum
+        expr: camera_days_active
+
+metrics:
+  - name: bioguardia_species_detections
+    label: Species detections
+    description: >-
+      Detections of identified species, summed. Group by method: an acoustic
+      detection is a recording segment and a camera-trap detection is an
+      image, so a sum over both methods mixes units. Human detections are
+      never in Gold.
+    type: simple
+    type_params:
+      measure: species_activity_detections
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday), method, species. Group by method; adds up over zones, weeks and species."
+
+  - name: bioguardia_individuals_detected
+    label: Individuals detected
+    description: >-
+      Individuals counted in the detections, summed. Group by method, as for
+      bioguardia_species_detections.
+    type: simple
+    type_params:
+      measure: species_activity_individuals
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday), method, species. Group by method; adds up over zones, weeks and species."
+
+  - name: bioguardia_species_richness
+    label: Species richness
+    description: >-
+      Number of distinct species detected in the group. Grouped by zone, week
+      and method it equals the mart_bioguardia_zone_diversity species_richness.
+    type: simple
+    type_params:
+      measure: species_activity_distinct_species
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday), method, species. A distinct count: valid at any grouping, not a sum of richness values."
+
+  - name: bioguardia_mean_weekly_shannon_index
+    label: Mean weekly Shannon index
+    description: >-
+      Average of the zone_diversity Shannon index over the rows in the group:
+      the mean of weekly per-zone-method values, not the Shannon index of the
+      pooled detections. Grouped by zone, week and method it is the mart value.
+    type: simple
+    type_params:
+      measure: zone_diversity_mean_shannon_index
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday), method. Any coarser grouping is the mean of weekly per-zone-method values."
+
+  - name: bioguardia_camera_days_active
+    label: Camera-days active
+    description: Distinct camera-and-day pairs with at least one image, summed over zones and weeks.
+    type: simple
+    type_params:
+      measure: camera_effort_camera_days_active
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday). Adds up over zones and weeks."
+
+  - name: bioguardia_camera_images
+    label: Camera-trap images
+    description: Camera-trap images landed, blank ones included.
+    type: simple
+    type_params:
+      measure: camera_effort_images
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday). Adds up over zones and weeks."
+
+  - name: bioguardia_blank_camera_images
+    label: Blank camera-trap images
+    description: Camera-trap images with no detection.
+    type: simple
+    type_params:
+      measure: camera_effort_blank_images
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday). Adds up over zones and weeks."
+
+  - name: bioguardia_blank_image_rate
+    label: Blank image rate
+    description: Blank camera-trap images over all camera-trap images in the group (0 to 1).
+    type: ratio
+    type_params:
+      numerator: bioguardia_blank_camera_images
+      denominator: bioguardia_camera_images
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday). A ratio of sums: valid at any grouping."
+
+  - name: bioguardia_occupancy_camera_days_detected
+    label: Camera-days with the species
+    description: >-
+      Camera-days on which the species was photographed. Group by species:
+      summed over species it counts a camera-day once per species seen.
+    type: simple
+    type_params:
+      measure: camera_occupancy_camera_days_detected
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday), species. Group by species."
+
+  - name: bioguardia_occupancy_camera_days_active
+    label: Camera-days active (occupancy denominator)
+    description: >-
+      The zone-week's camera-days active, repeated on each species row of the
+      occupancy mart: meaningful only grouped by species. For effort use
+      bioguardia_camera_days_active.
+    type: simple
+    type_params:
+      measure: camera_occupancy_camera_days_active
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday), species. Group by species; summed over species it repeats the zone-week value."
+
+  - name: bioguardia_naive_occupancy
+    label: Naive occupancy
+    description: >-
+      Camera-days with the species over camera-days active, in the zone-weeks
+      where the species was detected (0 to 1). Group by species. Grouped by
+      zone, week and species it is the mart's naive_occupancy.
+    type: ratio
+    type_params:
+      numerator: bioguardia_occupancy_camera_days_detected
+      denominator: bioguardia_occupancy_camera_days_active
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday), species. Group by species; pooled over zones and weeks it is a ratio of sums."

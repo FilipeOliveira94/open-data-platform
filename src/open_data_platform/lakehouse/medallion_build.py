@@ -61,6 +61,13 @@ GOLD_SILVER_SOURCE = "silver"
 # Schema of the ``gold_static`` models: no Silver parent, so no source
 # selection reaches them; they build on a full rebuild or a fresh stack.
 GOLD_STATIC_SCHEMA = "gold_shared"
+# ``gold_static`` models outside ``gold_shared``: the BioGuardia time spines
+# (ODP-140) live in ``bioguardia_shared`` so the read-only metrics user reads
+# them. ``dbt-build`` adds ``tag:gold_static`` while one is missing.
+GOLD_STATIC_TABLES = (
+    ("bioguardia_shared", "bioguardia_time_spine_day"),
+    ("bioguardia_shared", "bioguardia_time_spine_hour"),
+)
 
 _IDENTIFIER = re.compile(r"^[a-z0-9_]+$")
 _RUN_LABEL = re.compile(r"[^A-Za-z0-9._-]")
@@ -1073,16 +1080,25 @@ def dbt_silver_sources(env: Mapping[str, str]) -> frozenset[str]:
 
 
 def gold_static_missing(env: Mapping[str, str]) -> bool:
-    """True while ``gold_shared`` has no table (a fresh stack).
+    """True while ``gold_shared`` has no table (a fresh stack) or a
+    ``gold_static`` model outside it (:data:`GOLD_STATIC_TABLES`) is missing.
 
-    The query names only the schema; a Trino error fails the step before dbt
-    runs, so the Gold marks stay pending.
+    The query names only schemas and tables; a Trino error fails the step
+    before dbt runs, so the Gold marks stay pending.
     """
-    statement = (
-        "SELECT count(*) FROM iceberg.information_schema.tables "
-        f"WHERE table_schema = '{GOLD_STATIC_SCHEMA}'"
+    tables = ", ".join(f"('{s}', '{t}')" for s, t in GOLD_STATIC_TABLES)
+    schemas = ", ".join(
+        f"'{s}'"
+        for s in sorted({GOLD_STATIC_SCHEMA, *(s for s, _ in GOLD_STATIC_TABLES)})
     )
-    return trino_scalar(statement, env) == "0"
+    statement = (
+        f"SELECT count_if(table_schema = '{GOLD_STATIC_SCHEMA}') = 0 "
+        f"OR count_if((table_schema, table_name) IN ({tables})) "
+        f"< {len(GOLD_STATIC_TABLES)} "
+        "FROM iceberg.information_schema.tables "
+        f"WHERE table_schema IN ({schemas})"
+    )
+    return trino_scalar(statement, env) == "true"
 
 
 def _gold_select(
@@ -1102,7 +1118,7 @@ def _gold_select(
     if selection.select is None:
         return None
     if gold_static_missing(env):
-        print(f"dbt-build: {GOLD_STATIC_SCHEMA} has no table; adding tag:gold_static")
+        print("dbt-build: a gold_static table is missing; adding tag:gold_static")
         return (*selection.select, "tag:gold_static")
     return selection.select
 

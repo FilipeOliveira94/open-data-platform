@@ -213,14 +213,25 @@ def test_a_quality_findings_model_descends_from_every_dataset_it_reads(
     assert sorted(filtered - ancestors) == []
 
 
-def test_only_gold_shared_models_have_no_silver_parent() -> None:
+def test_only_gold_static_models_have_no_silver_parent() -> None:
+    # A model with no Silver parent is reached only by tag:gold_static: in
+    # gold_shared (folder tag), or tagged in its config and listed in
+    # GOLD_STATIC_TABLES so dbt-build notices when its table is missing.
     project = yaml.safe_load((REPO / "dbt" / "dbt_project.yml").read_text())
     shared = project["models"]["open_data_platform"]["gold_shared"]
     assert shared["+tags"] == ["gold_static"]
+    listed = {table for _, table in medallion_build.GOLD_STATIC_TABLES}
+    outside = set()
     for path in (REPO / "dbt" / "models").rglob("*.sql"):
         text = path.read_text(encoding="utf-8")
-        has_parent = "source('silver'" in text or "ref('" in text
-        assert has_parent or path.parent.name == "gold_shared", path.name
+        if "source('silver'" in text or "ref('" in text:
+            continue
+        if path.parent.name == "gold_shared":
+            continue
+        assert "tags=['gold_static']" in text, path.name
+        outside.add(path.stem)
+        assert (path.parent.name, path.stem) in medallion_build.GOLD_STATIC_TABLES
+    assert outside == listed
 
 
 def test_missing_dbt_sources_fail_instead_of_clearing_marks(tmp_path: Path) -> None:
@@ -238,12 +249,17 @@ def test_gold_static_missing_asks_trino_for_gold_shared_tables(
         return answer
 
     monkeypatch.setattr(medallion_build, "trino_scalar", scalar)
-    answer = "0"
+    answer = "true"
     assert medallion_build.gold_static_missing(ENV)
-    answer = "1"
+    answer = "false"
     assert not medallion_build.gold_static_missing(ENV)
-    assert "information_schema.tables" in statements[0]
-    assert "'gold_shared'" in statements[0]
+    statement = statements[0]
+    assert "information_schema.tables" in statement
+    assert "count_if(table_schema = 'gold_shared') = 0" in statement
+    # Each gold_static model outside gold_shared (the ODP-140 time spines).
+    for schema, table in medallion_build.GOLD_STATIC_TABLES:
+        assert f"('{schema}', '{table}')" in statement
+    assert f"< {len(medallion_build.GOLD_STATIC_TABLES)} " in statement
 
 
 # --- dbt-build step ---------------------------------------------------------

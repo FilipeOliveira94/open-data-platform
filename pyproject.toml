@@ -30,6 +30,9 @@ airflow = [
 dbt = [
     "dbt-core==1.12.6",
     "dbt-trino==1.11.0",
+    # MetricFlow CLI (`mf`) for the BioGuardia metric checks (ODP-140). It pins
+    # metricflow==0.213.0, the version dbt-core already brings in.
+    "dbt-metricflow[dbt-trino]==0.15.0",
 ]
 # BioGuardia source simulators (P11-02, P11-03): the odp-sources image only.
 # docker/sources/requirements.txt is exported from this lock with the project

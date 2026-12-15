@@ -40,6 +40,7 @@ Value: the 23 BioGuardia daily datasets reach reconciled Gold marts that `govern
 | [ODP-139](https://github.com/FilipeOliveira94/open-data-platform/issues/139) | Publish dbt manifest.json and semantic_manifest.json per Gold build | metrics-access | infrastructure | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
 | [ODP-140](https://github.com/FilipeOliveira94/open-data-platform/issues/140) | dbt semantic models and metrics for BioGuardia Gold | metrics-access | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
 | [ODP-141](https://github.com/FilipeOliveira94/open-data-platform/issues/141) | Read-only Trino user for BioGuardia Gold | metrics-access | security | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
+| [ODP-166](https://github.com/FilipeOliveira94/open-data-platform/issues/166) | BioGuardia Gold: camera occupancy publishes NaN when a zone-week has no camera-day | bioguardia-gold | fix | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
 
 ## v0.4.0 BioGuardia telemetry in Gold
 
