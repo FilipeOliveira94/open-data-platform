@@ -20,11 +20,15 @@ for name in ${names}; do
   owner="${state% *}"
   running="${state##* }"
   [[ "${owner}" == "${project}" ]] && continue
+  if [[ -z "${owner}" ]]; then
+    echo "stack-names: ${name} exists outside Compose; ask Filipe before removing it." >&2
+    exit 1
+  fi
   if [[ "${running}" == "true" ]]; then
-    echo "stack-names: ${name} runs in Compose project '${owner:-none}', not '${project}'." >&2
-    echo "Ask Filipe before stopping it: docker compose -p ${owner:-<project>} stop" >&2
+    echo "stack-names: ${name} runs in Compose project '${owner}', not '${project}'." >&2
+    echo "Ask Filipe before stopping it: docker compose -p ${owner} stop" >&2
     exit 1
   fi
   docker rm "${name}" >/dev/null
-  echo "stack-names: removed stopped ${name} of '${owner:-no project}' (volumes kept)"
+  echo "stack-names: removed stopped ${name} of '${owner}' (volumes kept)"
 done

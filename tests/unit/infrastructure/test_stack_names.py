@@ -51,11 +51,18 @@ def _run(
 def test_removes_stopped_containers_of_another_project(tmp_path: Path) -> None:
     result, removed = _run(
         tmp_path,
-        "odp-postgres other false\nodp-minio mine true\nodp-kafka  false\n",
+        "odp-postgres other false\nodp-minio mine true\nodp-kafka third false\n",
     )
     assert result.returncode == 0, result.stderr
     assert removed == ["odp-postgres", "odp-kafka"]
     assert "volumes kept" in result.stdout
+
+
+def test_keeps_a_container_made_outside_compose(tmp_path: Path) -> None:
+    result, removed = _run(tmp_path, "odp-postgres  false\n")
+    assert result.returncode == 1
+    assert "outside Compose" in result.stderr
+    assert removed == []
 
 
 def test_stops_on_a_running_container_and_names_its_project(tmp_path: Path) -> None:
