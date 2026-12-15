@@ -117,31 +117,48 @@ semantic_models:
         expr: camera_days_active
 
 metrics:
-  - name: bioguardia_species_detections
-    label: Species detections
+  # One metric per method: an acoustic detection is a recording segment and a
+  # camera-trap detection is an image, so a sum over both methods mixes units.
+  - name: bioguardia_acoustic_detections
+    label: Acoustic species detections
     description: >-
-      Detections of identified species, summed. Group by method: an acoustic
-      detection is a recording segment and a camera-trap detection is an
-      image, so a sum over both methods mixes units. Human detections are
-      never in Gold.
+      Acoustic detections of identified species (recording segments), summed.
+      Human voice detections are never in Gold.
     type: simple
     type_params:
       measure: species_activity_detections
+    filter: |
+      {{ Dimension('species_activity__method') }} = 'acoustic'
     config:
       meta:
-        grain: "Mart grain: zone, ISO week (Monday), method, species. Group by method; adds up over zones, weeks and species."
+        grain: "Mart grain: zone, ISO week (Monday), method acoustic, species. Adds up over zones, weeks and species."
 
-  - name: bioguardia_individuals_detected
-    label: Individuals detected
+  - name: bioguardia_camera_trap_detections
+    label: Camera-trap species detections
     description: >-
-      Individuals counted in the detections, summed. Group by method, as for
-      bioguardia_species_detections.
+      Camera-trap images in which an identified species was found, counted
+      once per species. Images with people are never in Gold.
+    type: simple
+    type_params:
+      measure: species_activity_detections
+    filter: |
+      {{ Dimension('species_activity__method') }} = 'camera_trap'
+    config:
+      meta:
+        grain: "Mart grain: zone, ISO week (Monday), method camera_trap, species. Adds up over zones, weeks and species."
+
+  - name: bioguardia_camera_trap_individuals
+    label: Camera-trap individuals
+    description: >-
+      Individuals counted in the camera-trap detections, summed.
     type: simple
     type_params:
       measure: species_activity_individuals
+    filter: |
+      {{ Dimension('species_activity__method') }} = 'camera_trap'
     config:
       meta:
-        grain: "Mart grain: zone, ISO week (Monday), method, species. Group by method; adds up over zones, weeks and species."
+        grain: "Mart grain: zone, ISO week (Monday), method camera_trap, species. Adds up over zones, weeks and species."
 
   - name: bioguardia_species_richness
     label: Species richness

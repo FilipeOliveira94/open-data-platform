@@ -41,7 +41,7 @@ DEFAULT_MF_BIN = "/opt/dbt-venv/bin/mf"
 DEFAULT_WORK_ROOT = "/opt/odp/work"
 MF_PROJECT = "mf-project"
 # Written by dbt in the project folder; never linked from the repository.
-_GENERATED = frozenset({"target", "logs", "dbt_packages"})
+_GENERATED = frozenset({"target", "logs", "dbt_packages", ".user.yml"})
 
 
 class DbtExecError(RuntimeError):

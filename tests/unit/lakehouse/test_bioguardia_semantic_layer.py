@@ -36,8 +36,9 @@ MODELS = DBT / "models"
 EXPECTED_METRICS = frozenset(
     {
         # mart_bioguardia_species_activity
-        "bioguardia_species_detections",
-        "bioguardia_individuals_detected",
+        "bioguardia_acoustic_detections",
+        "bioguardia_camera_trap_detections",
+        "bioguardia_camera_trap_individuals",
         "bioguardia_species_richness",
         # mart_bioguardia_zone_diversity
         "bioguardia_mean_weekly_shannon_index",
@@ -104,8 +105,6 @@ TIME_GRAINS = {
 
 # Metrics a consumer could misread; their text must say how they aggregate.
 REQUIRED_PHRASES = {
-    "bioguardia_species_detections": "Group by method",
-    "bioguardia_individuals_detected": "Group by method",
     "bioguardia_mean_weekly_shannon_index": "mean of weekly per-zone-method values",
     "bioguardia_agb_carbon_stock_mg": "latest month per zone",
     "bioguardia_soil_carbon_stock_mg": "latest month per zone",
@@ -339,6 +338,16 @@ def test_unresolved_references_are_caught(boundary: Boundary) -> None:
     problems = _problems(_layer(_semantic(), metrics), boundary)
     assert "metric m_x: measure nope is not defined" in problems
     assert "metric r: input metric gone is not defined" in problems
+
+
+def test_a_metric_type_the_check_does_not_read_is_refused(boundary: Boundary) -> None:
+    metric = _metric(
+        name="d",
+        type="derived",
+        type_params={"expr": "patrol_id * 2", "metrics": ["m_x"]},
+    )
+    problems = _problems(_layer(_semantic(), [_metric(), metric]), boundary)
+    assert "metric d: type derived is not checked here" in problems
 
 
 def test_a_mart_without_semantic_model_is_caught(boundary: Boundary) -> None:

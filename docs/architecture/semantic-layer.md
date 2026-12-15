@@ -32,11 +32,11 @@ The two dimension models carry no measure. A mart with a `zone` or `species` ent
 
 ## Metrics that need care
 
-The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` (37 metrics).
+The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` (38 metrics). Only `simple` and `ratio` metrics are used; the unit check refuses other types until it reads their expressions.
 
 | Metric | Aggregation | Read it as |
 | --- | --- | --- |
-| `bioguardia_species_detections`, `bioguardia_individuals_detected` | sum | Group by method: acoustic segments and camera images are different units |
+| `bioguardia_acoustic_detections`, `bioguardia_camera_trap_detections`, `bioguardia_camera_trap_individuals` | sum, filtered to one method | Acoustic segments and camera images are different units, so there is no detection total over both methods |
 | `bioguardia_species_richness` | distinct species | Valid at any grouping; by zone, week and method it equals the zone_diversity column |
 | `bioguardia_mean_weekly_shannon_index` | average | The mean of weekly per-zone-method values, not the index of pooled detections (Filipe, 2026-12-15) |
 | `bioguardia_naive_occupancy` and its two inputs | ratio of sums | Group by species; the denominator repeats per species row. NULL where camera-days active is 0; the mart column is NaN there until [ODP-166](https://github.com/FilipeOliveira94/open-data-platform/issues/166) |

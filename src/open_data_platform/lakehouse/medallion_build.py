@@ -1084,7 +1084,8 @@ def gold_static_missing(env: Mapping[str, str]) -> bool:
     ``gold_static`` model outside it (:data:`GOLD_STATIC_TABLES`) is missing.
 
     The query names only schemas and tables; a Trino error fails the step
-    before dbt runs, so the Gold marks stay pending.
+    before dbt runs, so the Gold marks stay pending. It returns 1 or 0, not a
+    boolean: :func:`trino_scalar` renders a JSON ``true`` as ``True``.
     """
     tables = ", ".join(f"('{s}', '{t}')" for s, t in GOLD_STATIC_TABLES)
     schemas = ", ".join(
@@ -1092,13 +1093,13 @@ def gold_static_missing(env: Mapping[str, str]) -> bool:
         for s in sorted({GOLD_STATIC_SCHEMA, *(s for s, _ in GOLD_STATIC_TABLES)})
     )
     statement = (
-        f"SELECT count_if(table_schema = '{GOLD_STATIC_SCHEMA}') = 0 "
+        f"SELECT CASE WHEN count_if(table_schema = '{GOLD_STATIC_SCHEMA}') = 0 "
         f"OR count_if((table_schema, table_name) IN ({tables})) "
-        f"< {len(GOLD_STATIC_TABLES)} "
+        f"< {len(GOLD_STATIC_TABLES)} THEN 1 ELSE 0 END "
         "FROM iceberg.information_schema.tables "
         f"WHERE table_schema IN ({schemas})"
     )
-    return trino_scalar(statement, env) == "true"
+    return trino_scalar(statement, env) == "1"
 
 
 def _gold_select(

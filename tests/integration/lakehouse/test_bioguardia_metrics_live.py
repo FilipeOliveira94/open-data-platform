@@ -26,11 +26,15 @@ import re
 import subprocess
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from open_data_platform import trino_auth
 from open_data_platform.lakehouse.medallion_build import trino_scalar
+from open_data_platform.lakehouse.semantic_layer import load_layer
+
+MODELS = Path(__file__).resolve().parents[3] / "dbt" / "models"
 
 pytestmark = pytest.mark.integration
 
@@ -70,6 +74,8 @@ class Check:
 
     ``reference`` selects the same columns in the same order: the group-by
     values, then the value. ``exact`` is false for double results.
+    ``sparse`` names why the data may hold no value for the metric; such a
+    check then only proves both sides are NULL, and says so.
     """
 
     mart: str
@@ -77,15 +83,16 @@ class Check:
     group_by: tuple[str, ...]
     reference: str
     exact: bool = True
+    sparse: str = ""
 
 
 CHECKS = (
     Check(
         "species_activity",
-        "bioguardia_species_detections",
-        ("metric_time__week", "species_activity__method"),
-        "select week_start, method, sum(detection_count) "
-        f"from {ACTIVITY} group by 1, 2",
+        "bioguardia_acoustic_detections",
+        ("metric_time__week",),
+        "select week_start, sum(detection_count) "
+        f"from {ACTIVITY} where method = 'acoustic' group by 1",
     ),
     Check(
         "zone_diversity",
@@ -192,10 +199,11 @@ EXTRA_CHECKS = (
     ),
     Check(
         "detections by taxon group",
-        "bioguardia_species_detections",
-        ("species__taxon_group", "species_activity__method"),
-        f"select s.taxon_group, a.method, sum(a.detection_count) from {ACTIVITY} as a "
-        f"left join {SPECIES} as s on a.species_id = s.species_id group by 1, 2",
+        "bioguardia_camera_trap_detections",
+        ("species__taxon_group",),
+        f"select s.taxon_group, sum(a.detection_count) from {ACTIVITY} as a "
+        f"left join {SPECIES} as s on a.species_id = s.species_id "
+        "where a.method = 'camera_trap' group by 1",
     ),
     Check(
         "carbon stock latest month per zone",
@@ -207,6 +215,186 @@ EXTRA_CHECKS = (
         exact=False,
     ),
 )
+
+
+def _latest_month_sum(column: str) -> str:
+    return (
+        f"select sum(c.{column}) from {CARBON} as c join "
+        f"(select zone_id, max(month_start) as m from {CARBON} group by 1) as l "
+        "on c.zone_id = l.zone_id and c.month_start = l.m"
+    )
+
+
+def _survival(check_day: int) -> str:
+    return (
+        "select cast(sum(surviving_seedlings) as double) "
+        f"/ nullif(sum(seedlings_checked), 0) from {SURVIVAL} "
+        f"where check_day = {check_day}"
+    )
+
+
+# Every other metric, each against its own aggregate, so no published metric
+# is left to validate-configs alone.
+COVERAGE_CHECKS = (
+    Check(
+        "camera_trap individuals",
+        "bioguardia_camera_trap_individuals",
+        ("metric_time__week",),
+        "select week_start, sum(individual_count) "
+        f"from {ACTIVITY} where method = 'camera_trap' group by 1",
+    ),
+    Check(
+        "mean weekly shannon overall",
+        "bioguardia_mean_weekly_shannon_index",
+        (),
+        f"select avg(shannon_index) from {DIVERSITY}",
+        exact=False,
+    ),
+    Check(
+        "camera-days active by week",
+        "bioguardia_camera_days_active",
+        ("metric_time__week",),
+        f"select week_start, sum(camera_days_active) from {EFFORT} group by 1",
+    ),
+    Check(
+        "blank images",
+        "bioguardia_blank_camera_images",
+        (),
+        f"select sum(blank_image_count) from {EFFORT}",
+    ),
+    Check(
+        "occupancy camera-days detected by species",
+        "bioguardia_occupancy_camera_days_detected",
+        ("species",),
+        f"select species_id, sum(camera_days_detected) from {OCCUPANCY} group by 1",
+    ),
+    Check(
+        "occupancy camera-days active by species",
+        "bioguardia_occupancy_camera_days_active",
+        ("species",),
+        f"select species_id, sum(camera_days_active) from {OCCUPANCY} group by 1",
+    ),
+    Check(
+        "patrol fixes by zone",
+        "bioguardia_patrol_fixes",
+        ("zone",),
+        f"select zone_id, sum(fix_count) from {PATROL} group by 1",
+    ),
+    Check(
+        "patrolled zone-hours by zone",
+        "bioguardia_patrolled_zone_hours",
+        ("zone",),
+        f"select zone_id, count(*) from {PATROL} group by 1",
+    ),
+    Check(
+        "export days landed by source",
+        "bioguardia_export_days_landed",
+        ("export_day__source_id",),
+        "select source_id, sum(case when drop_landed then 1 else 0 end) "
+        f"from {EXPORTS} group by 1",
+    ),
+    Check(
+        "alert area by month",
+        "bioguardia_deforestation_alert_area_ha",
+        ("metric_time__month",),
+        "select cast(date_trunc('month', detected_on) as date), sum(area_ha) "
+        f"from {ALERTS} group by 1",
+    ),
+    Check(
+        "mean days to validation by status",
+        "bioguardia_mean_days_to_validation",
+        ("alert__validation_status",),
+        f"select validation_status, avg(days_to_validation) from {ALERTS} group by 1",
+        exact=False,
+    ),
+    Check(
+        "mean days to notice",
+        "bioguardia_mean_days_to_notice",
+        (),
+        f"select avg(days_to_notice) from {ALERTS}",
+        exact=False,
+        sparse="an alert has a notice only once its incident got one, weeks later",
+    ),
+    Check(
+        "incidents by status",
+        "bioguardia_incidents",
+        ("incident__status",),
+        f"select status, count(*) from {INCIDENTS} group by 1",
+    ),
+    Check(
+        "resolved incidents by month",
+        "bioguardia_resolved_incidents",
+        ("metric_time__month",),
+        "select cast(date_trunc('month', reported_day) as date), "
+        f"sum(case when is_resolved then 1 else 0 end) from {INCIDENTS} group by 1",
+    ),
+    Check(
+        "incident area",
+        "bioguardia_incident_area_ha",
+        (),
+        f"select sum(estimated_area_ha) from {INCIDENTS}",
+    ),
+    Check(
+        "notices by status",
+        "bioguardia_infraction_notices",
+        ("enforcement_outcome__status",),
+        f"select status, sum(notices) from {NOTICES} group by 1",
+    ),
+    Check(
+        "seedlings checked by check_day",
+        "bioguardia_seedlings_checked",
+        ("planting_survival__check_day",),
+        f"select check_day, sum(seedlings_checked) from {SURVIVAL} group by 1",
+    ),
+    Check(
+        "surviving seedlings by check_day",
+        "bioguardia_surviving_seedlings",
+        ("planting_survival__check_day",),
+        f"select check_day, sum(surviving_seedlings) from {SURVIVAL} group by 1",
+    ),
+    Check(
+        "survival 30d",
+        "bioguardia_seedling_survival_30d",
+        (),
+        _survival(30),
+        exact=False,
+    ),
+    Check(
+        "survival 365d",
+        "bioguardia_seedling_survival_365d",
+        (),
+        _survival(365),
+        exact=False,
+    ),
+    Check(
+        "agb carbon stock latest month per zone",
+        "bioguardia_agb_carbon_stock_mg",
+        (),
+        _latest_month_sum("agb_carbon_stock_mg"),
+        exact=False,
+    ),
+    Check(
+        "soil carbon stock latest month per zone",
+        "bioguardia_soil_carbon_stock_mg",
+        (),
+        _latest_month_sum("soil_carbon_stock_mg"),
+        exact=False,
+    ),
+    Check(
+        "canopy surveys",
+        "bioguardia_canopy_surveys",
+        (),
+        f"select sum(surveys) from {CARBON}",
+    ),
+    Check(
+        "soil samples",
+        "bioguardia_soil_samples",
+        (),
+        f"select sum(soil_samples) from {CARBON}",
+    ),
+)
+
+ALL_CHECKS = CHECKS + EXTRA_CHECKS + COVERAGE_CHECKS
 
 TIME_COLUMNS = (
     (ACTIVITY, "week_start", "week"),
@@ -300,12 +488,16 @@ def _differences(check: Check, sql: str) -> tuple[int, int, str]:
           from mf as m full outer join ref as r on {on}
         )
         select cast(count_if(in_mf is null or in_ref is null or not same) as varchar)
-               || '|' || cast((select count(*) from ref) as varchar)
+               || '|' || cast((select count(v) from ref) as varchar)
                || '|' || coalesce(cast((select sum(v) from ref) as varchar), 'null')
         from joined
     """
     differing, rows, total = _mcp(query).split("|")
     return int(differing), int(rows), total
+
+
+def test_every_metric_has_a_value_check() -> None:
+    assert {c.metric for c in ALL_CHECKS} == set(load_layer(MODELS).metrics)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -329,19 +521,24 @@ def test_mf_validates_the_semantic_layer_against_the_warehouse() -> None:
     assert all(errors == future == "0" for errors, future in counts)
 
 
-@pytest.mark.parametrize("check", CHECKS + EXTRA_CHECKS, ids=lambda c: c.mart)
+@pytest.mark.parametrize("check", ALL_CHECKS, ids=lambda c: c.mart)
 def test_metric_matches_a_direct_aggregate_of_the_mart(check: Check) -> None:
     differing, rows, total = _differences(
         check, compiled_sql(check.metric, check.group_by)
     )
     print(
         f"\n{check.mart}: {check.metric} by {','.join(check.group_by) or 'all'}: "
-        f"{rows} groups, reference total {total}, differing {differing}"
-    )
-    assert rows > 0, (
-        f"{check.mart}: the reference is empty; the check would prove nothing"
+        f"{rows} groups with a value, reference total {total}, differing {differing}"
     )
     assert differing == 0
+    # Groups with a non-NULL value: an empty or all-NULL reference proves nothing.
+    if rows == 0 and check.sparse:
+        print(
+            f"NOT VERIFIED BY VALUE: {check.metric}: "
+            f"no value in the data ({check.sparse})"
+        )
+        return
+    assert rows > 0, f"{check.mart}: the reference has no value"
 
 
 def test_one_metric_runs_end_to_end_through_mf() -> None:
@@ -367,7 +564,10 @@ def test_time_columns_sit_on_their_grain_inside_the_spine(
         f"select count(*) from {table} where {column} < date '{SPINE_START}' "
         f"or {column} >= date_add('day', 1, date '{SPINE_END}')"
     )
+    # NULL times compare as unknown above; the column must hold values at all.
+    present = _mcp(f"select count({column}) from {table}")
     assert (misaligned, outside) == ("0", "0")
+    assert int(present) > 0
 
 
 def test_the_time_spines_are_built_and_complete() -> None:

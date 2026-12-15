@@ -39,6 +39,8 @@ from open_data_platform.lakehouse.gold_boundary import (
 )
 
 SEMANTIC_FILE = "semantic.yml"
+# Metric types whose every column reference this module reads.
+CHECKED_METRIC_TYPES = frozenset({"simple", "ratio"})
 MART_PREFIX = "mart_bioguardia_"
 # Control tables, not metric marts: ODP-101 adds its own semantic models if
 # its marts need any.
@@ -389,6 +391,10 @@ def _metric_problems(
 ) -> list[str]:
     where = f"metric {metric.name}"
     problems: list[str] = []
+    if metric.type not in CHECKED_METRIC_TYPES:
+        # A derived, cumulative or conversion metric carries an expr, a window
+        # or an offset this module does not read yet: refuse it, do not skip.
+        problems.append(f"{where}: type {metric.type or 'missing'} is not checked here")
     if not metric.description:
         problems.append(f"{where}: no description")
     if not metric.grain:
