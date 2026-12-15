@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild runtime-build up airflow-up down ps logs clean
+.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -28,8 +28,15 @@ SPARK_IVY_DIR ?= .local/spark-ivy
 # One line: a newline in this macro starts a new Make shell and drops the
 # environment sourced in the same recipe. chmod may fail on jars created by
 # uid 185; those files stay readable and must not abort `set -e`.
-define ensure_spark_ivy
+define spark_ivy_dirs
 	mkdir -p "$(SPARK_IVY_DIR)/cache" "$(SPARK_IVY_DIR)/jars" "$(SPARK_IVY_DIR)/local"; chmod -R a+rwX "$(SPARK_IVY_DIR)" || true
+endef
+
+# A cold cache (a new worktree) is warmed before the first Spark step, which
+# otherwise fails at Bronze.
+WARM_IVY = $(COMPOSE) --profile lakehouse run --rm -T spark /opt/odp/spark/warm_ivy.sh
+define ensure_spark_ivy
+	$(spark_ivy_dirs); ls "$(SPARK_IVY_DIR)"/jars/*iceberg-spark-runtime*.jar "$(SPARK_IVY_DIR)"/jars/*spark-sql-kafka*.jar >/dev/null 2>&1 || $(WARM_IVY)
 endef
 
 help: ## Show available targets
@@ -61,7 +68,10 @@ test-minio: ## MinIO write/read smoke (Compose MinIO must be healthy)
 	set +a; \
 	$(PYTEST) tests/integration/infrastructure/test_minio_smoke.py
 
-trino-auth: ## Create missing Trino secrets in ODP_TRINO_SECRETS_DIR; TRINO_AUTH_ARGS="--rotate NAME" replaces one (ODP-141)
+stack-names: ## Remove another checkout's stopped fixed-name containers (volumes kept); stop if one runs
+	@scripts/stack_names.sh
+
+trino-auth: stack-names ## Create missing Trino secrets in ODP_TRINO_SECRETS_DIR; TRINO_AUTH_ARGS="--rotate NAME" replaces one (ODP-141)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -74,9 +84,9 @@ spark-ivy-warm: trino-auth ## Download pinned Spark lakehouse jars into .local/s
 	[ -f .env.example ] && . ./.env.example; \
 	[ -f .env ] && . ./.env; \
 	set +a; \
-	$(ensure_spark_ivy); \
+	$(spark_ivy_dirs); \
 	$(COMPOSE) up -d --wait postgres minio; \
-	$(COMPOSE) --profile lakehouse run --rm -T spark /opt/odp/spark/warm_ivy.sh
+	$(WARM_IVY)
 
 live-bronze: trino-auth ## Promote new raw objects into Bronze, then Trino count checks (runtime image)
 	@set -e; \
@@ -210,14 +220,14 @@ sources-requirements: ## Export docker/sources/requirements.txt from uv.lock (pr
 sources-build: ## Build the odp-sources image (BioGuardia simulators, P11-02)
 	docker compose build bioguardia-ops-export
 
-sources-up: ## Start the BioGuardia export service (profile sources)
+sources-up: stack-names ## Start the BioGuardia export service (profile sources)
 	docker compose --profile sources up -d bioguardia-ops-export
 
 bioguardia-export: ## Publish BioGuardia drops: START=YYYY-MM-DD END=YYYY-MM-DD [WORKERS=4] [ARGS=--allow-future]
 	@test -n "$(START)" && test -n "$(END)" || (echo "START and END are required" >&2; exit 2)
 	docker compose --profile sources run --rm bioguardia-ops-export export generate --start $(START) --end $(END) --workers $(or $(WORKERS),4) $(ARGS)
 
-stream-up: ## Start Kafka, create the telemetry topics, and start the BioGuardia producer (profile streaming)
+stream-up: stack-names ## Start Kafka, create the telemetry topics, and start the BioGuardia producer (profile streaming)
 	docker compose --profile streaming up -d kafka kafka-init bioguardia-telemetry
 
 stream-stop: ## Stop the BioGuardia producer and Kafka (keeps the log volume and checkpoint)
@@ -300,7 +310,7 @@ kafka-spark-probe-trino: trino-auth ## P11-04: count the probe table through Tri
 runtime-build: ## Build the shared runtime image (Airflow + Spark + dbt)
 	$(COMPOSE) --profile lakehouse build spark
 
-up: ## Start PostgreSQL and MinIO
+up: stack-names ## Start PostgreSQL and MinIO
 	$(COMPOSE) up -d
 	$(COMPOSE) ps
 

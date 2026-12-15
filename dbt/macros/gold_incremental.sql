@@ -22,6 +22,10 @@
   scope = 'table' (a Silver rebuild or first write) replaces every period.
   The statements carry model, schema, column and dataset names, run labels
   and dates only, never a row value (AGENTS.md section 8).
+
+  dbt-trino unit tests carry no model config and no graph.nodes: a macro that
+  reads model config returns early when `not execute or not is_incremental()`,
+  and graph-derived SQL goes through a macro a test can override.
 #}
 
 {# The config of an incremental Gold model, partitioned by its period. #}

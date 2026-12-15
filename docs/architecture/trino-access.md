@@ -75,10 +75,11 @@ For example `trino.dbapi.connect(host="localhost", port=8443, user="governed-met
 
 - Unit, no stack: `test_trino_access_rules.py`, `test_trino_compose_contract.py`, `test_trino_auth_setup.py` under `tests/unit/infrastructure/`, and the `trino_scalar` and dbt tests in `tests/unit/lakehouse/test_medallion_build.py`.
 - Live: `uv run pytest -m integration tests/integration/infrastructure/test_trino_auth_live.py` (needs `make trino-auth`, Trino up and BioGuardia Gold built). It checks reads, denials with an `odp` positive control, every write and table procedure on both catalogs, refused logins and impersonation, plain HTTP, and that no secret appears in Trino's logs, `docker inspect`, process argv or `system.runtime.queries`.
+- A change to how clients authenticate greps every direct `dbt`, `trino` and `odp-trino` call (Makefile, `scripts/`, DAGs, tests), not only the shared helpers.
 
 ## Limits
 
 - Self-signed certificate; clients must trust `trino-cert.pem`. It lasts 825 days and `setup` does not check its expiry: when clients start failing TLS, run `make trino-auth TRINO_AUTH_ARGS="--rotate tls"` and recreate Trino. Generating it needs OpenSSL 3 (`-noenc`).
 - A Compose command that starts `trino`, `spark` or Airflow without a Make target (for example `docker compose run spark` on a fresh machine) stops on the missing secrets directory until `make trino-auth` has run once.
 - Whoever can read `~/.config/odp/trino/odp/` can log in as `odp` on 8443. Those files are as private as `.env`, which already holds the MinIO root credentials that read every table directly.
-- Superset (ODP-75) and JupyterLab (ODP-74) need their own users and rules when they arrive.
+- Superset (ODP-75) and JupyterLab (ODP-74) need their own users and rules when they arrive; a read-only user reads through `iceberg_readonly`, since file rules do not stop `ALTER TABLE ... EXECUTE`.

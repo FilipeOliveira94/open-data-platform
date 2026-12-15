@@ -16,7 +16,7 @@ make spark-ivy-warm   # first download (or after clearing the cache)
 make live-bronze      # subsequent runs reuse the host cache
 ```
 
-`make spark-ivy-warm` runs `/opt/odp/spark/warm_ivy.sh` (`SELECT 1` after resolving packages). Live Bronze/Silver and the probe targets create `.local/spark-ivy` before `compose run`.
+`make spark-ivy-warm` runs `/opt/odp/spark/warm_ivy.sh` (`SELECT 1` after resolving packages). Live Bronze/Silver and the probe targets create `.local/spark-ivy` before `compose run`, and warm it first when the Iceberg or Kafka jar is missing (a new worktree).
 
 ## Result (2026-11-06)
 
