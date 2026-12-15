@@ -521,7 +521,7 @@ def test_mf_validates_the_semantic_layer_against_the_warehouse() -> None:
     assert all(errors == future == "0" for errors, future in counts)
 
 
-@pytest.mark.parametrize("check", ALL_CHECKS, ids=lambda c: c.mart)
+@pytest.mark.parametrize("check", ALL_CHECKS, ids=lambda c: c.metric)
 def test_metric_matches_a_direct_aggregate_of_the_mart(check: Check) -> None:
     differing, rows, total = _differences(
         check, compiled_sql(check.metric, check.group_by)

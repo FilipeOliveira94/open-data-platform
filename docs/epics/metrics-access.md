@@ -34,7 +34,7 @@ None recorded yet.
 ## Limitations
 
 - No metrics server or query API: the tools read the published files and query Trino themselves.
-- The semantic manifest names catalog `iceberg`; `governed-metrics-mcp` reads `iceberg_readonly` and must map the catalog when it compiles a metric (ODP-140). MetricFlow cannot stop a reader from summing a metric over a dimension its description says to group by (method, species, check_day).
+- The semantic manifest names catalog `iceberg`; `governed-metrics-mcp` reads `iceberg_readonly` and must map the catalog when it compiles a metric (ODP-140). MetricFlow cannot stop a reader from summing a metric over a dimension its description says to group by (method, species, check_day, and species for the occupancy camera-day counts).
 - The manifest sanitizer removes known value-bearing parts and the secret scan skips values under 8 characters ([limits](../architecture/dbt-artifacts.md#what-is-removed-before-publishing)). Readers of `odp-dbt-artifacts` use the MinIO credentials of `.env`; there is no read-only MinIO user yet.
 - The Trino certificate is self-signed (clients trust `trino-cert.pem`), and whoever can read `~/.config/odp/trino/odp/` can log in as `odp`; those files are as private as `.env`. Superset and JupyterLab need their own Trino users later (ODP-141).
 
