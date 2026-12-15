@@ -24,7 +24,7 @@ For each task:
 1. Inspect the existing codebase and current project documentation.
 2. Read the GitHub issue (scope and acceptance), its epic doc in `docs/epics/`, `PROJECT_STATUS.md`, `ROADMAP.md` and relevant ADRs.
 3. Check the issue's milestone and dependencies. Identify dependencies, assumptions, risks and acceptance criteria.
-4. Check the issue's Size and Risk (see "Size and risk" below) and plan it. Sm + Lo: implement directly. Anything else: present the plan in the thread and stop until Filipe approves it.
+4. Check the issue's Size and Risk (see "Size and risk" below) and plan it. Hi risk or Lg size: present the plan in the thread and stop until Filipe approves it. Anything else: implement after planning. The plan cites the milestone's decisions in the epic doc and asks Filipe only what they and the issue leave open.
 5. Implement the smallest coherent increment. When extracting repeated logic or choosing module boundaries (ingestion sources, Spark jobs, statement builders), use the `module-boundaries` skill; the principles in §4 take precedence.
 6. Run relevant tests, linting and validation commands.
 7. Inspect the results and fix regressions caused by the changes.
@@ -37,9 +37,8 @@ For each task:
 
 - Every issue carries a Size (Sm, Md, Lg) and a Risk (Lo, Med, Hi) on the scale in `~/.agents/claude/workflow.md`, as `risk:` and `size:` labels and in the roadmap's "Expected/Seen Risk" and "Expected/Seen Size" columns; until an issue has one, Claude rates it in the plan.
 - The roadmap changes at milestone start and end ("Roadmap and ratings" in `~/.agents/claude/frameworks/epics.md`). Other issue PRs leave `ROADMAP.md` alone, except a new issue's row and a row whose scope Filipe changed; their ratings go to the ledger through `change-ledger finish`.
-- **Sm + Lo:** Claude plans and implements straight through to the PR (§13).
-- **Anything else:** Claude plans and STOPS: it runs `po-reviewer` on the plan, presents the plan with its verdict in the thread and waits for Filipe's approval before touching code. Approval arrives in the same thread, sometimes with adjustments.
-- **Hi risk or Lg size:** the thread runs at Opus high effort, set when it starts; Claude never switches its model or effort by itself; a switch happens only when Filipe decides it. A Hi-risk plan names what could go silently wrong and the tests written first; an Lg plan says whether to split the issue.
+- **Lo or Med risk at Sm or Md size:** Claude plans and implements straight through to the PR (§13), keeping the review gates ("Plan stops" in "Agent workflow" below).
+- **Hi risk or Lg size:** Claude plans and STOPS: it runs `po-reviewer` on the plan, presents the plan with its verdict in the thread and waits for Filipe's approval before touching code. Approval arrives in the same thread, sometimes with adjustments. The thread runs at Opus high effort, set when it starts; Claude never switches its model or effort by itself; a switch happens only when Filipe decides it. A Hi-risk plan names what could go silently wrong and the tests written first; an Lg plan proposes a split ("Size cap" in "Agent workflow" below).
 - Claude may raise a rating while planning and says why; it never lowers one without Filipe.
 
 ### Agent workflow
@@ -51,12 +50,16 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Framework:** epics
 - **ID prefix:** ODP
 - **Hi areas:** table-data, cdc-semantics, personal-data, secrets, published-numbers, source-license, agent-ci
-- **Hi risk here:** `table-data`: a write, merge, delete, expiry or backfill that can silently lose or corrupt table data. `cdc-semantics`: CDC duplicates, deletes, ordering or replay. `personal-data`: data about a person (synthetic or not) reaching Gold, logs, SQL text, artifacts or the site. `secrets`: a secret reaching argv, logs, query text or the repository (§8). `published-numbers`: anything that changes a number on the site or in a Gold mart. `source-license`: redistributing a dataset outside its license (ADR-0018). `agent-ci`: CI, the PR-text check, agent files or review gates that could stop checking silently.
+- **Hi risk here (Filipe, 2026-12-15):** a change is Hi when it alters a shared mechanism, not when it only uses one. `table-data`: a change to the shared machinery that writes, merges, deletes, expires or backfills table data (the incremental MERGE and refresh, Bronze promotion, quarantine staging, work and snapshot expiry) in a way that can silently lose or corrupt rows; a new table, model or mart built on that machinery is not. `cdc-semantics`: CDC duplicates, deletes, ordering or replay. `personal-data`: real personal data anywhere; synthetic personal data reaching the site, logs, SQL text or artifacts. `secrets`: a secret reaching argv, logs, query text or the repository (§8). `published-numbers`: a change to a number shown on the report site, including the mart, model or query that computes it. `source-license`: redistributing a dataset outside its license (ADR-0018). `agent-ci`: CI, the PR-text check, agent files or review gates that could stop checking silently. New data, marts, models or metrics that the site does not show are Med at most. Ratings given before 2026-12-15 stay as they are; this does not lower them.
+- **Plan stops:** Hi risk or Lg size; Filipe, 2026-12-15. Sm and Md work at Lo or Med risk goes straight to the PR and keeps its other review gates (`code-reviewer`, then `po-reviewer` on the finished branch above Sm + Lo).
+- **Decision questions (Filipe, 2026-12-15):** settled once per milestone, at milestone start, and recorded with their date in the epic doc's "Decisions" (`docs/epics/<slug>.md`). An issue plan cites those decisions and asks Filipe only what the epic doc and the issue leave open.
+- **Size cap (Filipe, 2026-12-15):** a plan that comes out Lg proposes a split into Sm or Md sub-issues, filed per the framework (`change-ledger issues --new`), before any implementation. Only an issue that cannot be split stays Lg, and its plan says why.
+- **One lane (Filipe, 2026-12-15):** one dev thread at a time runs the Docker Compose stack, each PR from an up-to-date `main`. A second thread runs only work that needs no stack (unit tests, `make lint`, the site build, docs). This holds until the stack has per-worktree container names and host ports ([ODP-168](https://github.com/FilipeOliveira94/open-data-platform/issues/168)).
 - **Extra reviewers:** none
 - **Skip review:** none
 - **Model exceptions:** none
 - **CI docs list:** default. The `docs-checks` job still runs on every PR: unit tests marked `docs` read Markdown, so a docs-only PR can break them (ODP-109). A new test that reads Markdown carries `pytest.mark.docs`; `tests/unit/infrastructure/test_ci_docs_skip.py` fails otherwise.
-- **Shared resources:** the Docker Compose stack. Its containers have fixed names (`odp-postgres`, `odp-minio`, `odp-kafka`) and fixed host ports from `.env` (PostgreSQL 5432, MinIO 9000/9001, Trino 8443 (HTTPS), Airflow 8081, Kafka 9094), so only one checkout runs it at a time; a second `docker compose up` fails on the names. Its volumes (warehouse bucket, PostgreSQL, Airflow logs, Kafka) are named after the Compose project, which defaults to the checkout folder, so a worktree that starts the stack gets empty volumes of its own and never touches another checkout's data. Unit tests, `make lint` and the site build need no stack and run in any number of worktrees. Before a live check in a worktree, stop any stack another thread started (ask Filipe if one is running) and seed the worktree's own volumes.
+- **Shared resources:** the Docker Compose stack. Its containers have fixed names (`odp-postgres`, `odp-minio`, `odp-kafka`) and fixed host ports from `.env` (PostgreSQL 5432, MinIO 9000/9001, Trino 8443 (HTTPS), Airflow 8081, Kafka 9094), so only one checkout runs it at a time; a second `docker compose up` fails on the names. That is why work runs in one lane (the "One lane" line above) until ODP-168. Its volumes (warehouse bucket, PostgreSQL, Airflow logs, Kafka) are named after the Compose project, which defaults to the checkout folder, so a worktree that starts the stack gets empty volumes of its own and never touches another checkout's data. Unit tests, `make lint` and the site build need no stack and run in any number of worktrees. Only the lane's thread starts the stack; before its live check, it stops any stack a previous thread left running (ask Filipe if one is running) and seeds the worktree's own volumes.
 
 Do not mark a task complete unless its acceptance criteria have been verified.
 
@@ -185,7 +188,7 @@ Roles (flow in force since 2026-11-24):
 
 - **Filipe** picks the issue, approves plans, reviews the PR, merges it (GitHub deletes the merged branch automatically), and makes final decisions. He confirms any switch to Fable.
 - **Claude in T3 Code** (Claude Opus 5.5) implements each issue: rating, plan, implement, run checks, tests and the review gates, commit. The agent never merges.
-- **Review subagents** (Sonnet 5.5): `po-reviewer` checks the plan and finished branch of every issue rated above Sm + Lo against the acceptance criteria; `code-reviewer` checks the branch for bugs, security issues and regressions. They report; they never edit, merge or push.
+- **Review subagents** (Sonnet 5.5): `po-reviewer` checks the plan of every issue rated Hi risk or Lg size, and the finished branch of every issue rated above Sm + Lo, against the acceptance criteria; `code-reviewer` checks the branch for bugs, security issues and regressions. They report; they never edit, merge or push.
 
 No agent merges, deletes a branch or pushes `main`.
 
