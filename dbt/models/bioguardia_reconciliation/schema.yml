@@ -1,0 +1,214 @@
+version: 2
+
+# Reconciliation R1 of the BioGuardia daily exports (ODP-101): docs/
+# architecture/gold-layer.md#bioguardia-reconciliation-odp-101. The three
+# R1 tables are incremental (strategy upsert_changed); the findings are a
+# full table. Keys and counts only: the Gold boundary tests run on each.
+
+models:
+- name: mart_bioguardia_export_control
+  description: >-
+    R1 step 1: every table entry of every landed drop (Bronze manifests, v1
+    and v2) against Bronze. One row per execution, table and measure: rows,
+    and each control total of the manifest (sum_<column>), exact decimals
+    summed as the generator sums them. matches is true only when both sides
+    exist and are equal (no tolerance).
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          source_id: varchar
+          execution_id: varchar
+          export_date: date
+          export_version: bigint
+          table_name: varchar
+          measure: varchar
+          manifest_value: decimal
+          bronze_value: decimal
+          matches: boolean
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - source_id
+        - execution_id
+        - table_name
+        - measure
+  columns:
+  - name: source_id
+    data_tests:
+    - not_null
+    - accepted_values:
+        arguments:
+          values:
+          - bioguardia_ops
+          - bioguardia_finance
+  - name: execution_id
+    data_tests:
+    - not_null
+  - name: export_date
+    data_tests:
+    - not_null
+  - name: export_version
+    data_tests:
+    - not_null
+  - name: table_name
+    data_tests:
+    - not_null
+  - name: measure
+    data_tests:
+    - not_null
+  - name: matches
+    data_tests:
+    - not_null
+
+- name: fct_bioguardia_export_duplicate_keys
+  description: >-
+    R1: each key with more than one Bronze record in one execution, and how
+    many records it has. business_key is the key as JSON, or the Bronze
+    file and row of its first record when the key is a person or track key
+    (patrols, track points, staff, citizen reporters, deleted records).
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          source_id: varchar
+          execution_id: varchar
+          export_date: date
+          export_version: bigint
+          table_name: varchar
+          business_key: varchar
+          records: bigint
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - source_id
+        - execution_id
+        - table_name
+        - business_key
+  columns:
+  - name: source_id
+    data_tests:
+    - not_null
+  - name: execution_id
+    data_tests:
+    - not_null
+  - name: table_name
+    data_tests:
+    - not_null
+  - name: business_key
+    data_tests:
+    - not_null
+    - gold_boundary_keys
+  - name: records
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 2
+
+- name: mart_bioguardia_export_lineage
+  description: >-
+    R1 step 2: Silver against Bronze, one row per execution and table of the
+    Bronze manifests. silver_rows came from this execution; each *_rows
+    column counts the Bronze rows one Silver rule explains; unexplained_rows
+    is the remainder and is 0 unless a row was lost or added (a finding).
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          source_id: varchar
+          execution_id: varchar
+          export_date: date
+          export_version: bigint
+          table_name: varchar
+          change_type: varchar
+          in_force: boolean
+          bronze_rows: bigint
+          silver_rows: bigint
+          superseded_by_version_rows: bigint
+          duplicate_key_rows: bigint
+          null_key_rows: bigint
+          superseded_by_newer_row_rows: bigint
+          deleted_rows: bigint
+          not_latest_snapshot_rows: bigint
+          unexplained_rows: bigint
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - source_id
+        - execution_id
+        - table_name
+  columns:
+  - name: source_id
+    data_tests:
+    - not_null
+  - name: execution_id
+    data_tests:
+    - not_null
+  - name: table_name
+    data_tests:
+    - not_null
+  - name: change_type
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - snapshot
+          - change
+          - append
+  - name: bronze_rows
+    data_tests:
+    - not_null
+
+- name: fct_bioguardia_reconciliation_findings
+  description: >-
+    Reconciliation findings, keys and counts only, never an amount or a row
+    value. R1: manifest_mismatch (a measure of an execution and table),
+    duplicate_key (a key or a Bronze file and row, with its record count),
+    unexplained_difference (Bronze rows no Silver rule explains; may be
+    negative). A drop rejected at landing is the export_date_missing finding
+    of fct_bioguardia_shared_quality_findings.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          check_name: varchar
+          finding_id: varchar
+          reason: varchar
+          source_dataset: varchar
+          export_date: date
+          export_version: bigint
+          business_key: varchar
+          field: varchar
+          records: bigint
+          detail: varchar
+  - gold_boundary
+  columns:
+  - name: finding_id
+    data_tests:
+    - not_null
+    - unique
+  - name: check_name
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - r1_export_totals
+  - name: reason
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - manifest_mismatch
+          - duplicate_key
+          - unexplained_difference
+  - name: business_key
+    data_tests:
+    - not_null
+    - gold_boundary_keys

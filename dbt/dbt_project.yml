@@ -48,6 +48,37 @@ vars:
       - "(^|_)citizen_id$"
       - "(^|_)document$"
       - "(^|_)cpf$"
+  # BioGuardia export tables for reconciliation R1 (ODP-101): change type
+  # (`snapshot`, `change`, `append`), key columns, control-total columns with
+  # their decimal scale, `record_key` when a key column is a person or track
+  # key that Gold never shows (findings then name the Bronze file and row),
+  # and `windowed` when Silver's _event_day comes from the manifest's
+  # time_range column. tests/unit/lakehouse/test_bioguardia_reconciliation.py
+  # checks this list against the contracts, the generator and Silver.
+  bioguardia_export_tables:
+    - {source: bioguardia_ops, table: reserves, change: snapshot, key: [reserve_id], totals: {area_ha: 2}}
+    - {source: bioguardia_ops, table: zones, change: snapshot, key: [zone_id], totals: {area_ha: 2}}
+    - {source: bioguardia_ops, table: staff, change: snapshot, key: [staff_id], totals: {}, record_key: true}
+    - {source: bioguardia_ops, table: devices, change: snapshot, key: [device_id], totals: {calibration_offset: 4}}
+    - {source: bioguardia_ops, table: species, change: snapshot, key: [species_id], totals: {}}
+    - {source: bioguardia_ops, table: citizen_reporters, change: snapshot, key: [citizen_id], totals: {}, record_key: true}
+    - {source: bioguardia_ops, table: patrol_track_points, change: append, key: [patrol_id, seq], totals: {speed_kmh: 1}, record_key: true, windowed: true}
+    - {source: bioguardia_ops, table: patrols, change: change, key: [patrol_id], totals: {distance_km: 2}, record_key: true}
+    - {source: bioguardia_ops, table: incidents, change: change, key: [incident_id], totals: {estimated_area_ha: 2}}
+    - {source: bioguardia_ops, table: citizen_reports, change: change, key: [report_id], totals: {}}
+    - {source: bioguardia_ops, table: infraction_notices, change: change, key: [notice_id], totals: {fine_amount_brl: 2}}
+    - {source: bioguardia_ops, table: acoustic_recordings, change: append, key: [recording_id], totals: {file_bytes: 0}, windowed: true}
+    - {source: bioguardia_ops, table: acoustic_detections, change: append, key: [detection_id], totals: {confidence: 3}, windowed: true}
+    - {source: bioguardia_ops, table: camera_trap_images, change: append, key: [image_id], totals: {file_bytes: 0}, windowed: true}
+    - {source: bioguardia_ops, table: fire_hotspots, change: append, key: [hotspot_id], totals: {frp_mw: 2}, windowed: true}
+    - {source: bioguardia_ops, table: deforestation_alerts, change: change, key: [alert_id], totals: {area_ha: 2}}
+    - {source: bioguardia_ops, table: planting_lots, change: change, key: [lot_id], totals: {seedlings_count: 0, area_ha: 2}}
+    - {source: bioguardia_ops, table: soil_lab_results, change: change, key: [sample_id, result_version], totals: {}}
+    - {source: bioguardia_ops, table: canopy_surveys, change: append, key: [survey_id], totals: {agb_mg_ha: 2}}
+    - {source: bioguardia_ops, table: device_daily_counters, change: append, key: [device_id, utc_date], totals: {readings_generated: 0, health_generated: 0, alerts_generated: 0, messages_dropped: 0}}
+    - {source: bioguardia_ops, table: erasure_requests, change: append, key: [request_id], totals: {}}
+    - {source: bioguardia_ops, table: deleted_records, change: append, key: [table_name, record_id], totals: {}, record_key: true}
+    - {source: bioguardia_finance, table: fine_payments, change: append, key: [payment_id], totals: {amount_brl: 2}}
 
 models:
   open_data_platform:
@@ -87,6 +118,8 @@ models:
       +schema: bioguardia_operations
     bioguardia_restoration:
       +schema: bioguardia_restoration
+    bioguardia_reconciliation:
+      +schema: bioguardia_reconciliation
 
 # `make dbt-build` and `make live-gold` pass `--exclude tag:reconciliation`.
 # Run the suite with `make dbt-test-reconciliation`. A plain `dbt build` still includes it.
@@ -119,3 +152,7 @@ tests:
         +tags: ["reconciliation", "bioguardia_operations"]
       bioguardia_restoration:
         +tags: ["reconciliation", "bioguardia_restoration"]
+      bioguardia_reconciliation:
+        +tags: ["reconciliation", "bioguardia_reconciliation"]
+      reconciliation_internal:
+        +tags: ["reconciliation", "bioguardia_reconciliation"]

@@ -31,9 +31,10 @@ Silver remains the **Spark** writer. Gold only reads `iceberg.silver.*`.
 | `bioguardia_biodiversity` | Species activity, zone diversity, camera effort and occupancy, quality findings (ODP-103) |
 | `bioguardia_operations` | Patrol coverage, quality findings (ODP-103); deforestation alert response time (ODP-138); incident lifecycle, enforcement outcomes (ODP-157) |
 | `bioguardia_restoration` | Planting survival, carbon stock, quality findings (ODP-157) |
+| `bioguardia_reconciliation` | Export control totals, duplicate keys, Bronze-to-Silver row lineage and the reconciliation findings (ODP-101 R1) |
 | `gold_audit` | `gold_pending_changes` and `gold_applied_changes`, the bookkeeping of incremental Gold (ODP-103) |
 
-Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)). Dimensions are type 1. SCD Type 2 is P4-08 only.
+Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)), and three BioGuardia reconciliation tables, which are incremental by export execution ([below](#bioguardia-reconciliation-odp-101)). Dimensions are type 1. SCD Type 2 is P4-08 only.
 
 ## Incremental Gold by changed period (ODP-103)
 
@@ -67,6 +68,23 @@ Quarantined rows follow the other sources: `quarantine_flag` keeps them in Silve
 Reconciliation: every Gold model has a test under `dbt/tests/reconciliation/<schema>/` (tag `reconciliation`). The device-based marts reconcile zone-free totals against Silver (detections, individuals, images, camera-days), patrol coverage reconciles fixes and patrol-hours, export days reconcile against both manifests, planting survival reconciles lots, seedlings and exact surviving seedlings per check, carbon stock reconciles surveys and latest soil samples, incidents reconcile one row per Silver incident, enforcement reconciles notices and the exact BRL total, and `gold_pending_changes` checks that no changed day of a driver is left unapplied after a build.
 
 One ephemeral helper (`int_order_primary_payment`) supports marketplace marts and is not a Gold table.
+
+## BioGuardia reconciliation (ODP-101)
+
+R1 checks every BioGuardia export drop (both sources, 23 tables) from its manifest through Bronze to Silver, in `bioguardia_reconciliation`. The tables, their Silver rule (`snapshot`, `change` or `append`), keys and control-total columns with their scale are one dbt var, `bioguardia_export_tables` in `dbt/dbt_project.yml`; `tests/unit/lakehouse/test_bioguardia_reconciliation.py` compares it with the generator's catalogs, the contracts and the Silver policies.
+
+| Model | Grain | What it holds |
+| --- | --- | --- |
+| `mart_bioguardia_export_control` | source, execution, table, measure | Each manifest control total (`rows` and every `sum_<column>`) next to the same total over the Bronze text, parsed as the generator parses the plain decimals it writes (extra fraction digits truncated, empty or other text skipped; shapes it never writes, such as `+5`, are skipped too and show as a mismatch), as `decimal(38,4)`; `matches` is exact equality |
+| `fct_bioguardia_export_duplicate_keys` | source, execution, table, key | Each key delivered more than once inside one execution, with its record count. A table whose key is a person or track id (staff, citizen reporters, patrols, track points, deleted records) is keyed by the Bronze object and row index of its first record instead |
+| `mart_bioguardia_export_lineage` | source, execution, table | Bronze rows, Silver rows, and the Silver rule that explains every other row: `superseded_by_version`, `duplicate_key`, `null_key`, `superseded_by_newer_row`, `deleted` (a tombstone), `not_latest_snapshot`; `unexplained_rows` is what is left, and the reconciliation test requires 0 |
+| `fct_bioguardia_reconciliation_findings` | finding | `check_name` `r1_export_totals`: a control mismatch, a duplicate key or an unexplained difference, keyed as above |
+
+- Incremental by execution, with the custom strategy `upsert_changed`: one `MERGE` that inserts new keys and updates rows whose values changed, never deletes. The pending executions are read at compile time (`bioguardia_pending_executions`) and inlined as literal lists, so Trino reads only their Bronze partitions. The control table computes each Bronze execution it has no row for. The duplicate keys and the lineage take their candidates from the control table, built first in the same build, so a drop that reaches Bronze during a build waits for the next build in both; the duplicate keys use the lineage table as their tracker, as an execution without duplicates leaves no row. So build the two together (the default build and ODP-147's selection do): the lineage built alone would mark new executions done before the duplicate keys saw them. Duplicate keys are found in two steps, a 64-bit hash of execution, table and key for the candidates and then the exact key text, because a full refresh over 31M Bronze rows ran out of Trino memory grouping by the key text.
+- The lineage of change and snapshot tables is recomputed for every execution on each build, because a later drop can supersede, delete or replace an earlier row; append tables count only the pending executions (every execution of a date with a new manifest entry, so a version 2 recomputes its version 1). An append row is written once: if Silver were rebuilt or lagged Bronze when the row was computed, it would keep a non-zero `unexplained_rows` until `dbt build --full-refresh --select path:models/bioguardia_reconciliation`. In the medallion run the Gold build starts after the whole Silver step, so Silver does not lag there. A version 2 moves all of version 1 to `superseded_by_version`; corrections are counted there, not listed per key (Filipe, 2026-12-13).
+- Two ephemeral views under `dbt/models/reconciliation_internal/` hold the raw Bronze and Silver records (keys, lineage columns, raw measure text). They sit outside the `bioguardia_*` folders, so the boundary test does not apply to them: no Gold table holds their columns. The Bronze view declares the Silver export manifests as `depends_on`, so ODP-147's selection builds R1 whenever a drop reaches Silver.
+- Personal data: the duplicate-key and findings `business_key` hold a JSON key or a Bronze row address, checked by `gold_boundary_keys`. Measures are counts and sums.
+- Evidence: `scripts/odp_101_reconciliation_check.sh` lands the generated drops round by round and compares the findings with the generator's planted lists (`scripts/odp_101_planted_compare.py`, which reads `odp-evaluation`; the pipeline never does). Results are in the [epic report](../epics/bioguardia-gold.md#reports).
 
 ## Quarantine staging
 
