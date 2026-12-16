@@ -35,4 +35,4 @@ On 2026-12-04 a rebuild from empty volumes loaded 1,565,634 Bronze rows, built 5
 - **Scheduled batch.** Airflow runs a daily extract and a weekly re-extract of late commits, refreshes the API sources, and starts the lakehouse refresh from a raw Asset. A failed layer check blocks the next layer.
 - **CI on every change.** GitHub Actions runs Ruff, the Markdown table check and the unit tests, with no cloud credentials.
 
-Streaming CDC into its own stream tables was delivered in v0.2.0; no Gold mart reads them yet. BioGuardia batch Gold is planned for v0.3.0 and the telemetry stream for v0.4.0; observability, lineage and the resource footprint are planned without a milestone (ODP-54 to ODP-59). The notebooks, dashboards and the figures on this site are planned (ODP-73 to ODP-78).
+Streaming CDC into its own stream tables was delivered in v0.2.0; no Gold mart reads them yet. BioGuardia batch Gold was delivered in v0.3.0, and the telemetry stream is planned for v0.4.0; observability, lineage and the resource footprint are planned without a milestone (ODP-54 to ODP-59). The notebooks, dashboards and the figures on this site are planned (ODP-73 to ODP-78).
