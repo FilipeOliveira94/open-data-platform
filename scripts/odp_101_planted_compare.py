@@ -21,12 +21,15 @@ R3 (fines), from the finance lists' payment_cases:
   partial case a partial finding; every overpaid case, and every duplicate
   case with both payments landed, an overpaid finding (or partial or
   in_transit while the notice is appealed or paid with a reduction still to
-  land, counted); a paid_then_cancelled case on a cancelled notice is
+  land, counted), old notices included, since a payment missing from before
+  the first drop can only lower the net; a paid_then_cancelled case on a
+  cancelled notice whose incident is in the window is
   paid_after_cancellation until its refund lands, then no finding;
 - every r3_fines finding is explained by a planted case, a planted notice
-  defect on the notice's current Silver row, a notice whose incident date
-  precedes the first landed drop (its history is not in Silver), or the
-  in-transit rule (its status day's finance drop has not landed).
+  defect on the notice's current Silver row, the in-transit rule (its status
+  day's finance drop has not landed), or, for partial and
+  refund_without_payment only, a notice whose incident date precedes the
+  first landed drop (an earlier payment is not in Silver).
 Exit 1 when one fails.
 """
 
@@ -289,7 +292,10 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
         status, execution, _ = notices[notice]
         return notice_defects.get((notice, execution), set())
 
-    # Planted -> findings: each defect case of a notice in scope.
+    # Planted -> findings. A missing earlier payment can only lower a
+    # notice's net, so partial and overpaid cases are checked on every notice
+    # in Silver, old ones included; paid_then_cancelled needs the whole
+    # history (its payment may precede the first drop).
     tally: Counter = Counter()
     missed: Counter = Counter()
     for payment, (notice, case) in cases.items():
@@ -303,11 +309,7 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
             else:
                 missed["unmatched"] += 1
             continue
-        if (
-            notice not in notices
-            or before_window(notice)
-            or defect_on_current_row(notice)
-        ):
+        if notice not in notices or defect_on_current_row(notice):
             continue
         status, _, _ = notices[notice]
         reason = found.get(notice)
@@ -326,7 +328,11 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
                 tally[f"{case}: reduction still to land"] += 1
             else:
                 missed[case] += 1
-        elif case == "paid_then_cancelled" and status == "cancelled":
+        elif (
+            case == "paid_then_cancelled"
+            and status == "cancelled"
+            and not before_window(notice)
+        ):
             want = None if cases_here["refund"] else "paid_after_cancellation"
             if reason == want:
                 tally[f"paid_then_cancelled: {want or 'refunded, no finding'}"] += 1
@@ -346,11 +352,12 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
             else:
                 unexplained[reason] += 1
             continue
+        if key not in notices:  # a notice finding names a notice Silver lacks
+            unexplained[reason] += 1
+            continue
         status, _, day = notices[key]
         here = by_notice.get(key, Counter())
-        if before_window(key):
-            explained[f"{reason}: notice before the first drop"] += 1
-        elif defect_on_current_row(key):
+        if defect_on_current_row(key):
             explained[f"{reason}: planted notice defect"] += 1
         elif reason == "in_transit" and status == "paid" and day not in landed:
             explained["in_transit: status day not landed"] += 1
@@ -385,6 +392,10 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
             and not here["paid_then_cancelled"]
         ):
             explained["refund_without_payment: its payment is not in Silver"] += 1
+        elif reason in ("partial", "refund_without_payment") and before_window(key):
+            # Only a payment before the first drop is missing: it can lower
+            # the net (partial, refund above payments), never raise it.
+            explained[f"{reason}: payments before the first drop"] += 1
         else:
             unexplained[reason] += 1
     print(

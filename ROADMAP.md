@@ -20,28 +20,6 @@ Attributes only. Scope and acceptance live in each GitHub issue; order lives in 
 | bioguardia-gold | [ODP-124](https://github.com/FilipeOliveira94/open-data-platform/issues/124) | [docs/epics/bioguardia-gold.md](docs/epics/bioguardia-gold.md) |
 | metrics-access | [ODP-137](https://github.com/FilipeOliveira94/open-data-platform/issues/137) | [docs/epics/metrics-access.md](docs/epics/metrics-access.md) |
 
-## v0.3.0 BioGuardia batch Gold
-
-Value: the 23 BioGuardia daily datasets reach reconciled Gold marts that `governed-metrics-mcp` reads through dbt semantic models, published build manifests and a read-only Trino user (Stage 1).
-
-| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| [ODP-94](https://github.com/FilipeOliveira94/open-data-platform/issues/94) | Contracts and landing ingestion of the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
-| [ODP-146](https://github.com/FilipeOliveira94/open-data-platform/issues/146) | Devices contract version 2 for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Med/- | Sm/- | Planned |
-| [ODP-95](https://github.com/FilipeOliveira94/open-data-platform/issues/95) | Bronze for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
-| [ODP-133](https://github.com/FilipeOliveira94/open-data-platform/issues/133) | Incremental MERGE for incremental_window Silver | lakehouse | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
-| [ODP-148](https://github.com/FilipeOliveira94/open-data-platform/issues/148) | Incremental quarantine staging | data-quality | optimization | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
-| [ODP-149](https://github.com/FilipeOliveira94/open-data-platform/issues/149) | Silver for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
-| [ODP-147](https://github.com/FilipeOliveira94/open-data-platform/issues/147) | Gold refresh per source | lakehouse | optimization | v0.3.0 BioGuardia batch Gold | Med/- | Md/- | Planned |
-| [ODP-101](https://github.com/FilipeOliveira94/open-data-platform/issues/101) | Reconciliation: export totals (R1) and fines (R3) | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
-| [ODP-103](https://github.com/FilipeOliveira94/open-data-platform/issues/103) | Gold: biodiversity and patrol coverage | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Lg/- | Planned |
-| [ODP-157](https://github.com/FilipeOliveira94/open-data-platform/issues/157) | Gold: restoration and incidents | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
-| [ODP-138](https://github.com/FilipeOliveira94/open-data-platform/issues/138) | Gold: deforestation alert response time | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
-| [ODP-139](https://github.com/FilipeOliveira94/open-data-platform/issues/139) | Publish dbt manifest.json and semantic_manifest.json per Gold build | metrics-access | infrastructure | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
-| [ODP-140](https://github.com/FilipeOliveira94/open-data-platform/issues/140) | dbt semantic models and metrics for BioGuardia Gold | metrics-access | planned | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
-| [ODP-141](https://github.com/FilipeOliveira94/open-data-platform/issues/141) | Read-only Trino user for BioGuardia Gold | metrics-access | security | v0.3.0 BioGuardia batch Gold | Hi/- | Md/- | Planned |
-| [ODP-166](https://github.com/FilipeOliveira94/open-data-platform/issues/166) | BioGuardia Gold: camera occupancy publishes NaN when a zone-week has no camera-day | bioguardia-gold | fix | v0.3.0 BioGuardia batch Gold | Hi/- | Sm/- | Planned |
-
 ## v0.4.0 BioGuardia telemetry in Gold
 
 Value: the 1M-events-an-hour telemetry stream reaches Silver, SCD Type 2 calibration and reconciled Gold for wildfire and watershed (Stage 2).
@@ -158,6 +136,28 @@ Unscheduled work, no milestone, by type.
 ## Delivered
 
 One table per closed milestone, newest first.
+
+### v0.3.0 BioGuardia batch Gold
+
+Value: the 23 BioGuardia daily datasets reach reconciled Gold marts that `governed-metrics-mcp` reads through dbt semantic models, published build manifests and a read-only Trino user (Stage 1). Its last issue, ODP-101, closes with its R3 PR.
+
+| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-94](https://github.com/FilipeOliveira94/open-data-platform/issues/94) | Contracts and landing ingestion of the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/Hi | Lg/Lg | Delivered |
+| [ODP-146](https://github.com/FilipeOliveira94/open-data-platform/issues/146) | Devices contract version 2 for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Med/Med | Sm/Sm | Delivered |
+| [ODP-95](https://github.com/FilipeOliveira94/open-data-platform/issues/95) | Bronze for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-133](https://github.com/FilipeOliveira94/open-data-platform/issues/133) | Incremental MERGE for incremental_window Silver | lakehouse | planned | v0.3.0 BioGuardia batch Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-148](https://github.com/FilipeOliveira94/open-data-platform/issues/148) | Incremental quarantine staging | data-quality | optimization | v0.3.0 BioGuardia batch Gold | Hi/Hi | Sm/Lg | Delivered |
+| [ODP-149](https://github.com/FilipeOliveira94/open-data-platform/issues/149) | Silver for the daily exports | bioguardia-ingest | planned | v0.3.0 BioGuardia batch Gold | Hi/Hi | Lg/Lg | Delivered |
+| [ODP-147](https://github.com/FilipeOliveira94/open-data-platform/issues/147) | Gold refresh per source | lakehouse | optimization | v0.3.0 BioGuardia batch Gold | Med/Med | Md/Md | Delivered |
+| [ODP-101](https://github.com/FilipeOliveira94/open-data-platform/issues/101) | Reconciliation: export totals (R1) and fines (R3) | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-103](https://github.com/FilipeOliveira94/open-data-platform/issues/103) | Gold: biodiversity and patrol coverage | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/Hi | Lg/Lg | Delivered |
+| [ODP-157](https://github.com/FilipeOliveira94/open-data-platform/issues/157) | Gold: restoration and incidents | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-138](https://github.com/FilipeOliveira94/open-data-platform/issues/138) | Gold: deforestation alert response time | bioguardia-gold | planned | v0.3.0 BioGuardia batch Gold | Hi/Hi | Sm/Md | Delivered |
+| [ODP-139](https://github.com/FilipeOliveira94/open-data-platform/issues/139) | Publish dbt manifest.json and semantic_manifest.json per Gold build | metrics-access | infrastructure | v0.3.0 BioGuardia batch Gold | Hi/Hi | Sm/Md | Delivered |
+| [ODP-140](https://github.com/FilipeOliveira94/open-data-platform/issues/140) | dbt semantic models and metrics for BioGuardia Gold | metrics-access | planned | v0.3.0 BioGuardia batch Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-141](https://github.com/FilipeOliveira94/open-data-platform/issues/141) | Read-only Trino user for BioGuardia Gold | metrics-access | security | v0.3.0 BioGuardia batch Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-166](https://github.com/FilipeOliveira94/open-data-platform/issues/166) | BioGuardia Gold: camera occupancy publishes NaN when a zone-week has no camera-day | bioguardia-gold | fix | v0.3.0 BioGuardia batch Gold | Hi/Hi | Sm/Sm | Delivered |
 
 ### v0.2.0 PostgreSQL changes stream into the lakehouse
 
