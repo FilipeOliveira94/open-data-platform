@@ -31,6 +31,52 @@ The 25 BioGuardia tables (23 table contracts and one `export_manifest` per sourc
 
 Limits: the change `MERGE` and its check read the whole Silver change table and the table's tombstones, which grow with distinct keys (Q3, Filipe 2026-12-10). An append key redelivered on another date under another event day would be a second row when the dates arrive in separate batches, and one row when they arrive in one batch; the batch check cannot see it, the full key check finds it, and the generator never produces one (0 in the probe). A version 2 that lacks a whole table version 1 had leaves version 1's rows of that table. The out-of-force check flags them only once the table has another applied execution in force (a later date); until then nothing runs for it. The generator re-delivers every table. A tombstoned key that survives (its row is newer) is listed in `changed_days` again on each change batch, a superset that costs Gold a re-read of that day. A superseding append batch ranks its revert keys over every Bronze execution in force, so it reads the whole Bronze table: 31.2M rows and 134 s for `acoustic_detections` at scale 0.1 after seven drops, against 39 s for a normal batch (ODP-149 live check, [epic report](../epics/bioguardia-ingest.md#reports)).
 
+## SCD Type 2 (ODP-96)
+
+The five BioGuardia master tables (`devices`, `staff`, `species`, `reserves`, `zones`) get Type 2 history in `silver.bioguardia_ops__<entity>_scd2`. Silver's snapshot tables hold only the latest execution, and a refresh with several new drops skips the ones in between, so the history comes from the Bronze executions.
+
+ODP-96 is delivered in three parts (Filipe, 2026-12-17):
+- the rules, ODP-173: `lakehouse/silver/scd2.py`, pure Python, unit-tested in CI;
+- the Spark writer and the tables, ODP-174;
+- the refresh wiring, the checks and the live evidence, ODP-96.
+
+Until ODP-174, no table exists.
+
+Each version has the key, the tracked columns, the source `updated_at`, `valid_from` (inclusive), `valid_to` (exclusive; NULL is open), `is_current`, and `written_execution`, the last execution that wrote the row. `updated_at` is write lineage too: the source `updated_at` of the last row that set any of the version's values, the newer one when two versions merge.
+
+| Table | Dated groups (column that dates them) | Undated groups |
+| --- | --- | --- |
+| `devices` | calibration: offset, gain, `calibrated_at` (`calibrated_at`); status: status, `status_changed_at`, `decommissioned_on` (`status_changed_at`) | placement: zone, reserve, lat, lon; registry: type, model, `installed_on`, firmware; `power_source` (backfilled, below) |
+| `staff` | assignment: reserve, team, `assignment_effective_from` | role; status. No other column is read, so no PII enters |
+| `species` | assessment: status, `assessed_on` | the reference attributes |
+| `reserves` | manager (`manager_assigned_on`); area (`area_revised_on`) | the other attributes |
+| `zones` | fire-risk class (`risk_assessed_on`, which dates the class and is not tracked, since it moves on every 1st) | the other attributes |
+
+Rules:
+
+- **Window.** An execution's window runs from the end of the latest applied export date before its own to the end of its own, at `-03:00`. A version 2 shares the window of the version it supersedes, so its changes, closes and first sights land where its version 1's did. `is_current` is `valid_from <= end < valid_to` for the end of the latest applied date.
+- **Change.** A group whose values differ from the key's last version is a change, effective at its dated column (a date is 00:00 at `-03:00`). An undated group, or a dated group whose column is empty, takes `updated_at` when it falls inside the window, else the window start.
+- **Apply.** A change sets its group's columns on every version from its effective time on. It splits the version that holds that time and merges neighbours that end up equal. So a late change opens its version at its effective time and shortens the previous one, and a change of another group entered in between keeps its own columns. A time before the key's first version is clamped to that version's start.
+- **Future.** A change dated after the window is a pending version, current once a run's window reaches it. Each run rewrites every key that has a version starting or ending in its window, changed or not, so the flip is never left stale.
+- **Delete.** A key the snapshot lacks has its open version closed at the window start, and its pending versions are removed. A version 2 of the first date has no window start: a key it drops never was, and all its versions are removed. A key back exactly where its life closed (a version 3 restoring what a version 2 dropped) resumes that life instead of opening a new one.
+- **First sight.** A new key opens one version at the latest of the window start and its dated effective times. In the first execution ever there is no window start, so the first version starts at the latest dated effective time, or `updated_at` when there is none. A reading from before it has no version (Filipe, 2026-12-17).
+- **No version.** A repeated snapshot, a version 2 equal to the version it supersedes, or a change to an untracked column adds nothing. An execution in force at or behind the watermark is not applied and is reported. The watermark is the greater of the audit's last applied execution and the table's greatest `written_execution`, so a retry after a committed write re-applies nothing older.
+- **Backfill.** `devices.power_source` (schema version 2) getting its first value in a device's life is set on every version of that life, so it adds no version. Once the life held a value, every change is versioned, a recorded empty included: solar, then empty, then grid gives three versions, and an as-of read on the empty day returns empty.
+- **Defects.** The duplicate survivor is the one Silver keeps, and flagged or invalid values are versioned as recorded, as flagged rows stay everywhere else.
+
+`derive_versions` defines the same versions declaratively: for each key and group, the value at time `s` is the value of the last-entered change dated at or before `s`, and versions are the maximal intervals with one tuple inside the key's existence. Property tests (`tests/unit/lakehouse/test_scd2.py`, all five tables, 300 random histories each, with deletes, returns, reverts, missing days and versions 2 and 3) check that the incremental path equals it, applied one execution at a time, in two runs, or from nothing. The oracle defines values, spans and `is_current`; the write lineage (`updated_at`, `written_execution`) depends on the order of merges, so the tests compare it between incremental runs only. The oracle shares the per-row helpers (`change_time`, `first_sight_start`, `is_backfill`) with the incremental path, so those rules are covered by the case tests, not by the property tests.
+
+The rules read only the spec's columns, and a snapshot row must carry all of them (NULL is a value): a missing column raises instead of reading as empty. A schema-1 execution has no `power_source`; the writer passes it as NULL, as Bronze reads it since the column was added.
+
+The as-of join is `as_of_join_sql`: `d.<key> = f.<key> AND f.<ts> >= d.valid_from AND (d.valid_to IS NULL OR f.<ts> < d.valid_to)`. It renders unquoted identifiers only, so Spark (ODP-99) and Trino read the same text.
+
+Limits:
+- Two changes inside one window keep only the end-of-window state. The window is wider than one day when a drop is missing.
+- An undated change gets the window start when its `updated_at` does not move (firmware).
+- A staff member first seen with a future assignment has no version before that date.
+- A version 2 of an older date than the watermark is not applied, so a full rebuild, which includes it, can differ for the window it fills.
+- A one-day defect value (an orphan zone, an invalid latitude) is a one-day version.
+
 ## Split by source
 
 Bronze uses one generic promotion path. Silver is **one module per `source_id`** under `open_data_platform.lakehouse.silver`. Each module owns cast style, JSON expansion, and survivor rules for its datasets. Gold schemas stay separate (seven business schemas in [Gold model design](gold-model-design.md)); Silver tables remain keyed by source and dataset so Airflow (P3-03) can schedule sources independently. DAGs must call the package CLI; they must not reimplement transforms.

@@ -49,7 +49,7 @@ None recorded yet.
 
 - Aggregates only on the site; no single-person location.
 - Silver holds the synthetic direct identifiers until ODP-97; only the Gold boundary keeps them out of Gold.
-- An incremental week keeps the zone a device had when the week was built; a device that moves zones shows its old weeks under the old zone until a full rebuild (ODP-103, until ODP-96 adds the as-of zone).
+- An incremental week keeps the zone a device had when the week was built; a device that moves zones shows its old weeks under the old zone until a full rebuild (ODP-103, until ODP-175 uses the as-of zone of the ODP-96 devices history).
 - Rows whose event time did not parse are findings, not mart rows, until ODP-158 flags them in Silver.
 - The incident lifecycle is each incident's current state: Silver keeps one row per incident, so the times of earlier statuses (verified, under investigation) are not in Gold (ODP-157).
 - Carbon stock uses each zone's current area, like the other BioGuardia marts use the current zone (ODP-157).

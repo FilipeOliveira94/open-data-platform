@@ -31,6 +31,8 @@ Value: the 1M-events-an-hour telemetry stream reaches Silver, SCD Type 2 calibra
 | [ODP-99](https://github.com/FilipeOliveira94/open-data-platform/issues/99) | Telemetry Silver and hourly aggregates | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Lg/- | Planned |
 | [ODP-102](https://github.com/FilipeOliveira94/open-data-platform/issues/102) | Gold: wildfire and watershed | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Lg/- | Planned |
 | [ODP-142](https://github.com/FilipeOliveira94/open-data-platform/issues/142) | Reconciliation: stream completeness (R2) | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
+| [ODP-173](https://github.com/FilipeOliveira94/open-data-platform/issues/173) | SCD Type 2 rules and as-of join | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
+| [ODP-174](https://github.com/FilipeOliveira94/open-data-platform/issues/174) | SCD Type 2 Spark writer | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
 
 ## Later
 
@@ -44,6 +46,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-135](https://github.com/FilipeOliveira94/open-data-platform/issues/135) | Race in the interleaved-transactions CDC integration test | cdc-streaming | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-158](https://github.com/FilipeOliveira94/open-data-platform/issues/158) | Silver: flag timestamps and dates that do not parse | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
 | [ODP-162](https://github.com/FilipeOliveira94/open-data-platform/issues/162) | Contracts: state that lots, soil results and notices have no hard deletes | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
+| [ODP-176](https://github.com/FilipeOliveira94/open-data-platform/issues/176) | Generator reserves updated_at never goes backwards | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
 
 ### Planned Features
 
@@ -66,6 +69,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-105](https://github.com/FilipeOliveira94/open-data-platform/issues/105) | Orchestration and outage drills | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
 | [ODP-134](https://github.com/FilipeOliveira94/open-data-platform/issues/134) | Gold marts over the CDC stream tables | cdc-streaming | planned | - | Hi/- | Md/- | Planned |
 | [ODP-160](https://github.com/FilipeOliveira94/open-data-platform/issues/160) | BioGuardia Gold: person-grain tables on ODP-97 pseudonyms | bioguardia-gold | planned | - | Hi/- | Lg/- | Planned |
+| [ODP-175](https://github.com/FilipeOliveira94/open-data-platform/issues/175) | Gold device weeks use the as-of zone | bioguardia-gold | planned | - | Hi/- | Md/- | Planned |
 
 ### Optimizations
 
