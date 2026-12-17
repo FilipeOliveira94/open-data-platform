@@ -90,6 +90,7 @@ Limits:
 - A one-day defect value (an orphan zone, an invalid latitude) is a one-day version.
 - A run is five table commits, not one transaction: a failed table leaves the tables before it written and audited, and the next run resumes the rest.
 - A version 2 of the first export date has no window start, so its run sends every stored key to the driver.
+- An allowed empty first snapshot commits nothing, so later runs re-apply it and need `--allow-volume-drop` for that table again until it has a row.
 - A table emptied by a `DELETE` from outside the job keeps its commits, so the watermark holds and it stays empty until `--full-rebuild`.
 - The only volume guard is an empty snapshot. A truncated export is applied and closes the open version of every key it lacks; Silver's `min_row_ratio` check does not run here.
 - A full rebuild collects a table's every version into the driver (2 GB by default); the largest, `devices`, has 3,724 at scale 0.1 after five drops. Nothing bounds or logs it as the scale grows.
