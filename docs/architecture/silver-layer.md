@@ -66,7 +66,7 @@ Rules:
 
 `derive_versions` defines the same versions declaratively: for each key and group, the value at time `s` is the value of the last-entered change dated at or before `s`, and versions are the maximal intervals with one tuple inside the key's existence. Property tests (`tests/unit/lakehouse/test_scd2.py`, all five tables, 300 random histories each, with deletes, returns, reverts, missing days and versions 2 and 3) check that the incremental path equals it, applied one execution at a time, in two runs, or from nothing. The oracle defines values, spans and `is_current`; the write lineage (`updated_at`, `written_execution`) depends on the order of merges, so the tests compare it between incremental runs only. The oracle shares the per-row helpers (`change_time`, `first_sight_start`, `is_backfill`) with the incremental path, so those rules are covered by the case tests, not by the property tests.
 
-The rules read only the spec's columns, and a snapshot row must carry all of them (NULL is a value): a missing column raises instead of reading as empty.
+The rules read only the spec's columns, and a snapshot row must carry all of them (NULL is a value): a missing column raises instead of reading as empty. A schema-1 execution has no `power_source`; the writer passes it as NULL, as Bronze reads it since the column was added.
 
 The as-of join is `as_of_join_sql`: `d.<key> = f.<key> AND f.<ts> >= d.valid_from AND (d.valid_to IS NULL OR f.<ts> < d.valid_to)`. It renders unquoted identifiers only, so Spark (ODP-99) and Trino read the same text.
 
