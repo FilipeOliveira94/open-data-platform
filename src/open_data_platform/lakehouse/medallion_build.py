@@ -78,6 +78,7 @@ STEPS = (
     "bronze-checks",
     "silver",
     "silver-checks",
+    "silver-scd2",
     "stage-quarantine",
     "dbt-parse",
     "dbt-build",
@@ -465,7 +466,8 @@ def run_step(
     """Run one named step with ``work`` as the scratch directory.
 
     Return ``False`` when the step had nothing to do and wrote nothing.
-    ``allow_volume_drop`` applies to the ``silver`` step only.
+    ``allow_volume_drop`` applies to the ``silver`` and ``silver-scd2`` steps
+    only; ``silver-scd2`` reads its ``bioguardia_ops`` pairs.
     ``artifact_client`` is the S3 client ``dbt-build`` publishes the dbt
     artifacts with (default: built from ``env``). ``quarantine_io`` is the
     object storage, registry and catalog access of ``stage-quarantine``
@@ -730,6 +732,47 @@ def _record_checks(
     return True
 
 
+def _silver_scd2(
+    work: Path,
+    env: Mapping[str, str],
+    run_command: ProcessRunner,
+    registry: PromotionRegistry,
+    *,
+    full_rebuild: bool,
+    allow_volume_drop: frozenset[tuple[str, str]],
+) -> bool:
+    """Write the SCD Type 2 tables (ODP-174): plan file, then the Spark job.
+
+    The plan names the executions in force and their Bronze objects; the
+    job reads its own watermark per table. No execution in force: no Spark.
+    """
+    from open_data_platform.lakehouse.silver.scd2 import SOURCE_ID
+    from open_data_platform.lakehouse.silver.scd2_spark import build_plan
+
+    ensure_catalog_database(env)
+    plan = build_plan(
+        registry.promoted,
+        run_label=work.name,
+        warehouse_bucket=env["ODP_WAREHOUSE_BUCKET"],
+        full_rebuild=full_rebuild,
+        allow_empty=frozenset(d for s, d in allow_volume_drop if s == SOURCE_ID),
+    )
+    if not any(table.in_force for table in plan.tables):
+        print("silver-scd2: no whole BioGuardia execution in Bronze; no table written")
+        return False
+    path = work / "scd2-plan.json"
+    path.write_text(plan.to_json() + "\n", encoding="utf-8")
+    spark_dir = env.get("ODP_SPARK_DIR", DEFAULT_SPARK_DIR)
+    status = run_command(
+        ["bash", f"{spark_dir}/run_spark_kafka.sh", "scd2_job.py", "--plan", str(path)],
+        env,
+    )
+    if status != 0:
+        msg = f"silver-scd2 exited with status {status}"
+        raise MedallionBuildError(msg)
+    return True
+
+
 def _run_step(
     step: str,
     work: Path,
@@ -809,6 +852,15 @@ def _run_step(
         return False
     if step == "silver-checks":
         return _silver_checks(work, env, registry or _registry(env))
+    if step == "silver-scd2":
+        return _silver_scd2(
+            work,
+            env,
+            run_command,
+            registry or _registry(env),
+            full_rebuild=full_rebuild,
+            allow_volume_drop=allow_volume_drop,
+        )
     if step == "stage-quarantine":
         registry = registry or _registry(env)
         if not full_rebuild and not refresh.gold_marks(registry):
