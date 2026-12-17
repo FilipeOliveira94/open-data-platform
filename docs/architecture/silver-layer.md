@@ -42,7 +42,7 @@ ODP-96 is delivered in three parts (Filipe, 2026-12-17):
 
 Until ODP-174, no table exists.
 
-Each version has the key, the tracked columns, the source `updated_at`, `valid_from` (inclusive), `valid_to` (exclusive; NULL is open), `is_current`, and `written_execution`, the last execution that wrote the row.
+Each version has the key, the tracked columns, the source `updated_at`, `valid_from` (inclusive), `valid_to` (exclusive; NULL is open), `is_current`, and `written_execution`, the last execution that wrote the row. `updated_at` is write lineage too: the source `updated_at` of the last row that set any of the version's values, the newer one when two versions merge.
 
 | Table | Dated groups (column that dates them) | Undated groups |
 | --- | --- | --- |
@@ -54,17 +54,17 @@ Each version has the key, the tracked columns, the source `updated_at`, `valid_f
 
 Rules:
 
-- **Window.** An execution's window runs from the end of the previous applied export date to the end of its own, at `-03:00`. `is_current` is `valid_from <= end < valid_to` for the end of the latest applied date.
+- **Window.** An execution's window runs from the end of the latest applied export date before its own to the end of its own, at `-03:00`. A version 2 shares the window of the version it supersedes, so its changes, closes and first sights land where its version 1's did. `is_current` is `valid_from <= end < valid_to` for the end of the latest applied date.
 - **Change.** A group whose values differ from the key's last version is a change, effective at its dated column (a date is 00:00 at `-03:00`). An undated group, or a dated group whose column is empty, takes `updated_at` when it falls inside the window, else the window start.
 - **Apply.** A change sets its group's columns on every version from its effective time on. It splits the version that holds that time and merges neighbours that end up equal. So a late change opens its version at its effective time and shortens the previous one, and a change of another group entered in between keeps its own columns. A time before the key's first version is clamped to that version's start.
 - **Future.** A change dated after the window is a pending version, current once a run's window reaches it. Each run rewrites every key that has a version starting or ending in its window, changed or not, so the flip is never left stale.
-- **Delete.** A key the snapshot lacks has its open version closed at the window start, and its pending versions are removed.
+- **Delete.** A key the snapshot lacks has its open version closed at the window start, and its pending versions are removed. A version 2 of the first date has no window start: a key it drops never was, and all its versions are removed. A key back exactly where its life closed (a version 3 restoring what a version 2 dropped) resumes that life instead of opening a new one.
 - **First sight.** A new key opens one version at the latest of the window start and its dated effective times. In the first execution ever there is no window start, so the first version starts at the latest dated effective time, or `updated_at` when there is none. A reading from before it has no version (Filipe, 2026-12-17).
-- **No version.** A repeated snapshot, a version 2 of the latest date, or a change to an untracked column adds nothing. An execution in force at or behind the watermark is not applied and is reported. The watermark is the greater of the audit's last applied execution and the table's greatest `written_execution`, so a retry after a committed write re-applies nothing older.
-- **Backfill.** `devices.power_source` (schema version 2) going from empty to a value is set on every version of the device and adds no version; later changes are versioned.
+- **No version.** A repeated snapshot, a version 2 equal to the version it supersedes, or a change to an untracked column adds nothing. An execution in force at or behind the watermark is not applied and is reported. The watermark is the greater of the audit's last applied execution and the table's greatest `written_execution`, so a retry after a committed write re-applies nothing older.
+- **Backfill.** `devices.power_source` (schema version 2) going from empty to a value is set on every version of the device's life where it is still empty, so it adds no version and keeps a recorded value (solar, then empty, then grid keeps solar); later changes are versioned.
 - **Defects.** The duplicate survivor is the one Silver keeps, and flagged or invalid values are versioned as recorded, as flagged rows stay everywhere else.
 
-`derive_versions` defines the same versions declaratively: for each key and group, the value at time `s` is the value of the last-entered change dated at or before `s`, and versions are the maximal intervals with one tuple inside the key's existence. Property tests (`tests/unit/lakehouse/test_scd2.py`) check that the incremental path equals it, applied one execution at a time, in two runs, or from nothing.
+`derive_versions` defines the same versions declaratively: for each key and group, the value at time `s` is the value of the last-entered change dated at or before `s`, and versions are the maximal intervals with one tuple inside the key's existence. Property tests (`tests/unit/lakehouse/test_scd2.py`, all five tables, 300 random histories each, with deletes, returns, reverts, missing days and versions 2 and 3) check that the incremental path equals it, applied one execution at a time, in two runs, or from nothing. The oracle defines values, spans and `is_current`; the write lineage (`updated_at`, `written_execution`) depends on the order of merges, so the tests compare it between incremental runs only.
 
 The as-of join is `as_of_join_sql`: `d.<key> = f.<key> AND f.<ts> >= d.valid_from AND (d.valid_to IS NULL OR f.<ts> < d.valid_to)`. It renders unquoted identifiers only, so Spark (ODP-99) and Trino read the same text.
 

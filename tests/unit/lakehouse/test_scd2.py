@@ -193,11 +193,15 @@ def test_plan_late_older_execution_is_behind() -> None:
     assert [e.id for e in plan.behind] == ["2026-10-01-v2"]
 
 
-def test_plan_version_2_of_the_watermark_date_is_applied() -> None:
-    plan = plan_executions(["2026-10-02-v2"], applied=["2026-10-02-v1"])
+def test_plan_version_2_shares_the_window_of_its_date() -> None:
+    plan = plan_executions(
+        ["2026-10-02-v2"], applied=["2026-10-01-v1", "2026-10-02-v1"]
+    )
     [step] = plan.steps
     assert step.execution.id == "2026-10-02-v2"
-    assert step.window_start == step.execution.end
+    assert step.window_start == at("2026-10-02")  # the end of 10-01
+    [first] = plan_executions(["2026-10-01-v2"], applied=["2026-10-01-v1"]).steps
+    assert first.window_start is None  # a restated first date
 
 
 def test_plan_retry_after_commit_without_audit_skips_older() -> None:
@@ -213,7 +217,7 @@ def test_plan_retry_after_commit_without_audit_skips_older() -> None:
 
 
 @pytest.mark.parametrize(
-    "bad", ["2026-10-01", "2026-10-01-v0", "x-v1", "2026-10-01-v1'"]
+    "bad", ["2026-10-01", "2026-10-01-v0", "x-v1", "2026-10-01-v1'", "2026-10-01-v1\n"]
 )
 def test_execution_id_is_checked_without_echo(bad: str) -> None:
     with pytest.raises(Scd2Error) as caught:
@@ -433,9 +437,63 @@ def test_repeated_snapshot_and_version_2_add_nothing() -> None:
     first = run(DEVICES, ("2026-10-01-v1", [device()]))
     [step] = plan_executions(["2026-10-01-v2"], applied=["2026-10-01-v1"]).steps
     again = apply_snapshot(DEVICES, first, {"SMK-000001": device()}, step)
-    assert again == {}
+    assert all(again[key] == first[key] for key in again)
     [step2] = plan_executions(["2026-10-02-v1"], applied=["2026-10-01-v1"]).steps
     assert apply_snapshot(DEVICES, first, {"SMK-000001": device()}, step2) == {}
+
+
+def test_version_2_dropping_a_key_then_its_return_is_a_new_life() -> None:
+    """Review finding: no zero-length gap may join the two lives."""
+    t2 = {
+        "team_code": "T2",
+        "assignment_effective_from": date(2026, 9, 15),
+        UPDATED_AT: at("2026-10-02", 9),
+    }
+    t3 = {
+        "team_code": "T3",
+        "assignment_effective_from": date(2026, 9, 20),
+        UPDATED_AT: at("2026-10-03", 9),
+    }
+    result = run(
+        STAFF,
+        ("2026-09-30-v1", [staff()]),
+        ("2026-10-01-v1", [staff()]),
+        ("2026-10-01-v2", []),
+        ("2026-10-02-v1", [staff(**t2)]),
+        ("2026-10-03-v1", [staff(**t3)]),
+    )
+    versions = result["STF-0000001"]
+    assert spans(versions) == [
+        (at("2026-09-01"), at("2026-10-01"), False),  # closed at the end of 09-30
+        (at("2026-10-02"), None, True),
+    ]
+    assert column(STAFF, versions[1], "team_code") == "T3"
+    # The first date restated without the key: it never existed.
+    result = run(
+        STAFF,
+        ("2026-10-01-v1", [staff()]),
+        ("2026-10-01-v2", []),
+        ("2026-10-02-v1", [staff(**t2)]),
+        ("2026-10-03-v1", [staff(**t3)]),
+    )
+    assert spans(result["STF-0000001"]) == [(at("2026-10-02"), None, True)]
+
+
+def test_version_3_restoring_a_dropped_key_resumes_its_life() -> None:
+    moved = {"team_code": "T2", UPDATED_AT: at("2026-10-02", 9)}
+    result = run(
+        STAFF,
+        ("2026-10-01-v1", [staff()]),
+        ("2026-10-02-v1", [staff(**moved)]),
+        ("2026-10-02-v2", []),
+        ("2026-10-02-v3", [staff(**moved)]),
+    )
+    # Back at its close (zero-length gap): one life, no second first sight.
+    # The team is dated by the unchanged 09-01 assignment, so T2 holds
+    # from the life's start.
+    versions = result["STF-0000001"]
+    assert spans(versions) == [(at("2026-09-01"), None, True)]
+    assert column(STAFF, versions[0], "team_code") == "T2"
 
 
 def test_reapplying_the_same_execution_is_idempotent() -> None:
@@ -527,6 +585,11 @@ def test_undated_change_takes_updated_at_or_the_window_start() -> None:
     moved = device(zone_id="ZON-000002", **{UPDATED_AT: at("2026-10-02", 7)})
     result = run(DEVICES, ("2026-10-01-v1", [device()]), ("2026-10-02-v1", [moved]))
     assert result["SMK-000001"][1].valid_from == at("2026-10-02", 7)
+    # The window is (start, end]: an updated_at at its very end is inside.
+    edge = device(zone_id="ZON-000002", **{UPDATED_AT: at("2026-10-03")})
+    result = run(DEVICES, ("2026-10-01-v1", [device()]), ("2026-10-02-v1", [edge]))
+    assert result["SMK-000001"][1].valid_from == at("2026-10-03")
+    assert result["SMK-000001"][1].is_current
 
 
 def test_missing_day_widens_the_window() -> None:
@@ -589,6 +652,42 @@ def test_power_source_fills_every_version_then_versions_changes() -> None:
     assert column(DEVICES, versions[2], "power_source") == "grid"
 
 
+def test_power_source_backfill_keeps_recorded_values() -> None:
+    """Review finding: solar, then empty, then grid keeps the solar history."""
+    solar = device(power_source="solar")
+    lost = device(
+        power_source=None, zone_id="ZON-000002", **{UPDATED_AT: at("2026-10-02", 7)}
+    )
+    grid = {**lost, "power_source": "grid", UPDATED_AT: at("2026-10-03", 7)}
+    result = run(
+        DEVICES,
+        ("2026-10-01-v1", [solar]),
+        ("2026-10-02-v1", [lost]),
+        ("2026-10-03-v1", [grid]),
+    )
+    versions = result["SMK-000001"]
+    assert [column(DEVICES, v, "power_source") for v in versions] == ["solar", "grid"]
+    assert versions[1].valid_from == at("2026-10-02", 7)
+
+
+def test_backfill_merging_back_keeps_the_newer_stamp() -> None:
+    """Solar, then empty, then solar: the fill joins the empty version back."""
+    solar = device(power_source="solar")
+    lost = device(power_source=None, **{UPDATED_AT: at("2026-10-02", 7)})
+    back = device(power_source="solar", **{UPDATED_AT: at("2026-10-03", 7)})
+    result = run(
+        DEVICES,
+        ("2026-10-01-v1", [solar]),
+        ("2026-10-02-v1", [lost]),
+        ("2026-10-03-v1", [back]),
+    )
+    [only] = result["SMK-000001"]
+    assert (only.valid_from, only.valid_to) == (at("2026-09-10", 10), None)
+    assert column(DEVICES, only, "power_source") == "solar"
+    # updated_at is the last row that set any of the version's values.
+    assert only.updated_at == at("2026-10-03", 7)
+
+
 def test_unchanged_versions_keep_their_written_execution() -> None:
     moved = device(zone_id="ZON-000002", **{UPDATED_AT: at("2026-10-02", 7)})
     again = {**moved, "zone_id": "ZON-000003", UPDATED_AT: at("2026-10-03", 7)}
@@ -641,12 +740,12 @@ def test_as_of_join_sql_renders_identifiers_only() -> None:
 
 @pytest.mark.parametrize(
     "bad",
-    ["SMK-000001", "'x' OR 1=1", "Device", "a.b", ""],
+    ["SMK-000001", "'x' OR 1=1", "Device", "a.b", "", "event_time\n"],
 )
 def test_as_of_join_sql_refuses_anything_but_an_identifier(bad: str) -> None:
     with pytest.raises(Scd2Error) as caught:
         as_of_join_sql(fact="r", at=bad, dim="d", keys=[("device_id", "device_id")])
-    assert bad not in str(caught.value) or bad == ""
+    assert bad.strip() not in str(caught.value) or bad == ""
     with pytest.raises(Scd2Error):
         as_of_join_sql(fact="r", at="event_time", dim="d", keys=[])
 
@@ -655,27 +754,33 @@ def test_as_of_join_sql_refuses_anything_but_an_identifier(bad: str) -> None:
 
 
 def _random_history(seed: int, spec: Scd2Spec) -> list[tuple[Step, dict[str, dict]]]:
+    """Snapshots with deletes, returns, reverts, missing days, and versions 2
+    and 3 that repeat, change or drop rows of their date."""
     rng = random.Random(seed)
-    keys = [f"K{i}" for i in range(4)]
+    keys = [f"K{i}" for i in range(5)]
     ids: list[str] = []
     day = date(2026, 10, 1)
     for _ in range(rng.randint(3, 9)):
         ids.append(f"{day.isoformat()}-v1")
-        if rng.random() < 0.15:
-            ids.append(f"{day.isoformat()}-v2")
+        for version in (2, 3):
+            if rng.random() < 0.2:
+                ids.append(f"{day.isoformat()}-v{version}")
         day += timedelta(days=rng.choice([1, 1, 1, 2]))
     plan = plan_executions(ids).steps
     state: dict[str, dict[str, object]] = {}
     past: dict[str, list[dict[str, object]]] = {}
     history = []
     for step in plan:
-        if step.execution.version == 2:
+        restated = step.execution.version > 1
+        if restated and rng.random() < 0.4:
             history.append((step, {k: dict(v) for k, v in state.items()}))
             continue
         export_day = step.execution.export_date
         for key in keys:
-            if rng.random() < 0.15:
+            if rng.random() < (0.08 if restated else 0.15):
                 state.pop(key, None)
+                continue
+            if restated and key not in state and rng.random() < 0.5:
                 continue
             row = dict(state.get(key) or _fresh(spec, key, rng, export_day))
             if past.get(key) and rng.random() < 0.15:
@@ -706,19 +811,21 @@ def _fresh(
 def _value(column: str, rng: random.Random, day: date) -> object:
     if column == "power_source":
         return rng.choice([None, None, "solar", "grid"])
-    if column in {"calibrated_at", "status_changed_at"}:
-        if rng.random() < 0.1:
-            return None
+    effective = {c for spec in SPECS.values() for c in spec.effective_columns}
+    if column in effective and rng.random() < 0.1:
+        return None
+    if column.endswith("_at"):
         return at(day.isoformat()) + timedelta(hours=rng.randint(-150, 30))
-    if column in {"assignment_effective_from", "assessed_on", "risk_assessed_on"}:
+    if column.endswith(("_on", "_from")):
         return day + timedelta(days=rng.randint(-8, 12))
     return rng.choice(["a", "b", "c"])
 
 
 SEEDS = range(300)
+ALL_SPECS = sorted(SPECS)
 
 
-@pytest.mark.parametrize("dataset", ["devices", "staff"])
+@pytest.mark.parametrize("dataset", ALL_SPECS)
 def test_incremental_equals_the_oracle(dataset: str) -> None:
     spec = SPECS[dataset]
     for seed in SEEDS:
@@ -726,12 +833,15 @@ def test_incremental_equals_the_oracle(dataset: str) -> None:
         incremental = apply_history(spec, history)
         expected = without_lineage(derive_versions(spec, history))
         assert without_lineage(incremental) == expected, seed
+        # Batches equal one at a time, write lineage (updated_at) included.
         cut = len(history) // 2
-        first = apply_history(spec, history[:cut])
-        assert without_lineage(apply_history(spec, history[cut:], first)) == expected
+        batched = apply_history(spec, history[cut:], apply_history(spec, history[:cut]))
+        assert without_lineage(batched, updated_at=True) == without_lineage(
+            incremental, updated_at=True
+        ), seed
 
 
-@pytest.mark.parametrize("dataset", ["devices", "staff"])
+@pytest.mark.parametrize("dataset", ALL_SPECS)
 def test_narrowed_keys_equal_applying_every_key(dataset: str) -> None:
     """``affected_keys`` misses no key whose versions or flags change."""
     spec = SPECS[dataset]
@@ -751,20 +861,24 @@ def test_narrowed_keys_equal_applying_every_key(dataset: str) -> None:
         }, seed
 
 
-def test_reapplying_the_last_step_changes_nothing() -> None:
+@pytest.mark.parametrize("dataset", ALL_SPECS)
+def test_reapplying_the_last_step_changes_nothing(dataset: str) -> None:
+    spec = SPECS[dataset]
     for seed in SEEDS:
-        history = _random_history(seed, DEVICES)
-        state = apply_history(DEVICES, history)
+        history = _random_history(seed, spec)
+        state = apply_history(spec, history)
         step, rows = history[-1]
-        again = apply_snapshot(DEVICES, state, rows, step)
+        again = apply_snapshot(spec, state, rows, step)
         assert all(again[key] == state.get(key, []) for key in again), seed
 
 
-def test_versions_never_overlap_and_one_is_current() -> None:
+@pytest.mark.parametrize("dataset", ALL_SPECS)
+def test_versions_never_overlap_and_one_is_current(dataset: str) -> None:
+    spec = SPECS[dataset]
     for seed in SEEDS:
-        history = _random_history(seed, STAFF)
+        history = _random_history(seed, spec)
         end = history[-1][0].execution.end
-        for versions in apply_history(STAFF, history).values():
+        for versions in apply_history(spec, history).values():
             for left, right in zip(versions, versions[1:], strict=False):
                 assert left.valid_to is not None and left.valid_to <= right.valid_from
             assert sum(v.is_current for v in versions) <= 1

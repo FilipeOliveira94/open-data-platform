@@ -11,6 +11,9 @@ Spark writer (ODP-174) moves rows in and out; it does not decide versions.
 A version holds the tracked columns of a key, the source ``updated_at``,
 ``valid_from`` (inclusive), ``valid_to`` (exclusive; ``None`` is open),
 ``is_current`` and ``written_execution``, the last execution that wrote it.
+``updated_at`` is write lineage too: the source ``updated_at`` of the last
+row that set any of the version's values, the newer one when two versions
+merge, kept by the leading piece when a later change splits it.
 
 Rules (``docs/architecture/silver-layer.md#scd-type-2-odp-96``):
 
@@ -19,8 +22,8 @@ Rules (``docs/architecture/silver-layer.md#scd-type-2-odp-96``):
   Its effective time is the group's effective column (a date means 00:00 at
   ``-03:00``). An undated group, or a dated one whose column is empty, takes
   ``updated_at`` when it falls inside the window, else the window start. The
-  window runs from the end of the previous applied export date to the end of
-  this one.
+  window runs from the end of the latest applied export date before this
+  one to the end of this one, so a version 2 shares its date's window.
 - **Apply.** A change sets its group's columns on every version from its
   effective time onward: it splits the version that holds that time and
   merges neighbours that end up equal. A late change therefore opens its
@@ -34,16 +37,20 @@ Rules (``docs/architecture/silver-layer.md#scd-type-2-odp-96``):
   must rewrite, including keys with a version starting or ending inside the
   window.
 - **Delete.** A key the snapshot lacks has its open version closed at the
-  window start; versions that start later (pending ones) are removed.
+  window start; versions that start later (pending ones) are removed. With
+  no window start (a version 2 of the first date), the key never was: all
+  its versions are removed. A key back exactly where its life closed (a
+  version 3 restoring what a version 2 dropped) resumes that life.
 - **First sight.** A new key opens one version at the latest of the window
   start and its dated effective times; in the first execution ever there is
   no window start (Filipe, 2026-12-17).
-- **No version.** A repeated snapshot, a version 2 of the latest date or a
-  change to an untracked column adds nothing. An execution at or behind the
-  watermark is not applied (:func:`plan_executions`).
+- **No version.** A repeated snapshot, a version 2 equal to the version it
+  supersedes or a change to an untracked column adds nothing. An execution
+  at or behind the watermark is not applied (:func:`plan_executions`).
 - **Backfill.** A group marked ``backfill_null`` (``devices.power_source``,
   added by schema version 2) going from empty to a value is set on every
-  version of the key, so it adds no version; later changes are versioned.
+  version of the key's life where it is still empty, so it adds no version
+  and keeps recorded values; later changes are versioned.
 - Two changes inside one window keep only the end-of-window state.
 
 The functions never print or raise with a row value (AGENTS.md section 8):
@@ -226,7 +233,7 @@ SPECS: dict[str, Scd2Spec] = {
 
 # -- executions and the plan ------------------------------------------------
 
-_EXECUTION = re.compile(r"^(\d{4}-\d{2}-\d{2})-v([1-9]\d{0,5})$")
+_EXECUTION = re.compile(r"(\d{4}-\d{2}-\d{2})-v([1-9]\d{0,5})")
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -238,7 +245,7 @@ class Execution:
 
     @classmethod
     def parse(cls, execution_id: str) -> Execution:
-        match = _EXECUTION.match(execution_id)
+        match = _EXECUTION.fullmatch(execution_id)
         if match is None:
             msg = "execution id must be <YYYY-MM-DD>-v<N>"
             raise Scd2Error(msg)
@@ -286,6 +293,10 @@ def plan_executions(
     nothing older. An execution in force at or behind the watermark that
     the audit lacks is returned in ``behind``: a late older execution, or one
     of a committed batch; neither changes the table.
+
+    A step's window starts at the end of the latest export date before its
+    own among the executions applied: a version 2 restates its date, so it
+    shares the window of the version it supersedes.
     """
     force = sorted({Execution.parse(e) for e in in_force})
     done = {Execution.parse(e) for e in applied}
@@ -294,14 +305,16 @@ def plan_executions(
     watermark = max(done, default=None)
     steps: list[Step] = []
     behind: list[Execution] = []
-    previous = watermark
+    dates = {e.export_date for e in done}
     for execution in force:
         if watermark is not None and execution <= watermark:
             if execution not in done:
                 behind.append(execution)
             continue
-        steps.append(Step(execution, None if previous is None else previous.end))
-        previous = execution
+        earlier = [d for d in dates if d < execution.export_date]
+        start = Execution(max(earlier), 1).end if earlier else None
+        steps.append(Step(execution, start))
+        dates.add(execution.export_date)
     return Plan(tuple(steps), tuple(behind), watermark)
 
 
@@ -355,15 +368,13 @@ def first_sight_start(
     return _updated_at(row)
 
 
-def change_time(
-    group: Group,
-    old: Sequence[object],
-    row: Row,
-    step: Step,
-) -> datetime | None:
-    """The effective time of a group change; ``None`` means the key's start."""
-    if group.backfill_null and all(value is None for value in old):
-        return None
+def is_backfill(group: Group, old: Sequence[object]) -> bool:
+    """A ``backfill_null`` group going from empty: it fills, never versions."""
+    return group.backfill_null and all(value is None for value in old)
+
+
+def change_time(group: Group, row: Row, step: Step) -> datetime:
+    """The effective time of a group change (rule "Change")."""
     if group.effective is not None and row.get(group.effective) is not None:
         return instant(row[group.effective])
     start, end = step.window_start, step.execution.end
@@ -416,7 +427,11 @@ def _check_versions(spec: Scd2Spec, key: str, versions: Sequence[Version]) -> No
 
 
 def _existence_start(segments: Sequence[_Segment]) -> int:
-    """Index of the first segment of the key's latest contiguous run."""
+    """Index of the first segment of the key's latest contiguous run.
+
+    A key that comes back exactly where it was closed (a version 3 restoring
+    a key its version 2 dropped) resumes its life: the absence had no length.
+    """
     index = len(segments) - 1
     while index > 0 and segments[index - 1].valid_to == segments[index].valid_from:
         index -= 1
@@ -441,30 +456,33 @@ def apply_key(
     segments = [
         _Segment(list(v.values), v.updated_at, v.valid_from, v.valid_to) for v in old
     ]
-    start, end = step.window_start, step.execution.end
+    start = step.window_start
     last = segments[-1] if segments else None
     is_open = last is not None and last.valid_to is None
     if row is None:
         if is_open:
-            _close(segments, start if start is not None else end)
-    elif not is_open:
+            _close(segments, start)
+    elif last is None or not is_open:
         begin = first_sight_start(spec, row, start)
         if last is not None and last.valid_to is not None and begin < last.valid_to:
             begin = last.valid_to
         segments.append(
             _Segment(list(spec.values(row)), _optional_instant(row), begin, None, True)
         )
+        _merge(segments)
     else:
-        assert last is not None
-        first = segments[_existence_start(segments)].valid_from
+        life = _existence_start(segments)
+        first = segments[life].valid_from
         new = spec.values(row)
         updated = _optional_instant(row)
         for group, cols in _group_slices(spec):
             old_values = tuple(last.values[cols])
             if old_values == tuple(new[cols]):
                 continue
-            when = change_time(group, old_values, row, step)
-            at = first if when is None else max(when, first)
+            if is_backfill(group, old_values):
+                _fill(segments[life:], cols, new, updated)
+                continue
+            at = max(change_time(group, row, step), first)
             _set_from(segments, at, cols, new, updated)
         _merge(segments)
     return _versions(spec, key, segments, old, step)
@@ -475,7 +493,15 @@ def _optional_instant(row: Row) -> datetime | None:
     return instant(value) if isinstance(value, datetime) else None
 
 
-def _close(segments: list[_Segment], at: datetime) -> None:
+def _close(segments: list[_Segment], at: datetime | None) -> None:
+    """Close the open life at ``at``; with no window start, nothing remains.
+
+    ``None`` is a version 2 of the first date dropping a key its version 1
+    held: the restated snapshot never had it.
+    """
+    if at is None:
+        segments.clear()
+        return
     keep = [s for s in segments if s.valid_from < at]
     for segment in keep:
         if segment.valid_to is None or segment.valid_to > at:
@@ -503,6 +529,20 @@ def _set_from(
             break
     for segment in segments:
         if segment.valid_from >= at:
+            segment.values[cols] = list(new[cols])
+            segment.updated_at = updated_at
+            segment.touched = True
+
+
+def _fill(
+    segments: Sequence[_Segment],
+    cols: slice,
+    new: Sequence[object],
+    updated_at: datetime | None,
+) -> None:
+    """Rule "Backfill": set the group where it is empty, keep recorded values."""
+    for segment in segments:
+        if all(value is None for value in segment.values[cols]):
             segment.values[cols] = list(new[cols])
             segment.updated_at = updated_at
             segment.touched = True
@@ -632,13 +672,38 @@ def apply_history(
 # -- the declarative oracle -------------------------------------------------
 
 
+_ALL = -1
+"""Event group of a first sight or a resumed life: it sets every group."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Event:
     rank: int
-    group: int | None  # None: first sight, all groups
+    group: int
     values: tuple[object, ...]
-    at: datetime | None
-    updated_at: datetime | None
+    at: datetime | None  # None: a backfill, which has no time
+    fill: bool = False
+
+
+@dataclass(slots=True)
+class _Life:
+    events: list[_Event]
+    close: datetime | None = None
+
+    @property
+    def begin(self) -> datetime:
+        at = self.events[0].at
+        if at is None:
+            msg = "a life starts with a dated first sight"
+            raise Scd2Error(msg)
+        return at
+
+    @property
+    def empty(self) -> bool:
+        return self.close is not None and self.close <= self.begin
+
+    def clamp(self, event: _Event) -> datetime:
+        return self.begin if event.at is None else max(event.at, self.begin)
 
 
 def derive_versions(
@@ -647,9 +712,14 @@ def derive_versions(
     """The versions the rules define, computed without the incremental path.
 
     For each key and group, the value at time ``s`` is the value of the
-    last-entered change dated at or before ``s``. Versions are the maximal
-    intervals with a constant tuple inside the key's existence intervals.
-    ``written_execution`` is left empty: compare with :func:`without_lineage`.
+    last-entered change dated at or before ``s``; a group still empty there
+    takes the first backfill entered after that change. Versions are the
+    maximal intervals with a constant tuple inside the key's lives. A life
+    ends where the key leaves a snapshot (at the window start; with none,
+    the life never was), and a key back exactly there resumes it.
+    ``updated_at`` and ``written_execution`` are write lineage, which depends
+    on the order of writes and merges; they are left empty: compare with
+    :func:`without_lineage`.
     """
     if not snapshots:
         return {}
@@ -658,119 +728,112 @@ def derive_versions(
     slices = _group_slices(spec)
     out: dict[str, list[Version]] = {}
     for key in keys:
-        intervals: list[tuple[list[_Event], datetime | None]] = []
-        events: list[_Event] | None = None
+        lives: list[_Life] = []
+        life: _Life | None = None
         previous: tuple[object, ...] | None = None
-        last_end: datetime | None = None
         for rank, (step, rows) in enumerate(snapshots):
             row = rows.get(key)
             if row is None:
-                if events is not None:
-                    at = step.window_start or step.execution.end
-                    intervals.append((events, at))
-                    begin = events[0].at
-                    if begin is not None and at > begin:
-                        last_end = at
-                    events, previous = None, None
+                if life is not None:
+                    start = step.window_start
+                    life.close = life.begin if start is None else start
+                    lives.append(life)
+                    life, previous = None, None
                 continue
             values = spec.values(row)
-            if events is None:
+            if life is None:
                 begin = first_sight_start(spec, row, step.window_start)
-                if last_end is not None and begin < last_end:
-                    begin = last_end
-                events = [_Event(rank, None, values, begin, _optional_instant(row))]
+                kept = [x for x in lives if not x.empty]
+                if kept and kept[-1].close is not None and begin <= kept[-1].close:
+                    # Back where it left: resume, without what the close cut.
+                    life = kept[-1]
+                    lives.remove(life)
+                    begin = life.close
+                    life.events = [e for e in life.events if life.clamp(e) < begin]
+                    life.close = None
+                    life.events.append(_Event(rank, _ALL, values, begin))
+                else:
+                    life = _Life([_Event(rank, _ALL, values, begin)])
             elif previous is not None:
                 for index, (group, cols) in enumerate(slices):
-                    if previous[cols] != values[cols]:
-                        at = change_time(group, previous[cols], row, step)
-                        events.append(
-                            _Event(rank, index, values, at, _optional_instant(row))
+                    if previous[cols] == values[cols]:
+                        continue
+                    if is_backfill(group, previous[cols]):
+                        event = _Event(rank, index, values, None, fill=True)
+                    else:
+                        event = _Event(
+                            rank, index, values, change_time(group, row, step)
                         )
+                    life.events.append(event)
             previous = values
-        if events is not None:
-            intervals.append((events, None))
+        if life is not None:
+            lives.append(life)
         versions = []
-        for interval_events, close in intervals:
-            versions.extend(_derive_interval(spec, key, interval_events, close, end))
+        for each in lives:
+            versions.extend(_derive_life(spec, key, each, end))
         if versions:
             out[key] = versions
     return out
 
 
-def _derive_interval(
-    spec: Scd2Spec,
-    key: str,
-    events: Sequence[_Event],
-    close: datetime | None,
-    end: datetime,
-) -> list[Version]:
-    sight = events[0]
-    begin = sight.at
-    if begin is None:
-        msg = f"{spec.dataset}: a first sight needs its start"
-        raise Scd2Error(msg)
-    if close is not None and close <= begin:
+def _derive_life(spec: Scd2Spec, key: str, life: _Life, end: datetime) -> list[Version]:
+    if life.empty:
         return []
+    close = life.close
     slices = _group_slices(spec)
-
-    def clamp(event: _Event) -> datetime:
-        return begin if event.at is None else max(event.at, begin)
-
     bounds = sorted(
-        {begin} | {clamp(e) for e in events[1:] if close is None or clamp(e) < close}
+        {life.begin}
+        | {
+            life.clamp(e)
+            for e in life.events
+            if not e.fill and (close is None or life.clamp(e) < close)
+        }
     )
-    pieces: list[_Piece] = []
+    pieces: list[tuple[datetime, tuple[object, ...]]] = []
     for moment in bounds:
         values: list[object] = []
-        newest = sight
         for index, (_group, cols) in enumerate(slices):
-            chosen = sight
-            for event in events[1:]:
+            chosen = life.events[0]
+            for event in life.events:
                 if (
-                    event.group == index
-                    and clamp(event) <= moment
+                    event.group in (index, _ALL)
+                    and not event.fill
+                    and life.clamp(event) <= moment
                     and event.rank > chosen.rank
                 ):
                     chosen = event
+            if all(value is None for value in chosen.values[cols]):
+                fills = [
+                    e
+                    for e in life.events
+                    if e.fill and e.group == index and e.rank > chosen.rank
+                ]
+                if fills:
+                    chosen = min(fills, key=lambda e: e.rank)
             values.extend(chosen.values[cols])
-            if chosen.rank > newest.rank:
-                newest = chosen
-        if pieces and pieces[-1].values == tuple(values):
-            if newest.rank > pieces[-1].newest.rank:
-                pieces[-1].newest = newest
-            continue
-        pieces.append(_Piece(moment, tuple(values), newest))
+        if not pieces or pieces[-1][1] != tuple(values):
+            pieces.append((moment, tuple(values)))
     out = []
-    for index, piece in enumerate(pieces):
-        valid_to = pieces[index + 1].start if index + 1 < len(pieces) else close
-        out.append(
-            Version(
-                key,
-                piece.values,
-                piece.newest.updated_at,
-                piece.start,
-                valid_to,
-                _current(piece.start, valid_to, end),
-                "",
-            )
-        )
+    for index, (start, values_) in enumerate(pieces):
+        valid_to = pieces[index + 1][0] if index + 1 < len(pieces) else close
+        current = _current(start, valid_to, end)
+        out.append(Version(key, values_, None, start, valid_to, current, ""))
     return out
 
 
-@dataclass(slots=True)
-class _Piece:
-    start: datetime
-    values: tuple[object, ...]
-    newest: _Event
-
-
 def without_lineage(
-    versions: Mapping[str, Sequence[Version]],
+    versions: Mapping[str, Sequence[Version]], *, updated_at: bool = False
 ) -> dict[str, list[tuple[object, ...]]]:
-    """Versions as comparable tuples, without ``written_execution``."""
+    """Versions as comparable tuples, without ``written_execution``.
+
+    ``updated_at`` is kept only when asked: it is write lineage, equal
+    across incremental runs (one at a time, batches, a rebuild) but not
+    defined by the oracle.
+    """
     return {
         key: [
-            (v.values, v.updated_at, v.valid_from, v.valid_to, v.is_current)
+            (v.values, v.updated_at if updated_at else None)
+            + (v.valid_from, v.valid_to, v.is_current)
             for v in sorted(vs, key=lambda v: v.valid_from)
         ]
         for key, vs in versions.items()
@@ -791,7 +854,7 @@ def as_of(versions: Iterable[Version], at: datetime) -> Version | None:
     return None
 
 
-_IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_IDENT = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 
 def as_of_join_sql(
@@ -805,7 +868,7 @@ def as_of_join_sql(
     value is ever rendered.
     """
     names = [fact, at, dim, *(name for pair in keys for name in pair)]
-    if not keys or any(_IDENT.match(name) is None for name in names):
+    if not keys or any(_IDENT.fullmatch(name) is None for name in names):
         msg = "as-of join takes lower-case identifiers and at least one key"
         raise Scd2Error(msg)
     joins = [f"{dim}.{d} = {fact}.{f}" for f, d in keys]
