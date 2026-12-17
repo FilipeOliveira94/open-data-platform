@@ -1,0 +1,818 @@
+"""SCD Type 2 rules for the BioGuardia snapshot dimensions (ODP-173, ODP-96).
+
+Five ``bioguardia_ops`` tables arrive as daily full snapshots: ``devices``,
+``staff``, ``species``, ``reserves`` and ``zones``. Their history is built by
+comparing each snapshot execution with the versions already known. This
+module holds the rules only, in plain Python: the table specs, the planner
+that picks the executions to apply, the versioning of one execution, the
+declarative oracle the versioning must equal, and the as-of lookup. The
+Spark writer (ODP-174) moves rows in and out; it does not decide versions.
+
+A version holds the tracked columns of a key, the source ``updated_at``,
+``valid_from`` (inclusive), ``valid_to`` (exclusive; ``None`` is open),
+``is_current`` and ``written_execution``, the last execution that wrote it.
+
+Rules (``docs/architecture/silver-layer.md#scd-type-2-odp-96``):
+
+- **Groups.** Tracked columns are grouped by the business time that dates
+  them. A group whose values differ from the key's last version is a change.
+  Its effective time is the group's effective column (a date means 00:00 at
+  ``-03:00``). An undated group, or a dated one whose column is empty, takes
+  ``updated_at`` when it falls inside the window, else the window start. The
+  window runs from the end of the previous applied export date to the end of
+  this one.
+- **Apply.** A change sets its group's columns on every version from its
+  effective time onward: it splits the version that holds that time and
+  merges neighbours that end up equal. A late change therefore opens its
+  version at its effective time and shortens the previous one, and a change
+  of another group in between keeps its own columns. A time before the
+  key's first version is clamped to that version's start.
+- **Future.** A change dated after the window is a pending version.
+  ``is_current`` is ``valid_from <= end < valid_to`` for the end of the
+  latest applied export date, so the pending version turns current on the
+  run whose window reaches it. :func:`affected_keys` names every key a run
+  must rewrite, including keys with a version starting or ending inside the
+  window.
+- **Delete.** A key the snapshot lacks has its open version closed at the
+  window start; versions that start later (pending ones) are removed.
+- **First sight.** A new key opens one version at the latest of the window
+  start and its dated effective times; in the first execution ever there is
+  no window start (Filipe, 2026-12-17).
+- **No version.** A repeated snapshot, a version 2 of the latest date or a
+  change to an untracked column adds nothing. An execution at or behind the
+  watermark is not applied (:func:`plan_executions`).
+- **Backfill.** A group marked ``backfill_null`` (``devices.power_source``,
+  added by schema version 2) going from empty to a value is set on every
+  version of the key, so it adds no version; later changes are versioned.
+- Two changes inside one window keep only the end-of-window state.
+
+The functions never print or raise with a row value (AGENTS.md section 8):
+messages name the dataset, the column or the rule.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+
+SOURCE_ID = "bioguardia_ops"
+UPDATED_AT = "updated_at"
+LOCAL = timezone(timedelta(hours=-3))
+"""The agency's business offset; a date means 00:00 here."""
+
+Row = Mapping[str, object]
+
+
+class Scd2Error(ValueError):
+    """A spec, an execution id or a version list breaks a rule."""
+
+
+@dataclass(frozen=True, slots=True)
+class Group:
+    """Tracked columns that change together, and the column that dates them."""
+
+    name: str
+    columns: tuple[str, ...]
+    effective: str | None = None
+    backfill_null: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Scd2Spec:
+    """One Type 2 dimension over one snapshot table."""
+
+    dataset: str
+    key: str
+    groups: tuple[Group, ...]
+
+    @property
+    def tracked(self) -> tuple[str, ...]:
+        return tuple(col for group in self.groups for col in group.columns)
+
+    @property
+    def effective_columns(self) -> tuple[str, ...]:
+        return tuple(g.effective for g in self.groups if g.effective is not None)
+
+    @property
+    def read_columns(self) -> tuple[str, ...]:
+        """Every snapshot column the rules read: nothing else enters."""
+        extra = [c for c in self.effective_columns if c not in self.tracked]
+        return (self.key, *self.tracked, *extra, UPDATED_AT)
+
+    @property
+    def table_name(self) -> str:
+        return f"{SOURCE_ID}__{self.dataset}_scd2"
+
+    def values(self, row: Row) -> tuple[object, ...]:
+        return tuple(row.get(col) for col in self.tracked)
+
+
+SPECS: dict[str, Scd2Spec] = {
+    spec.dataset: spec
+    for spec in (
+        Scd2Spec(
+            "devices",
+            "device_id",
+            (
+                Group(
+                    "calibration",
+                    ("calibration_offset", "calibration_gain", "calibrated_at"),
+                    effective="calibrated_at",
+                ),
+                Group(
+                    "status",
+                    ("status", "status_changed_at", "decommissioned_on"),
+                    effective="status_changed_at",
+                ),
+                Group("placement", ("zone_id", "reserve_id", "lat", "lon")),
+                Group(
+                    "registry",
+                    ("device_type", "model", "installed_on", "firmware_version"),
+                ),
+                Group("power", ("power_source",), backfill_null=True),
+            ),
+        ),
+        Scd2Spec(
+            "staff",
+            "staff_id",
+            (
+                Group(
+                    "assignment",
+                    ("assigned_reserve_id", "team_code", "assignment_effective_from"),
+                    effective="assignment_effective_from",
+                ),
+                Group("role", ("role",)),
+                Group("status", ("status",)),
+            ),
+        ),
+        Scd2Spec(
+            "species",
+            "species_id",
+            (
+                Group(
+                    "assessment",
+                    ("conservation_status", "assessed_on"),
+                    effective="assessed_on",
+                ),
+                Group(
+                    "reference",
+                    (
+                        "scientific_name",
+                        "common_name_pt",
+                        "family",
+                        "taxon_group",
+                        "endemic",
+                        "sensitive_location",
+                        "native_tree",
+                        "wood_density_g_cm3",
+                    ),
+                ),
+            ),
+        ),
+        Scd2Spec(
+            "reserves",
+            "reserve_id",
+            (
+                Group(
+                    "manager",
+                    ("manager_staff_id", "manager_assigned_on"),
+                    effective="manager_assigned_on",
+                ),
+                Group(
+                    "area", ("area_ha", "area_revised_on"), effective="area_revised_on"
+                ),
+                Group(
+                    "profile",
+                    (
+                        "reserve_name",
+                        "category",
+                        "uf",
+                        "municipality_code",
+                        "municipality_name",
+                        "centroid_lat",
+                        "centroid_lon",
+                        "established_on",
+                        "protection_tier",
+                        "management_plan_status",
+                    ),
+                ),
+            ),
+        ),
+        Scd2Spec(
+            "zones",
+            "zone_id",
+            (
+                # risk_assessed_on moves on every 1st; it dates the class only.
+                Group("risk", ("fire_risk_class",), effective="risk_assessed_on"),
+                Group(
+                    "profile",
+                    (
+                        "reserve_id",
+                        "zone_code",
+                        "zone_type",
+                        "centroid_lat",
+                        "centroid_lon",
+                        "area_ha",
+                        "elevation_m",
+                    ),
+                ),
+            ),
+        ),
+    )
+}
+
+
+# -- executions and the plan ------------------------------------------------
+
+_EXECUTION = re.compile(r"^(\d{4}-\d{2}-\d{2})-v([1-9]\d{0,5})$")
+
+
+@dataclass(frozen=True, order=True, slots=True)
+class Execution:
+    """A drop execution ``<date>-v<N>``, ordered by export date then version."""
+
+    export_date: date
+    version: int
+
+    @classmethod
+    def parse(cls, execution_id: str) -> Execution:
+        match = _EXECUTION.match(execution_id)
+        if match is None:
+            msg = "execution id must be <YYYY-MM-DD>-v<N>"
+            raise Scd2Error(msg)
+        return cls(date.fromisoformat(match.group(1)), int(match.group(2)))
+
+    @property
+    def id(self) -> str:
+        return f"{self.export_date.isoformat()}-v{self.version}"
+
+    @property
+    def end(self) -> datetime:
+        """The snapshot's as-of instant: the end of the export date, local."""
+        return datetime.combine(self.export_date + timedelta(days=1), time(), LOCAL)
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    """One execution to apply and the start of its window."""
+
+    execution: Execution
+    window_start: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class Plan:
+    """The executions a run applies, in order, and those behind the watermark."""
+
+    steps: tuple[Step, ...]
+    behind: tuple[Execution, ...]
+    watermark: Execution | None
+
+
+def plan_executions(
+    in_force: Iterable[str],
+    *,
+    applied: Iterable[str] = (),
+    written: str | None = None,
+) -> Plan:
+    """Choose the executions to apply after the watermark.
+
+    ``in_force`` are the whole executions no higher version supersedes,
+    ``applied`` those the audit recorded, ``written`` the table's greatest
+    ``written_execution``. The watermark is the greatest of the last two, so
+    a retry after a committed write whose audit row was lost re-applies
+    nothing older. An execution in force at or behind the watermark that
+    the audit lacks is returned in ``behind``: a late older execution, or one
+    of a committed batch; neither changes the table.
+    """
+    force = sorted({Execution.parse(e) for e in in_force})
+    done = {Execution.parse(e) for e in applied}
+    if written is not None:
+        done.add(Execution.parse(written))
+    watermark = max(done, default=None)
+    steps: list[Step] = []
+    behind: list[Execution] = []
+    previous = watermark
+    for execution in force:
+        if watermark is not None and execution <= watermark:
+            if execution not in done:
+                behind.append(execution)
+            continue
+        steps.append(Step(execution, None if previous is None else previous.end))
+        previous = execution
+    return Plan(tuple(steps), tuple(behind), watermark)
+
+
+# -- versions ---------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Version:
+    """One row of a Type 2 table; ``values`` follow ``Scd2Spec.tracked``."""
+
+    key: str
+    values: tuple[object, ...]
+    updated_at: datetime | None
+    valid_from: datetime
+    valid_to: datetime | None
+    is_current: bool
+    written_execution: str
+
+
+@dataclass(slots=True)
+class _Segment:
+    values: list[object]
+    updated_at: datetime | None
+    valid_from: datetime
+    valid_to: datetime | None
+    touched: bool = False
+
+
+def instant(value: object) -> datetime:
+    """A business time as an aware instant; a date is 00:00 at ``-03:00``."""
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            msg = "a business timestamp must carry its offset"
+            raise Scd2Error(msg)
+        return value
+    if isinstance(value, date):
+        return datetime.combine(value, time(), LOCAL)
+    msg = "a business time must be a date or a timestamp"
+    raise Scd2Error(msg)
+
+
+def first_sight_start(
+    spec: Scd2Spec, row: Row, window_start: datetime | None
+) -> datetime:
+    """Where a new key's first version starts (rule "First sight")."""
+    times = [instant(row[c]) for c in spec.effective_columns if row.get(c) is not None]
+    if window_start is not None:
+        times.append(window_start)
+    if times:
+        return max(times)
+    return _updated_at(row)
+
+
+def change_time(
+    group: Group,
+    old: Sequence[object],
+    row: Row,
+    step: Step,
+) -> datetime | None:
+    """The effective time of a group change; ``None`` means the key's start."""
+    if group.backfill_null and all(value is None for value in old):
+        return None
+    if group.effective is not None and row.get(group.effective) is not None:
+        return instant(row[group.effective])
+    start, end = step.window_start, step.execution.end
+    updated = row.get(UPDATED_AT)
+    if isinstance(updated, datetime):
+        updated = instant(updated)
+        if (start is None or start < updated) and updated <= end:
+            return updated
+    if start is not None:
+        return start
+    return _updated_at(row)
+
+
+def _updated_at(row: Row) -> datetime:
+    value = row.get(UPDATED_AT)
+    if not isinstance(value, datetime):
+        msg = f"{UPDATED_AT} is required to date the change"
+        raise Scd2Error(msg)
+    return instant(value)
+
+
+def _group_slices(spec: Scd2Spec) -> list[tuple[Group, slice]]:
+    out = []
+    index = 0
+    for group in spec.groups:
+        out.append((group, slice(index, index + len(group.columns))))
+        index += len(group.columns)
+    return out
+
+
+def _current(
+    segment_from: datetime, segment_to: datetime | None, end: datetime
+) -> bool:
+    return segment_from <= end and (segment_to is None or end < segment_to)
+
+
+def _check_versions(spec: Scd2Spec, key: str, versions: Sequence[Version]) -> None:
+    for version in versions:
+        if version.key != key or len(version.values) != len(spec.tracked):
+            msg = f"{spec.dataset}: a version does not match its key or spec"
+            raise Scd2Error(msg)
+    for earlier, later in zip(versions, versions[1:], strict=False):
+        if earlier.valid_to is None or earlier.valid_to > later.valid_from:
+            msg = f"{spec.dataset}: versions of one key overlap"
+            raise Scd2Error(msg)
+    for version in versions:
+        if version.valid_to is not None and version.valid_to <= version.valid_from:
+            msg = f"{spec.dataset}: a version ends before it starts"
+            raise Scd2Error(msg)
+
+
+def _existence_start(segments: Sequence[_Segment]) -> int:
+    """Index of the first segment of the key's latest contiguous run."""
+    index = len(segments) - 1
+    while index > 0 and segments[index - 1].valid_to == segments[index].valid_from:
+        index -= 1
+    return index
+
+
+def apply_key(
+    spec: Scd2Spec,
+    key: str,
+    versions: Sequence[Version],
+    row: Row | None,
+    step: Step,
+) -> list[Version]:
+    """Apply one execution to one key: its new list of versions.
+
+    ``row`` is the key's snapshot row, or ``None`` when the snapshot lacks
+    the key. Versions that come out unchanged keep their
+    ``written_execution``; every other one carries this execution's id.
+    """
+    old = sorted(versions, key=lambda v: v.valid_from)
+    _check_versions(spec, key, old)
+    segments = [
+        _Segment(list(v.values), v.updated_at, v.valid_from, v.valid_to) for v in old
+    ]
+    start, end = step.window_start, step.execution.end
+    last = segments[-1] if segments else None
+    is_open = last is not None and last.valid_to is None
+    if row is None:
+        if is_open:
+            _close(segments, start if start is not None else end)
+    elif not is_open:
+        begin = first_sight_start(spec, row, start)
+        if last is not None and last.valid_to is not None and begin < last.valid_to:
+            begin = last.valid_to
+        segments.append(
+            _Segment(list(spec.values(row)), _optional_instant(row), begin, None, True)
+        )
+    else:
+        assert last is not None
+        first = segments[_existence_start(segments)].valid_from
+        new = spec.values(row)
+        updated = _optional_instant(row)
+        for group, cols in _group_slices(spec):
+            old_values = tuple(last.values[cols])
+            if old_values == tuple(new[cols]):
+                continue
+            when = change_time(group, old_values, row, step)
+            at = first if when is None else max(when, first)
+            _set_from(segments, at, cols, new, updated)
+        _merge(segments)
+    return _versions(spec, key, segments, old, step)
+
+
+def _optional_instant(row: Row) -> datetime | None:
+    value = row.get(UPDATED_AT)
+    return instant(value) if isinstance(value, datetime) else None
+
+
+def _close(segments: list[_Segment], at: datetime) -> None:
+    keep = [s for s in segments if s.valid_from < at]
+    for segment in keep:
+        if segment.valid_to is None or segment.valid_to > at:
+            segment.valid_to = at
+    segments[:] = keep
+
+
+def _set_from(
+    segments: list[_Segment],
+    at: datetime,
+    cols: slice,
+    new: Sequence[object],
+    updated_at: datetime | None,
+) -> None:
+    """Set a group's columns on every segment from ``at`` on, splitting one."""
+    for index, segment in enumerate(segments):
+        if segment.valid_from < at and (
+            segment.valid_to is None or at < segment.valid_to
+        ):
+            tail = _Segment(
+                list(segment.values), segment.updated_at, at, segment.valid_to
+            )
+            segment.valid_to = at
+            segments.insert(index + 1, tail)
+            break
+    for segment in segments:
+        if segment.valid_from >= at:
+            segment.values[cols] = list(new[cols])
+            segment.updated_at = updated_at
+            segment.touched = True
+
+
+def _merge(segments: list[_Segment]) -> None:
+    """Join neighbours with equal values; the later-written ``updated_at`` wins."""
+    merged: list[_Segment] = []
+    for segment in segments:
+        prev = merged[-1] if merged else None
+        if (
+            prev is not None
+            and prev.valid_to == segment.valid_from
+            and prev.values == segment.values
+        ):
+            prev.valid_to = segment.valid_to
+            if segment.touched:
+                prev.updated_at = segment.updated_at
+                prev.touched = True
+            continue
+        merged.append(segment)
+    segments[:] = merged
+
+
+def _versions(
+    spec: Scd2Spec,
+    key: str,
+    segments: Sequence[_Segment],
+    old: Sequence[Version],
+    step: Step,
+) -> list[Version]:
+    before = {v.valid_from: v for v in old}
+    end = step.execution.end
+    out = []
+    for segment in segments:
+        candidate = Version(
+            key,
+            tuple(segment.values),
+            segment.updated_at,
+            segment.valid_from,
+            segment.valid_to,
+            _current(segment.valid_from, segment.valid_to, end),
+            step.execution.id,
+        )
+        previous = before.get(segment.valid_from)
+        if previous is not None and _same(previous, candidate):
+            candidate = previous
+        out.append(candidate)
+    _check_versions(spec, key, out)
+    return out
+
+
+def _same(left: Version, right: Version) -> bool:
+    return (
+        left.values == right.values
+        and left.updated_at == right.updated_at
+        and left.valid_to == right.valid_to
+        and left.is_current == right.is_current
+    )
+
+
+def affected_keys(
+    spec: Scd2Spec,
+    versions: Mapping[str, Sequence[Version]],
+    rows: Mapping[str, Row],
+    step: Step,
+) -> frozenset[str]:
+    """The keys a run must rewrite for one execution.
+
+    New, deleted and changed keys, and every key with a version that starts
+    or ends inside the window, whose ``is_current`` may flip. The Spark
+    writer narrows its driver input with the same rule.
+    """
+    start, end = step.window_start, step.execution.end
+    out = set()
+    for key in set(versions) | set(rows):
+        known = sorted(versions.get(key, ()), key=lambda v: v.valid_from)
+        last = known[-1] if known else None
+        is_open = last is not None and last.valid_to is None
+        row = rows.get(key)
+        if (row is None) == is_open:
+            out.add(key)
+        elif row is not None and last is not None and last.values != spec.values(row):
+            out.add(key)
+        elif any(
+            _in_window(v.valid_from, start, end) or _in_window(v.valid_to, start, end)
+            for v in known
+        ):
+            out.add(key)
+    return frozenset(out)
+
+
+def _in_window(moment: datetime | None, start: datetime | None, end: datetime) -> bool:
+    return moment is not None and (start is None or start < moment) and moment <= end
+
+
+def apply_snapshot(
+    spec: Scd2Spec,
+    versions: Mapping[str, Sequence[Version]],
+    rows: Mapping[str, Row],
+    step: Step,
+) -> dict[str, list[Version]]:
+    """Apply one execution to the :func:`affected_keys` of a table.
+
+    ``rows`` is the whole snapshot of the execution (key to row), or at
+    least the rows of every key in ``versions``. Returns the new version
+    lists of the affected keys only; other keys are unchanged.
+    """
+    return {
+        key: apply_key(spec, key, versions.get(key, ()), rows.get(key), step)
+        for key in sorted(affected_keys(spec, versions, rows, step))
+    }
+
+
+def apply_history(
+    spec: Scd2Spec,
+    snapshots: Sequence[tuple[Step, Mapping[str, Row]]],
+    versions: Mapping[str, Sequence[Version]] | None = None,
+) -> dict[str, list[Version]]:
+    """Apply executions in order; from nothing, this is a full rebuild."""
+    state = {key: list(vs) for key, vs in (versions or {}).items()}
+    for step, rows in snapshots:
+        state.update(apply_snapshot(spec, state, rows, step))
+    return {key: vs for key, vs in state.items() if vs}
+
+
+# -- the declarative oracle -------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _Event:
+    rank: int
+    group: int | None  # None: first sight, all groups
+    values: tuple[object, ...]
+    at: datetime | None
+    updated_at: datetime | None
+
+
+def derive_versions(
+    spec: Scd2Spec, snapshots: Sequence[tuple[Step, Mapping[str, Row]]]
+) -> dict[str, list[Version]]:
+    """The versions the rules define, computed without the incremental path.
+
+    For each key and group, the value at time ``s`` is the value of the
+    last-entered change dated at or before ``s``. Versions are the maximal
+    intervals with a constant tuple inside the key's existence intervals.
+    ``written_execution`` is left empty: compare with :func:`without_lineage`.
+    """
+    if not snapshots:
+        return {}
+    end = snapshots[-1][0].execution.end
+    keys = sorted({key for _step, rows in snapshots for key in rows})
+    slices = _group_slices(spec)
+    out: dict[str, list[Version]] = {}
+    for key in keys:
+        intervals: list[tuple[list[_Event], datetime | None]] = []
+        events: list[_Event] | None = None
+        previous: tuple[object, ...] | None = None
+        last_end: datetime | None = None
+        for rank, (step, rows) in enumerate(snapshots):
+            row = rows.get(key)
+            if row is None:
+                if events is not None:
+                    at = step.window_start or step.execution.end
+                    intervals.append((events, at))
+                    begin = events[0].at
+                    if begin is not None and at > begin:
+                        last_end = at
+                    events, previous = None, None
+                continue
+            values = spec.values(row)
+            if events is None:
+                begin = first_sight_start(spec, row, step.window_start)
+                if last_end is not None and begin < last_end:
+                    begin = last_end
+                events = [_Event(rank, None, values, begin, _optional_instant(row))]
+            elif previous is not None:
+                for index, (group, cols) in enumerate(slices):
+                    if previous[cols] != values[cols]:
+                        at = change_time(group, previous[cols], row, step)
+                        events.append(
+                            _Event(rank, index, values, at, _optional_instant(row))
+                        )
+            previous = values
+        if events is not None:
+            intervals.append((events, None))
+        versions = []
+        for interval_events, close in intervals:
+            versions.extend(_derive_interval(spec, key, interval_events, close, end))
+        if versions:
+            out[key] = versions
+    return out
+
+
+def _derive_interval(
+    spec: Scd2Spec,
+    key: str,
+    events: Sequence[_Event],
+    close: datetime | None,
+    end: datetime,
+) -> list[Version]:
+    sight = events[0]
+    begin = sight.at
+    if begin is None:
+        msg = f"{spec.dataset}: a first sight needs its start"
+        raise Scd2Error(msg)
+    if close is not None and close <= begin:
+        return []
+    slices = _group_slices(spec)
+
+    def clamp(event: _Event) -> datetime:
+        return begin if event.at is None else max(event.at, begin)
+
+    bounds = sorted(
+        {begin} | {clamp(e) for e in events[1:] if close is None or clamp(e) < close}
+    )
+    pieces: list[_Piece] = []
+    for moment in bounds:
+        values: list[object] = []
+        newest = sight
+        for index, (_group, cols) in enumerate(slices):
+            chosen = sight
+            for event in events[1:]:
+                if (
+                    event.group == index
+                    and clamp(event) <= moment
+                    and event.rank > chosen.rank
+                ):
+                    chosen = event
+            values.extend(chosen.values[cols])
+            if chosen.rank > newest.rank:
+                newest = chosen
+        if pieces and pieces[-1].values == tuple(values):
+            if newest.rank > pieces[-1].newest.rank:
+                pieces[-1].newest = newest
+            continue
+        pieces.append(_Piece(moment, tuple(values), newest))
+    out = []
+    for index, piece in enumerate(pieces):
+        valid_to = pieces[index + 1].start if index + 1 < len(pieces) else close
+        out.append(
+            Version(
+                key,
+                piece.values,
+                piece.newest.updated_at,
+                piece.start,
+                valid_to,
+                _current(piece.start, valid_to, end),
+                "",
+            )
+        )
+    return out
+
+
+@dataclass(slots=True)
+class _Piece:
+    start: datetime
+    values: tuple[object, ...]
+    newest: _Event
+
+
+def without_lineage(
+    versions: Mapping[str, Sequence[Version]],
+) -> dict[str, list[tuple[object, ...]]]:
+    """Versions as comparable tuples, without ``written_execution``."""
+    return {
+        key: [
+            (v.values, v.updated_at, v.valid_from, v.valid_to, v.is_current)
+            for v in sorted(vs, key=lambda v: v.valid_from)
+        ]
+        for key, vs in versions.items()
+        if vs
+    }
+
+
+# -- as-of ------------------------------------------------------------------
+
+
+def as_of(versions: Iterable[Version], at: datetime) -> Version | None:
+    """The version valid at ``at``, or ``None`` when none is."""
+    for version in versions:
+        if version.valid_from <= at and (
+            version.valid_to is None or at < version.valid_to
+        ):
+            return version
+    return None
+
+
+_IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+
+
+def as_of_join_sql(
+    *, fact: str, at: str, dim: str, keys: Sequence[tuple[str, str]]
+) -> str:
+    """Join predicate of a fact row to the dimension version valid at ``at``.
+
+    ``fact`` and ``dim`` are table aliases, ``at`` the fact's timestamp
+    column, ``keys`` pairs of (fact column, dimension column). Identifiers
+    only, unquoted lower-case, so Spark and Trino read the same text; no
+    value is ever rendered.
+    """
+    names = [fact, at, dim, *(name for pair in keys for name in pair)]
+    if not keys or any(_IDENT.match(name) is None for name in names):
+        msg = "as-of join takes lower-case identifiers and at least one key"
+        raise Scd2Error(msg)
+    joins = [f"{dim}.{d} = {fact}.{f}" for f, d in keys]
+    return " AND ".join(
+        [
+            *joins,
+            f"{fact}.{at} >= {dim}.valid_from",
+            f"({dim}.valid_to IS NULL OR {fact}.{at} < {dim}.valid_to)",
+        ]
+    )
