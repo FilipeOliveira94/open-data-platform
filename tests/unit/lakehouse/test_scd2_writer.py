@@ -398,24 +398,26 @@ def test_nothing_past_the_watermark_writes_nothing() -> None:
     assert not [s for s in spark.statements if s.startswith("MERGE")]
 
 
-def test_a_dropped_table_with_applied_audit_rows_fails() -> None:
-    """The watermark would keep a recreated table empty: ask for a rebuild."""
+def test_a_table_without_a_commit_ignores_the_audit_watermark() -> None:
+    """A dropped table, or one whose only runs wrote nothing, is re-applied."""
     answers = _answers()
     answers["SELECT DISTINCT execution_id"] = [{"execution_id": "2026-10-01-v1"}]
     answers["AS commits"] = [{"commits": 0}]
     spark = FakeSpark(answers)
-    with pytest.raises(ValueError, match="no commit but the audit has 1 applied"):
-        run_table(spark, _plan(), _plan().tables[0], lambda _l: None)
-    assert not [s for s in spark.statements if s.startswith("MERGE")]
+    result = run_table(spark, _plan(), _plan().tables[0], lambda _l: None)
+    assert result["audit_ignored"] is True
+    assert result["steps"] == ["2026-10-01-v1"] and result["commit"] is True
+    assert [s for s in spark.statements if s.startswith("MERGE INTO silver.")]
 
 
-def test_a_table_emptied_by_its_own_runs_goes_on() -> None:
-    """An allowed empty snapshot leaves no row but a commit: not a drop."""
+def test_a_table_with_a_commit_keeps_the_audit_watermark() -> None:
+    """A table emptied by its own runs has commits: the audit holds."""
     answers = _answers()
     answers["SELECT DISTINCT execution_id"] = [{"execution_id": "2026-10-01-v1"}]
     answers["AS commits"] = [{"commits": 2}]
     spark = FakeSpark(answers)
     result = run_table(spark, _plan(), _plan().tables[0], lambda _l: None)
+    assert result["audit_ignored"] is False
     assert result["steps"] == [] and result["watermark"] == "2026-10-01-v1"
 
 

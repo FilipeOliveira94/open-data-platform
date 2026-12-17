@@ -250,20 +250,18 @@ def run_table(
         spark.sql(statement)
     applied: list[str] = []
     written: list[str] = []
+    audit_ignored = False
     if not rebuild:
         for statement in sql.create_table():
             spark.sql(statement)
         written = [str(r[0]) for r in spark.sql(sql.written()).collect() if r[0]]
         applied = [str(r[0]) for r in spark.sql(sql.applied()).collect()]
         commits = spark.sql(sql.commits()).collect()
-        if applied and not written and not (commits and int(commits[0][0])):
-            # A dropped table comes back empty, and the audit's watermark
-            # would keep it empty.
-            msg = (
-                f"{table.dataset}: {sql.name} has no commit but the audit has "
-                f"{len(applied)} applied executions; run with --full-rebuild"
-            )
-            raise Scd2WriteError(msg)
+        if applied and not (commits and int(commits[0][0])):
+            # A table with no commit was never written or was dropped and
+            # recreated: the audit's watermark would keep it empty, so every
+            # execution in force applies, as in a full rebuild.
+            applied, audit_ignored = [], True
     run = plan_table(
         table.in_force, applied=applied, written=written, full_rebuild=rebuild
     )
@@ -273,6 +271,7 @@ def run_table(
         "steps": [s.execution.id for s in run.steps],
         "behind": [e.id for e in run.behind],
         "watermark": None if run.watermark is None else run.watermark.id,
+        "audit_ignored": audit_ignored,
     }
     rewritten: list[int] = []
     if run.steps:

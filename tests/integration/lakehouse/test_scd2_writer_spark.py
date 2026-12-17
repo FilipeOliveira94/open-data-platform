@@ -584,6 +584,22 @@ def test_spark_writer_equals_the_oracle_on_every_column() -> None:
         failed = _job(bad, f"r5-{run}")
         after_bad = _spark_sql(devices.snapshots("devices.bad"), f"r5check-{run}")
 
+        # A dropped table comes back whole although the audit has its rows.
+        zones = tables["zones"]
+        _spark_sql(f"DROP TABLE {zones.sql.target} PURGE;", f"drop-zones-{run}")
+        dropped = dict(plan(1), tables=[plan(1)["tables"][list(tables).index("zones")]])
+        recovered = _run_job(dropped, f"r5b-{run}")
+        after_drop = _spark_sql(
+            "\n".join(
+                zones.compare(
+                    "zones.recovered",
+                    _oracle(zones.spec, zones.history, batches["zones"]),
+                    lineage=False,
+                )
+            ),
+            f"r5bcheck-{run}",
+        )
+
         _run_job(plan(1, full_rebuild=True), f"r6-{run}")
         rebuild_checks = []
         for dataset, table in tables.items():
@@ -623,3 +639,9 @@ def test_spark_writer_equals_the_oracle_on_every_column() -> None:
     # spark-submit's PythonRunner merges the job's stderr into its stdout.
     assert "Bronze has no row for 2026-12-31-v1" in failed.stdout, failed.stdout[-2000:]
     assert after_bad["devices.bad.snapshots"] == after_retry["devices.retry.snapshots"]
+    # A table with no commit ignores the audit's watermark and is re-applied.
+    assert recovered[0]["audit_ignored"] is True, recovered
+    zone_ids = frozenset(e for b in batches["zones"] for e in b)
+    assert len(recovered[0]["steps"]) == len(in_force(zone_ids)), recovered
+    assert after_drop["zones.recovered.only_table"] == "0"
+    assert after_drop["zones.recovered.only_expected"] == "0"
