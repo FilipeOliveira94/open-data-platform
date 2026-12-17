@@ -65,9 +65,10 @@ def reserves_rows(ctx: DayContext) -> Iterator[Row]:
         )
         tier = 1 + (reserve.index + len(tier_changes)) % 3
         manager = world.staff_at(reserve.index, until)
+        manager_changed = world.staff_changed_at(reserve.index, until)
         updated = max(
             [origin, *plan_changes[-1:], *revisions[-1:], *tier_changes[-1:]]
-            + ([manager.hired_at] if manager else [])
+            + ([manager_changed] if manager_changed is not None else [])
         )
         row = [
             reserve.reserve_id,
