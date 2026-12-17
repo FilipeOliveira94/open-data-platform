@@ -475,6 +475,10 @@ class TableSql:
     def written(self) -> str:
         return f"SELECT DISTINCT {_ident(WRITTEN)} FROM {self.target}"
 
+    def commits(self) -> str:
+        """The table's snapshot count: 0 for a table created and never written."""
+        return f"SELECT COUNT(*) AS commits FROM {self.target}.snapshots"
+
     def applied(self) -> str:
         audit = f"{AUDIT_SCHEMA}.{_ident(AUDIT_TABLE)}"
         return (

@@ -43,6 +43,7 @@ from open_data_platform.lakehouse.silver.scd2_spark import (
 )
 from open_data_platform.lakehouse.silver.scd2_writer import (
     DELETE,
+    Scd2WriteError,
     TableSql,
     apply_run,
     delete_row,
@@ -397,6 +398,27 @@ def test_nothing_past_the_watermark_writes_nothing() -> None:
     assert not [s for s in spark.statements if s.startswith("MERGE")]
 
 
+def test_a_dropped_table_with_applied_audit_rows_fails() -> None:
+    """The watermark would keep a recreated table empty: ask for a rebuild."""
+    answers = _answers()
+    answers["SELECT DISTINCT execution_id"] = [{"execution_id": "2026-10-01-v1"}]
+    answers["AS commits"] = [{"commits": 0}]
+    spark = FakeSpark(answers)
+    with pytest.raises(ValueError, match="no commit but the audit has 1 applied"):
+        run_table(spark, _plan(), _plan().tables[0], lambda _l: None)
+    assert not [s for s in spark.statements if s.startswith("MERGE")]
+
+
+def test_a_table_emptied_by_its_own_runs_goes_on() -> None:
+    """An allowed empty snapshot leaves no row but a commit: not a drop."""
+    answers = _answers()
+    answers["SELECT DISTINCT execution_id"] = [{"execution_id": "2026-10-01-v1"}]
+    answers["AS commits"] = [{"commits": 2}]
+    spark = FakeSpark(answers)
+    result = run_table(spark, _plan(), _plan().tables[0], lambda _l: None)
+    assert result["steps"] == [] and result["watermark"] == "2026-10-01-v1"
+
+
 def test_a_rebuild_is_one_create_or_replace() -> None:
     spark = FakeSpark(_answers())
     plan = _plan(full_rebuild=True)
@@ -479,6 +501,26 @@ def test_medallion_step_writes_the_plan_and_runs_the_job(tmp_path: Path) -> None
     plan = json.loads(Path(calls[0][-1]).read_text(encoding="utf-8"))
     assert plan["allow_empty"] == ["zones"]
     assert [t["dataset"] for t in plan["tables"]] == list(SPECS)
+
+
+def test_medallion_step_reports_a_plan_error_in_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from open_data_platform.lakehouse.silver import scd2_spark
+
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise Scd2WriteError("devices: two Bronze objects for 2026-10-01-v1")
+
+    monkeypatch.setattr(medallion_build, "ensure_catalog_database", lambda _env: None)
+    monkeypatch.setattr(scd2_spark, "build_plan", refuse)
+    with pytest.raises(medallion_build.MedallionBuildError, match="two Bronze"):
+        medallion_build.run_step(
+            "silver-scd2",
+            tmp_path / "run",
+            {"ODP_WAREHOUSE_BUCKET": "odp-warehouse"},
+            lambda _c, _e: 0,
+            registry=_registry(*SPECS),
+        )
 
 
 def test_job_plan_rejects_a_table_that_is_not_scd2() -> None:

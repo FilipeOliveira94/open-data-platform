@@ -746,17 +746,20 @@ def _silver_scd2(
     The plan names the executions in force and their Bronze objects; the
     job reads its own watermark per table. No execution in force: no Spark.
     """
-    from open_data_platform.lakehouse.silver.scd2 import SOURCE_ID
+    from open_data_platform.lakehouse.silver.scd2 import SOURCE_ID, Scd2Error
     from open_data_platform.lakehouse.silver.scd2_spark import build_plan
 
     ensure_catalog_database(env)
-    plan = build_plan(
-        registry.promoted,
-        run_label=work.name,
-        warehouse_bucket=env["ODP_WAREHOUSE_BUCKET"],
-        full_rebuild=full_rebuild,
-        allow_empty=frozenset(d for s, d in allow_volume_drop if s == SOURCE_ID),
-    )
+    try:
+        plan = build_plan(
+            registry.promoted,
+            run_label=work.name,
+            warehouse_bucket=env["ODP_WAREHOUSE_BUCKET"],
+            full_rebuild=full_rebuild,
+            allow_empty=frozenset(d for s, d in allow_volume_drop if s == SOURCE_ID),
+        )
+    except Scd2Error as exc:
+        raise MedallionBuildError(f"silver-scd2: {exc}") from None
     if not any(table.in_force for table in plan.tables):
         print("silver-scd2: no whole BioGuardia execution in Bronze; no table written")
         return False
