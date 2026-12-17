@@ -24,7 +24,7 @@ The BioGuardia daily exports and telemetry stream land in Bronze and Silver with
   - ODP-174: the Spark writer and the five `silver.bioguardia_ops__<entity>_scd2` tables.
   - ODP-96: the refresh wiring, the checks and the live evidence. It keeps its full acceptance and closes last.
 
-  The history comes from the Bronze executions, because Silver keeps only the latest snapshot. Changes are dated per group of columns by the business time that dates them, and a late change re-dates only its own group ([SCD Type 2](../architecture/silver-layer.md#scd-type-2-odp-96)). In the first execution, a key's first version starts at its latest dated effective time, so readings from before it get no calibrated value instead of a wrong one. `devices.power_source` going from empty to a value is backfilled without a version.
+  The history comes from the Bronze executions, because Silver keeps only the latest snapshot. Changes are dated per group of columns by the business time that dates them, and a late change re-dates only its own group ([SCD Type 2](../architecture/silver-layer.md#scd-type-2-odp-96)). In the first execution, a key's first version starts at its latest dated effective time, so readings from before it get no calibrated value instead of a wrong one. `devices.power_source` getting its first value in a device's life is backfilled without a version; once it held a value, a later empty is recorded (narrowed in code review, ODP-173).
 
 ## Reports
 

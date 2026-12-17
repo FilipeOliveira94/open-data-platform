@@ -48,9 +48,9 @@ Rules (``docs/architecture/silver-layer.md#scd-type-2-odp-96``):
   supersedes or a change to an untracked column adds nothing. An execution
   at or behind the watermark is not applied (:func:`plan_executions`).
 - **Backfill.** A group marked ``backfill_null`` (``devices.power_source``,
-  added by schema version 2) going from empty to a value is set on every
-  version of the key's life where it is still empty, so it adds no version
-  and keeps recorded values; later changes are versioned.
+  added by schema version 2) getting its first value in a key's life is set
+  on every version of that life, so it adds no version. Once the life held
+  a value, every change is versioned, a recorded empty included.
 - Two changes inside one window keep only the end-of-window state.
 
 The functions never print or raise with a row value (AGENTS.md section 8):
@@ -113,7 +113,16 @@ class Scd2Spec:
         return f"{SOURCE_ID}__{self.dataset}_scd2"
 
     def values(self, row: Row) -> tuple[object, ...]:
-        return tuple(row.get(col) for col in self.tracked)
+        """The tracked values of a snapshot row that has every read column.
+
+        A missing column would read as empty and version a change that never
+        happened, so it is an error; NULL is a value.
+        """
+        for col in self.read_columns:
+            if col not in row:
+                msg = f"{self.dataset}: snapshot row lacks column {col}"
+                raise Scd2Error(msg)
+        return tuple(row[col] for col in self.tracked)
 
 
 SPECS: dict[str, Scd2Spec] = {
@@ -233,7 +242,7 @@ SPECS: dict[str, Scd2Spec] = {
 
 # -- executions and the plan ------------------------------------------------
 
-_EXECUTION = re.compile(r"(\d{4}-\d{2}-\d{2})-v([1-9]\d{0,5})")
+_EXECUTION = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})-v([1-9][0-9]{0,5})")
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -245,11 +254,15 @@ class Execution:
 
     @classmethod
     def parse(cls, execution_id: str) -> Execution:
+        msg = "execution id must be <YYYY-MM-DD>-v<N>"
         match = _EXECUTION.fullmatch(execution_id)
         if match is None:
-            msg = "execution id must be <YYYY-MM-DD>-v<N>"
             raise Scd2Error(msg)
-        return cls(date.fromisoformat(match.group(1)), int(match.group(2)))
+        try:
+            export_date = date.fromisoformat(match.group(1))
+        except ValueError:
+            raise Scd2Error(msg) from None
+        return cls(export_date, int(match.group(2)))
 
     @property
     def id(self) -> str:
@@ -368,9 +381,17 @@ def first_sight_start(
     return _updated_at(row)
 
 
-def is_backfill(group: Group, old: Sequence[object]) -> bool:
-    """A ``backfill_null`` group going from empty: it fills, never versions."""
-    return group.backfill_null and all(value is None for value in old)
+def is_backfill(group: Group, life: Iterable[Sequence[object]]) -> bool:
+    """A ``backfill_null`` group the key's life never held a value for.
+
+    ``life`` is the group's values on each version of the key's current
+    life. Getting a value then fills every version and adds none (schema
+    version 2 adding ``power_source``). Once the life held a value, a later
+    empty is recorded, and leaving it is a change.
+    """
+    return group.backfill_null and all(
+        value is None for values in life for value in values
+    )
 
 
 def change_time(group: Group, row: Row, step: Step) -> datetime:
@@ -479,7 +500,7 @@ def apply_key(
             old_values = tuple(last.values[cols])
             if old_values == tuple(new[cols]):
                 continue
-            if is_backfill(group, old_values):
+            if is_backfill(group, (s.values[cols] for s in segments[life:])):
                 _fill(segments[life:], cols, new, updated)
                 continue
             at = max(change_time(group, row, step), first)
@@ -540,12 +561,11 @@ def _fill(
     new: Sequence[object],
     updated_at: datetime | None,
 ) -> None:
-    """Rule "Backfill": set the group where it is empty, keep recorded values."""
+    """Rule "Backfill": set the group on every version of a life without it."""
     for segment in segments:
-        if all(value is None for value in segment.values[cols]):
-            segment.values[cols] = list(new[cols])
-            segment.updated_at = updated_at
-            segment.touched = True
+        segment.values[cols] = list(new[cols])
+        segment.updated_at = updated_at
+        segment.touched = True
 
 
 def _merge(segments: list[_Segment]) -> None:
@@ -758,7 +778,8 @@ def derive_versions(
                 for index, (group, cols) in enumerate(slices):
                     if previous[cols] == values[cols]:
                         continue
-                    if is_backfill(group, previous[cols]):
+                    held = (v.values[cols] for v in _derive_life(spec, key, life, end))
+                    if group.backfill_null and is_backfill(group, held):
                         event = _Event(rank, index, values, None, fill=True)
                     else:
                         event = _Event(

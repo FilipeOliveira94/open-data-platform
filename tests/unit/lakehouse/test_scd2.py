@@ -217,7 +217,16 @@ def test_plan_retry_after_commit_without_audit_skips_older() -> None:
 
 
 @pytest.mark.parametrize(
-    "bad", ["2026-10-01", "2026-10-01-v0", "x-v1", "2026-10-01-v1'", "2026-10-01-v1\n"]
+    "bad",
+    [
+        "2026-10-01",
+        "2026-10-01-v0",
+        "x-v1",
+        "2026-10-01-v1'",
+        "2026-10-01-v1\n",
+        "2026-13-01-v1",
+        "２０２６-10-01-v1",  # full-width digits
+    ],
 )
 def test_execution_id_is_checked_without_echo(bad: str) -> None:
     with pytest.raises(Scd2Error) as caught:
@@ -652,13 +661,12 @@ def test_power_source_fills_every_version_then_versions_changes() -> None:
     assert column(DEVICES, versions[2], "power_source") == "grid"
 
 
-def test_power_source_backfill_keeps_recorded_values() -> None:
-    """Review finding: solar, then empty, then grid keeps the solar history."""
+def test_power_source_recorded_empty_is_versioned() -> None:
+    """Review findings: solar, then empty, then grid keeps both the solar
+    history and the recorded empty day."""
     solar = device(power_source="solar")
-    lost = device(
-        power_source=None, zone_id="ZON-000002", **{UPDATED_AT: at("2026-10-02", 7)}
-    )
-    grid = {**lost, "power_source": "grid", UPDATED_AT: at("2026-10-03", 7)}
+    lost = device(power_source=None, **{UPDATED_AT: at("2026-10-02", 7)})
+    grid = device(power_source="grid", **{UPDATED_AT: at("2026-10-03", 7)})
     result = run(
         DEVICES,
         ("2026-10-01-v1", [solar]),
@@ -666,26 +674,43 @@ def test_power_source_backfill_keeps_recorded_values() -> None:
         ("2026-10-03-v1", [grid]),
     )
     versions = result["SMK-000001"]
-    assert [column(DEVICES, v, "power_source") for v in versions] == ["solar", "grid"]
-    assert versions[1].valid_from == at("2026-10-02", 7)
+    assert spans(versions) == [
+        (at("2026-09-10", 10), at("2026-10-02", 7), False),
+        (at("2026-10-02", 7), at("2026-10-03", 7), False),
+        (at("2026-10-03", 7), None, True),
+    ]
+    assert [column(DEVICES, v, "power_source") for v in versions] == [
+        "solar",
+        None,
+        "grid",
+    ]
+    assert (
+        column(DEVICES, as_of(versions, at("2026-10-02", 12)), "power_source") is None
+    )
 
 
-def test_backfill_merging_back_keeps_the_newer_stamp() -> None:
-    """Solar, then empty, then solar: the fill joins the empty version back."""
-    solar = device(power_source="solar")
-    lost = device(power_source=None, **{UPDATED_AT: at("2026-10-02", 7)})
-    back = device(power_source="solar", **{UPDATED_AT: at("2026-10-03", 7)})
+def test_backfill_stamps_every_version_it_fills() -> None:
+    """Empty through a move, then solar: both versions get it and the stamp."""
+    moved = device(zone_id="ZON-000002", **{UPDATED_AT: at("2026-10-02", 7)})
+    solar = {**moved, "power_source": "solar", UPDATED_AT: at("2026-10-03", 7)}
     result = run(
         DEVICES,
-        ("2026-10-01-v1", [solar]),
-        ("2026-10-02-v1", [lost]),
-        ("2026-10-03-v1", [back]),
+        ("2026-10-01-v1", [device()]),
+        ("2026-10-02-v1", [moved]),
+        ("2026-10-03-v1", [solar]),
     )
-    [only] = result["SMK-000001"]
-    assert (only.valid_from, only.valid_to) == (at("2026-09-10", 10), None)
-    assert column(DEVICES, only, "power_source") == "solar"
+    versions = result["SMK-000001"]
+    assert spans(versions)[1][0] == at("2026-10-02", 7)
+    assert [column(DEVICES, v, "power_source") for v in versions] == ["solar"] * 2
     # updated_at is the last row that set any of the version's values.
-    assert only.updated_at == at("2026-10-03", 7)
+    assert [v.updated_at for v in versions] == [at("2026-10-03", 7)] * 2
+
+
+def test_snapshot_row_missing_a_read_column_is_an_error() -> None:
+    row = device()
+    del row["firmware_version"]
+    with pytest.raises(Scd2Error, match="lacks column firmware_version"):
+        run(DEVICES, ("2026-10-01-v1", [row]))
 
 
 def test_unchanged_versions_keep_their_written_execution() -> None:
