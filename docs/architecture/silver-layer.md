@@ -40,9 +40,9 @@ ODP-96 is delivered in three parts (Filipe, 2026-12-17):
 - the Spark writer and the tables, ODP-174;
 - the refresh wiring, the checks and the live evidence, ODP-96.
 
-Until ODP-174, no table exists.
+The tables exist since ODP-174 (writer below). Until ODP-96 wires them into the refresh, they are written only by `make live-scd2`.
 
-Each version has the key, the tracked columns, the source `updated_at`, `valid_from` (inclusive), `valid_to` (exclusive; NULL is open), `is_current`, and `written_execution`, the last execution that wrote the row. `updated_at` is write lineage too: the source `updated_at` of the last row that set any of the version's values, the newer one when two versions merge.
+Each version has the key, the tracked columns, the source `updated_at`, `valid_from` (inclusive), `valid_to` (exclusive; NULL is open), `is_current`, and `_written_execution`, the last execution that wrote the row. `updated_at` is write lineage too: the source `updated_at` of the last row that set any of the version's values, the newer one when two versions merge.
 
 | Table | Dated groups (column that dates them) | Undated groups |
 | --- | --- | --- |
@@ -60,15 +60,27 @@ Rules:
 - **Future.** A change dated after the window is a pending version, current once a run's window reaches it. Each run rewrites every key that has a version starting or ending in its window, changed or not, so the flip is never left stale.
 - **Delete.** A key the snapshot lacks has its open version closed at the window start, and its pending versions are removed. A version 2 of the first date has no window start: a key it drops never was, and all its versions are removed. A key back exactly where its life closed (a version 3 restoring what a version 2 dropped) resumes that life instead of opening a new one.
 - **First sight.** A new key opens one version at the latest of the window start and its dated effective times. In the first execution ever there is no window start, so the first version starts at the latest dated effective time, or `updated_at` when there is none. A reading from before it has no version (Filipe, 2026-12-17).
-- **No version.** A repeated snapshot, a version 2 equal to the version it supersedes, or a change to an untracked column adds nothing. An execution in force at or behind the watermark is not applied and is reported. The watermark is the greater of the audit's last applied execution and the table's greatest `written_execution`, so a retry after a committed write re-applies nothing older.
+- **No version.** A repeated snapshot, a version 2 equal to the version it supersedes, or a change to an untracked column adds nothing. An execution in force at or behind the watermark is not applied and is reported. The watermark is the greater of the audit's last applied execution and the table's greatest `_written_execution`, so a retry after a committed write re-applies nothing older.
 - **Backfill.** `devices.power_source` (schema version 2) getting its first value in a device's life is set on every version of that life, so it adds no version. Once the life held a value, every change is versioned, a recorded empty included: solar, then empty, then grid gives three versions, and an as-of read on the empty day returns empty.
 - **Defects.** The duplicate survivor is the one Silver keeps, and flagged or invalid values are versioned as recorded, as flagged rows stay everywhere else.
 
-`derive_versions` defines the same versions declaratively: for each key and group, the value at time `s` is the value of the last-entered change dated at or before `s`, and versions are the maximal intervals with one tuple inside the key's existence. Property tests (`tests/unit/lakehouse/test_scd2.py`, all five tables, 300 random histories each, with deletes, returns, reverts, missing days and versions 2 and 3) check that the incremental path equals it, applied one execution at a time, in two runs, or from nothing. The oracle defines values, spans and `is_current`; the write lineage (`updated_at`, `written_execution`) depends on the order of merges, so the tests compare it between incremental runs only. The oracle shares the per-row helpers (`change_time`, `first_sight_start`, `is_backfill`) with the incremental path, so those rules are covered by the case tests, not by the property tests.
+`derive_versions` defines the same versions declaratively: for each key and group, the value at time `s` is the value of the last-entered change dated at or before `s`, and versions are the maximal intervals with one tuple inside the key's existence. Property tests (`tests/unit/lakehouse/test_scd2.py`, all five tables, 300 random histories each, with deletes, returns, reverts, missing days and versions 2 and 3) check that the incremental path equals it, applied one execution at a time, in two runs, or from nothing. The oracle defines values, spans and `is_current`; the write lineage (`updated_at`, `_written_execution`) depends on the order of merges, so the tests compare it between incremental runs only. The oracle shares the per-row helpers (`change_time`, `first_sight_start`, `is_backfill`) with the incremental path, so those rules are covered by the case tests, not by the property tests.
 
 The rules read only the spec's columns, and a snapshot row must carry all of them (NULL is a value): a missing column raises instead of reading as empty. A schema-1 execution has no `power_source`; the writer passes it as NULL, as Bronze reads it since the column was added.
 
 The as-of join is `as_of_join_sql`: `d.<key> = f.<key> AND f.<ts> >= d.valid_from AND (d.valid_to IS NULL OR f.<ts> < d.valid_to)`. It renders unquoted identifiers only, so Spark (ODP-99) and Trino read the same text.
+
+### Writer (ODP-174)
+
+`medallion_build silver-scd2` (`make live-scd2`; `REFRESH_FLAGS=--full-rebuild` rebuilds) writes a plan file of the whole executions in force and their Bronze objects, then runs one Spark application, `docker/spark/scd2_job.py` (`lakehouse/silver/scd2_spark.py`), for the five tables. The SQL comes from `lakehouse/silver/scd2_writer.py`; the rules stay in `scd2.py`. Per table:
+
+1. **Plan.** The watermark is the greater of the audit's last `applied` execution and the table's greatest `_written_execution`, both parsed, so `-v10` sorts after `-v2`. Executions in force after it are the run's steps; those at or behind it are `behind`.
+2. **Read.** Bronze rows of the steps' executions go through the same typed and ranked SQL as a Silver drop, ranked per execution (`drops.render_snapshot_history_sql`), and are cached once. A step whose Bronze has no row fails the table before any write, unless `--allow-volume-drop bioguardia_ops.<entity>` applies the empty snapshot (Filipe, 2026-12-17).
+3. **Diff in Spark.** Only these keys reach the driver: a key whose tracked values or presence differ from its last stored version at the first step; a key whose read columns or presence differ between two consecutive steps; a key with a stored version starting or ending in the run's span (pending versions, closes). The driver gets their stored versions, their rows at the first step and the changed rows of the later steps, rebuilds each step's snapshot for them, and applies `apply_history`.
+4. **Write.** One `MERGE INTO` on `(key, valid_from)` per table: an upsert per changed version, a delete per removed one, nothing when no version changed. `--full-rebuild` ignores the watermark and writes one `CREATE OR REPLACE TABLE … AS SELECT` from every execution in force.
+5. **Audit.** Then one `MERGE` into `silver_audit.scd2_applied` (`run_label`, `source_id`, `dataset`, `execution_id`, `outcome`, `keys_rewritten`, `recorded_at`): an `applied` row per step with the keys it rewrote, and a `behind` row per execution in force not applied. A retry after a table commit and before its audit row re-reads the table's `_written_execution` and writes nothing.
+
+Rows reach Spark as DataFrames (`createDataFrame`), never as SQL text, and the job prints counts only. The tables are Iceberg format 2, merge-on-read and unpartitioned, since they hold one row per key and version (sizes in the epic's report). Their old files and delete files stay until snapshot expiry and compaction (P5-07), like the other Silver tables.
 
 Limits:
 - Two changes inside one window keep only the end-of-window state. The window is wider than one day when a drop is missing.
@@ -76,6 +88,8 @@ Limits:
 - A staff member first seen with a future assignment has no version before that date.
 - A version 2 of an older date than the watermark is not applied, so a full rebuild, which includes it, can differ for the window it fills.
 - A one-day defect value (an orphan zone, an invalid latitude) is a one-day version.
+- A run is five table commits, not one transaction: a failed table leaves the tables before it written and audited, and the next run resumes the rest.
+- A version 2 of the first export date has no window start, so its run sends every stored key to the driver.
 
 ## Split by source
 
