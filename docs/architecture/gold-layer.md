@@ -31,7 +31,7 @@ Silver remains the **Spark** writer. Gold only reads `iceberg.silver.*`.
 | `bioguardia_biodiversity` | Species activity, zone diversity, camera effort and occupancy, quality findings (ODP-103) |
 | `bioguardia_operations` | Patrol coverage, quality findings (ODP-103); deforestation alert response time (ODP-138); incident lifecycle, enforcement outcomes (ODP-157) |
 | `bioguardia_restoration` | Planting survival, carbon stock, quality findings (ODP-157) |
-| `bioguardia_reconciliation` | Export control totals, duplicate keys, Bronze-to-Silver row lineage and the reconciliation findings (ODP-101 R1) |
+| `bioguardia_reconciliation` | Export control totals, duplicate keys, Bronze-to-Silver row lineage (ODP-101 R1), fines against payments (R3) and the reconciliation findings |
 | `gold_audit` | `gold_pending_changes` and `gold_applied_changes`, the bookkeeping of incremental Gold (ODP-103) |
 
 Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)), and three BioGuardia reconciliation tables, which are incremental by export execution ([below](#bioguardia-reconciliation-odp-101)). Dimensions are type 1. SCD Type 2 is P4-08 only.
@@ -78,13 +78,34 @@ R1 checks every BioGuardia export drop (both sources, 23 tables) from its manife
 | `mart_bioguardia_export_control` | source, execution, table, measure | Each manifest control total (`rows` and every `sum_<column>`) next to the same total over the Bronze text, parsed as the generator parses the plain decimals it writes (extra fraction digits truncated, empty or other text skipped; shapes it never writes, such as `+5`, are skipped too and show as a mismatch), as `decimal(38,4)`; `matches` is exact equality |
 | `fct_bioguardia_export_duplicate_keys` | source, execution, table, key | Each key delivered more than once inside one execution, with its record count. A table whose key is a person or track id (staff, citizen reporters, patrols, track points, deleted records) is keyed by the Bronze object and row index of its first record instead |
 | `mart_bioguardia_export_lineage` | source, execution, table | Bronze rows, Silver rows, and the Silver rule that explains every other row: `superseded_by_version`, `duplicate_key`, `null_key`, `superseded_by_newer_row`, `deleted` (a tombstone), `not_latest_snapshot`; `unexplained_rows` is what is left, and the reconciliation test requires 0 |
-| `fct_bioguardia_reconciliation_findings` | finding | `check_name` `r1_export_totals`: a control mismatch, a duplicate key or an unexplained difference, keyed as above |
+| `mart_bioguardia_fine_reconciliation` | class | R3, below: notices, payments and refunds per class, with the exact BRL due, paid and refunded, and the last ops and finance export dates in Silver |
+| `fct_bioguardia_reconciliation_findings` | finding | `check_name` `r1_export_totals`: a control mismatch, a duplicate key or an unexplained difference, keyed as above. `r3_fines`: a notice in a flagged R3 class (keyed by `notice_id`) or an unmatched payment (keyed by `payment_id`), with its payment-row count; no export date or amount |
 
 - Incremental by execution, with the custom strategy `upsert_changed`: one `MERGE` that inserts new keys and updates rows whose values changed, never deletes. The pending executions are read at compile time (`bioguardia_pending_executions`) and inlined as literal lists, so Trino reads only their Bronze partitions. The control table computes each Bronze execution it has no row for. The duplicate keys and the lineage take their candidates from the control table, built first in the same build, so a drop that reaches Bronze during a build waits for the next build in both; the duplicate keys use the lineage table as their tracker, as an execution without duplicates leaves no row. So build the two together (the default build and ODP-147's selection do): the lineage built alone would mark new executions done before the duplicate keys saw them. Duplicate keys are found in two steps, a 64-bit hash of execution, table and key for the candidates and then the exact key text, because a full refresh over 31M Bronze rows ran out of Trino memory grouping by the key text.
 - The lineage of change and snapshot tables is recomputed for every execution on each build, because a later drop can supersede, delete or replace an earlier row; append tables count only the pending executions (every execution of a date with a new manifest entry, so a version 2 recomputes its version 1). An append row is written once: if Silver were rebuilt or lagged Bronze when the row was computed, it would keep a non-zero `unexplained_rows` until `dbt build --full-refresh --select path:models/bioguardia_reconciliation`. In the medallion run the Gold build starts after the whole Silver step, so Silver does not lag there. A version 2 moves all of version 1 to `superseded_by_version`; corrections are counted there, not listed per key (Filipe, 2026-12-13).
 - Two ephemeral views under `dbt/models/reconciliation_internal/` hold the raw Bronze and Silver records (keys, lineage columns, raw measure text). They sit outside the `bioguardia_*` folders, so the boundary test does not apply to them: no Gold table holds their columns. The Bronze view declares the Silver export manifests as `depends_on`, so ODP-147's selection builds R1 whenever a drop reaches Silver.
 - Personal data: the duplicate-key and findings `business_key` hold a JSON key or a Bronze row address, checked by `gold_boundary_keys`. Measures are counts and sums.
 - Evidence: `scripts/odp_101_reconciliation_check.sh` lands the generated drops round by round and compares the findings with the generator's planted lists (`scripts/odp_101_planted_compare.py`, which reads `odp-evaluation`; the pipeline never does). Results are in the [epic report](../epics/bioguardia-gold.md#reports).
+
+R3 compares every Silver infraction notice with the finance payments that name it, on the current Silver state, in exact BRL. It is a full table each build, because a payment posted today can reclassify a notice issued weeks ago (Filipe, 2026-12-13); it reads all notices and payments, about 550 rows a day at scale 1. The rules are one macro, `bioguardia_fine_classes` in `dbt/macros/bioguardia_fines.sql`, which both the mart and the findings use, so per-notice amounts exist only inside the query. Per notice, due is the fine (0 when cancelled), paid the non-refund payments, refunded the refunds, and net their difference; Silver keeps one row per `payment_id`, so a re-delivered payment counts once. The first rule that holds sets the class:
+
+| Class | Rule | Finding |
+| --- | --- | --- |
+| `invalid_amount` | Fine NULL or negative | Yes |
+| `no_payment` (cancelled) | Cancelled, no payment or refund rows | No |
+| `paid_after_cancellation` | Cancelled, net above 0 | Yes |
+| `refunded` | Cancelled, net 0 | No |
+| `refund_without_payment` | Cancelled, net below 0: refunds above the payments on record (Filipe, 2026-12-15) | Yes |
+| `no_payment` (open) | No rows and status not `paid` | No |
+| `matched` | Net equals the fine | No |
+| `overpaid` | Net above the fine, duplicate payments included | Yes |
+| `in_transit` | Status `paid`, net below the fine, and no finance drop landed for the status day (local date of `status_changed_at`) | Yes |
+| `partial` | Net below the fine otherwise: open installment plans, and a `paid` status with short payments once its finance day landed | Yes |
+| `unmatched_payment` | A payment whose `notice_id` matches no Silver notice | Yes |
+
+- Amounts compare with `=` on decimals, with no tolerance. The reconciliation test checks that the classes add up to Silver exactly: every notice once, every payment row once, and the fines, payments and refunds to the cent.
+- The classes describe the state on the `ops_as_of` and `finance_as_of` dates. A notice whose history began before the first landed drop shows what Silver holds: a payment posted before it is missing, so a cancelled notice with only its refund is `refund_without_payment`, and a payment of a notice never delivered is `unmatched_payment`.
+- Personal data: no offender or payer column is read; findings carry notice and payment ids, which name no person. The mart publishes class totals only, but a class that holds one notice shows that notice's own fine and payments; fines are not personal data, and offenders stay out of Gold (Stage 1 rule).
 
 ## Quarantine staging
 

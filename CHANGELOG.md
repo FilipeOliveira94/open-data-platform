@@ -2,6 +2,18 @@
 
 Release notes, one entry per closed milestone, grouped by value. Written by the PR that closes the milestone.
 
+## v0.3.0 BioGuardia batch Gold (2026-12-15)
+
+Value: the 23 BioGuardia daily datasets reach reconciled Gold marts, which `governed-metrics-mcp` reads through dbt semantic models, published build manifests and a read-only Trino user.
+
+- The two daily exports (operations and finance) land under executable contracts, the devices table's schema version 2 included, and reach Bronze and Silver with every record's lineage; Silver merges each drop incrementally and records the event days it changed ([ODP-94](https://github.com/FilipeOliveira94/open-data-platform/issues/94), [ODP-146](https://github.com/FilipeOliveira94/open-data-platform/issues/146), [ODP-95](https://github.com/FilipeOliveira94/open-data-platform/issues/95), [ODP-149](https://github.com/FilipeOliveira94/open-data-platform/issues/149), [ODP-133](https://github.com/FilipeOliveira94/open-data-platform/issues/133)).
+- Gold marts cover biodiversity, patrol coverage, restoration, incidents, enforcement and deforestation alert response, with exact decimal money, quality findings, a Gold boundary test that keeps personal and free-text columns out, and a test that no published double is NaN ([ODP-103](https://github.com/FilipeOliveira94/open-data-platform/issues/103), [ODP-157](https://github.com/FilipeOliveira94/open-data-platform/issues/157), [ODP-138](https://github.com/FilipeOliveira94/open-data-platform/issues/138), [ODP-166](https://github.com/FilipeOliveira94/open-data-platform/issues/166)).
+- Reconciliation proves the numbers: each drop's control totals against Bronze, every row Silver lacks explained by its rule, and every fine against its payments in exact BRL by class; every planted defect of the generated drops is found ([ODP-101](https://github.com/FilipeOliveira94/open-data-platform/issues/101)).
+- Gold refreshes only the sources that changed, and quarantine staging reads only new sidecars ([ODP-147](https://github.com/FilipeOliveira94/open-data-platform/issues/147), [ODP-148](https://github.com/FilipeOliveira94/open-data-platform/issues/148)).
+- Metric access: dbt semantic models and MetricFlow metrics over BioGuardia Gold, `manifest.json` and `semantic_manifest.json` published per Gold build, and Trino behind TLS and passwords with a read-only Gold user ([ODP-140](https://github.com/FilipeOliveira94/open-data-platform/issues/140), [ODP-139](https://github.com/FilipeOliveira94/open-data-platform/issues/139), [ODP-141](https://github.com/FilipeOliveira94/open-data-platform/issues/141)).
+
+Not in this release: the telemetry stream, its completeness check (R2) and the wildfire and watershed marts are v0.4.0 (Stage 2).
+
 ## v0.2.0 PostgreSQL changes stream into the lakehouse (2026-12-08)
 
 Value: PostgreSQL inserts, updates and deletes reach the lakehouse continuously, beside the daily and weekly batch, with their semantics written down.

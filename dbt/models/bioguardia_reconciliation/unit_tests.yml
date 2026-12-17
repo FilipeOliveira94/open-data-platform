@@ -221,8 +221,154 @@ unit_tests:
     rows:
     - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, export_date: 2026-10-01, export_version: 1, table_name: patrols, unexplained_rows: -1}
     - {source_id: bioguardia_ops, execution_id: 2026-10-01-v1, export_date: 2026-10-01, export_version: 1, table_name: zones, unexplained_rows: 0}
+  - input: source('silver', 'bioguardia_ops__infraction_notices')
+    rows: []
+  - input: source('silver', 'bioguardia_finance__fine_payments')
+    rows: []
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows: []
   expect:
     rows:
     - {reason: manifest_mismatch, source_dataset: bioguardia_ops.species, business_key: 2026-10-01-v1/species, field: rows, records: 1}
     - {reason: duplicate_key, source_dataset: bioguardia_ops.patrols, business_key: 'p.csv.gz#4', field: null, records: 2}
     - {reason: unexplained_difference, source_dataset: bioguardia_ops.patrols, business_key: 2026-10-01-v1/patrols, field: null, records: -1}
+
+# R3 (ODP-101): the fixtures below hold one notice per class and the
+# boundaries between classes. The finance drop of 2026-10-05 has landed and
+# that of 2026-10-06 has not. Status days are local dates (-03:00):
+# 2026-10-06 01:00 UTC is 10-05 22:00 local (landed), 2026-10-06 04:00 UTC
+# is 10-06 01:00 local (not landed).
+- name: fine_reconciliation_classes_every_notice_and_payment
+  description: >-
+    invalid_amount: N01 (-500.00) and N15 (NULL). Cancelled: N02 no rows
+    (no_payment), N03 paid 100 (paid_after_cancellation), N04 paid and
+    refunded (refunded), N05 refund only (refund_without_payment). Open: N06
+    no rows (no_payment), N07 100 of 100 (matched), N08 99.99 of 100
+    (partial: one cent short is not matched), N09 two payment ids of 100
+    (overpaid), N10 paid status, 60 of 100, status day not landed
+    (in_transit), N11 the same with its status day landed (partial), N12
+    paid status with no rows, day not landed (in_transit), N13 the same with
+    the day landed (partial), N14 open with a payment and its refund
+    (partial, net 0). P99 and R99 name a notice Silver lacks
+    (unmatched_payment).
+  model: mart_bioguardia_fine_reconciliation
+  given:
+  - input: source('silver', 'bioguardia_ops__infraction_notices')
+    rows:
+    - {notice_id: N01, status: issued, fine_amount_brl: -500.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N15, status: issued, fine_amount_brl: null, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N02, status: cancelled, fine_amount_brl: 100.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N03, status: cancelled, fine_amount_brl: 100.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N04, status: cancelled, fine_amount_brl: 100.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N05, status: cancelled, fine_amount_brl: 100.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N06, status: issued, fine_amount_brl: 100.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N07, status: paid, fine_amount_brl: 100.00, status_changed_at: '2026-10-05 07:00:00 -03:00'}
+    - {notice_id: N08, status: issued, fine_amount_brl: 100.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N09, status: paid, fine_amount_brl: 100.00, status_changed_at: '2026-10-05 07:00:00 -03:00'}
+    - {notice_id: N10, status: paid, fine_amount_brl: 100.00, status_changed_at: '2026-10-06 04:00:00 +00:00'}
+    - {notice_id: N11, status: paid, fine_amount_brl: 100.00, status_changed_at: '2026-10-06 01:00:00 +00:00'}
+    - {notice_id: N12, status: paid, fine_amount_brl: 100.00, status_changed_at: '2026-10-06 04:00:00 +00:00'}
+    - {notice_id: N13, status: paid, fine_amount_brl: 100.00, status_changed_at: '2026-10-06 01:00:00 +00:00'}
+    - {notice_id: N14, status: overdue, fine_amount_brl: 100.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+  - input: source('silver', 'bioguardia_finance__fine_payments')
+    rows:
+    - {payment_id: P03, notice_id: N03, amount_brl: 100.00, is_refund: false}
+    - {payment_id: P04, notice_id: N04, amount_brl: 100.00, is_refund: false}
+    - {payment_id: R04, notice_id: N04, amount_brl: 100.00, is_refund: true}
+    - {payment_id: R05, notice_id: N05, amount_brl: 100.00, is_refund: true}
+    - {payment_id: P07, notice_id: N07, amount_brl: 100.00, is_refund: false}
+    - {payment_id: P08, notice_id: N08, amount_brl: 99.99, is_refund: false}
+    - {payment_id: P09A, notice_id: N09, amount_brl: 100.00, is_refund: false}
+    - {payment_id: P09B, notice_id: N09, amount_brl: 100.00, is_refund: false}
+    - {payment_id: P10, notice_id: N10, amount_brl: 60.00, is_refund: false}
+    - {payment_id: P11, notice_id: N11, amount_brl: 60.00, is_refund: false}
+    - {payment_id: P14, notice_id: N14, amount_brl: 100.00, is_refund: false}
+    - {payment_id: R14, notice_id: N14, amount_brl: 100.00, is_refund: true}
+    - {payment_id: P99, notice_id: N99, amount_brl: 50.00, is_refund: false}
+    - {payment_id: R99, notice_id: N98, amount_brl: 10.00, is_refund: true}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {export_date: '2026-10-04'}
+    - {export_date: '2026-10-05'}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {export_date: '2026-10-06'}
+  expect:
+    rows:
+    - {reconciliation_class: invalid_amount, notices: 2, payments: 0, refunds: 0, due_brl: -500.00, paid_brl: 0.00, refunded_brl: 0.00, ops_as_of: '2026-10-06', finance_as_of: '2026-10-05'}
+    - {reconciliation_class: no_payment, notices: 2, payments: 0, refunds: 0, due_brl: 100.00, paid_brl: 0.00, refunded_brl: 0.00, ops_as_of: '2026-10-06', finance_as_of: '2026-10-05'}
+    - {reconciliation_class: paid_after_cancellation, notices: 1, payments: 1, refunds: 0, due_brl: 0.00, paid_brl: 100.00, refunded_brl: 0.00, ops_as_of: '2026-10-06', finance_as_of: '2026-10-05'}
+    - {reconciliation_class: refunded, notices: 1, payments: 1, refunds: 1, due_brl: 0.00, paid_brl: 100.00, refunded_brl: 100.00, ops_as_of: '2026-10-06', finance_as_of: '2026-10-05'}
+    - {reconciliation_class: refund_without_payment, notices: 1, payments: 0, refunds: 1, due_brl: 0.00, paid_brl: 0.00, refunded_brl: 100.00, ops_as_of: '2026-10-06', finance_as_of: '2026-10-05'}
+    - {reconciliation_class: matched, notices: 1, payments: 1, refunds: 0, due_brl: 100.00, paid_brl: 100.00, refunded_brl: 0.00, ops_as_of: '2026-10-06', finance_as_of: '2026-10-05'}
+    - {reconciliation_class: partial, notices: 4, payments: 3, refunds: 1, due_brl: 400.00, paid_brl: 259.99, refunded_brl: 100.00, ops_as_of: '2026-10-06', finance_as_of: '2026-10-05'}
+    - {reconciliation_class: overpaid, notices: 1, payments: 2, refunds: 0, due_brl: 100.00, paid_brl: 200.00, refunded_brl: 0.00, ops_as_of: '2026-10-06', finance_as_of: '2026-10-05'}
+    - {reconciliation_class: in_transit, notices: 2, payments: 1, refunds: 0, due_brl: 200.00, paid_brl: 60.00, refunded_brl: 0.00, ops_as_of: '2026-10-06', finance_as_of: '2026-10-05'}
+    - {reconciliation_class: unmatched_payment, notices: 0, payments: 1, refunds: 1, due_brl: 0.00, paid_brl: 50.00, refunded_brl: 10.00, ops_as_of: '2026-10-06', finance_as_of: '2026-10-05'}
+
+- name: fine_reconciliation_null_status_time_and_null_amount
+  description: >-
+    N20 is paid with short payments and no status time: no status day can be
+    pending, so it is partial, not in_transit. P21's amount is NULL: it counts
+    as a payment row and adds nothing to paid, so N21 (fine 100, paid 100 and
+    NULL) is matched.
+  model: mart_bioguardia_fine_reconciliation
+  given:
+  - input: source('silver', 'bioguardia_ops__infraction_notices')
+    rows:
+    - {notice_id: N20, status: paid, fine_amount_brl: 100.00, status_changed_at: null}
+    - {notice_id: N21, status: paid, fine_amount_brl: 100.00, status_changed_at: '2026-10-05 07:00:00 -03:00'}
+  - input: source('silver', 'bioguardia_finance__fine_payments')
+    rows:
+    - {payment_id: P20, notice_id: N20, amount_brl: 60.00, is_refund: false}
+    - {payment_id: P21A, notice_id: N21, amount_brl: 100.00, is_refund: false}
+    - {payment_id: P21B, notice_id: N21, amount_brl: null, is_refund: false}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {export_date: '2026-10-05'}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {export_date: '2026-10-05'}
+  expect:
+    rows:
+    - {reconciliation_class: partial, notices: 1, payments: 1, refunds: 0, due_brl: 100.00, paid_brl: 60.00, refunded_brl: 0.00, ops_as_of: '2026-10-05', finance_as_of: '2026-10-05'}
+    - {reconciliation_class: matched, notices: 1, payments: 2, refunds: 0, due_brl: 100.00, paid_brl: 100.00, refunded_brl: 0.00, ops_as_of: '2026-10-05', finance_as_of: '2026-10-05'}
+
+- name: fine_findings_hold_notice_and_payment_keys_and_counts
+  description: >-
+    R3 findings: a partial, an overpaid and a refund_without_payment notice
+    by notice_id with their payment-row counts, an unmatched payment by
+    payment_id; matched and no_payment notices are not findings. No export
+    date, version or amount.
+  model: fct_bioguardia_reconciliation_findings
+  given:
+  - input: ref('mart_bioguardia_export_control')
+    rows: []
+  - input: ref('fct_bioguardia_export_duplicate_keys')
+    rows: []
+  - input: ref('mart_bioguardia_export_lineage')
+    rows: []
+  - input: source('silver', 'bioguardia_ops__infraction_notices')
+    rows:
+    - {notice_id: N02, status: issued, fine_amount_brl: 100.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N05, status: cancelled, fine_amount_brl: 100.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N07, status: paid, fine_amount_brl: 100.00, status_changed_at: '2026-10-05 07:00:00 -03:00'}
+    - {notice_id: N08, status: issued, fine_amount_brl: 100.00, status_changed_at: '2026-10-01 12:00:00 -03:00'}
+    - {notice_id: N09, status: paid, fine_amount_brl: 100.00, status_changed_at: '2026-10-05 07:00:00 -03:00'}
+  - input: source('silver', 'bioguardia_finance__fine_payments')
+    rows:
+    - {payment_id: R05, notice_id: N05, amount_brl: 100.00, is_refund: true}
+    - {payment_id: P07, notice_id: N07, amount_brl: 100.00, is_refund: false}
+    - {payment_id: P08, notice_id: N08, amount_brl: 99.99, is_refund: false}
+    - {payment_id: P09A, notice_id: N09, amount_brl: 100.00, is_refund: false}
+    - {payment_id: P09B, notice_id: N09, amount_brl: 100.00, is_refund: false}
+    - {payment_id: P99, notice_id: N99, amount_brl: 50.00, is_refund: false}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {export_date: '2026-10-05'}
+  expect:
+    rows:
+    - {check_name: r3_fines, reason: refund_without_payment, source_dataset: bioguardia_ops.infraction_notices, export_date: null, export_version: null, business_key: N05, field: null, records: 1}
+    - {check_name: r3_fines, reason: partial, source_dataset: bioguardia_ops.infraction_notices, export_date: null, export_version: null, business_key: N08, field: null, records: 1}
+    - {check_name: r3_fines, reason: overpaid, source_dataset: bioguardia_ops.infraction_notices, export_date: null, export_version: null, business_key: N09, field: null, records: 2}
+    - {check_name: r3_fines, reason: unmatched_payment, source_dataset: bioguardia_finance.fine_payments, export_date: null, export_version: null, business_key: P99, field: null, records: 1}

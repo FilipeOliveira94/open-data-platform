@@ -432,6 +432,9 @@ def payments_rows(ctx: DayContext) -> Iterator[Row]:
                     payment.bank_reference,
                     "true" if payment.is_refund else "false",
                 ]
+                ctx.note_payment_case(
+                    payment.payment_id, notice.notice_id, payment.case
+                )
                 yield from ctx.emit(
                     PAYMENTS,
                     row,
