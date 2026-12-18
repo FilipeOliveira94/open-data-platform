@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import gzip
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -31,7 +31,10 @@ from open_data_platform.simulators.bioguardia.fleet import (
 )
 from open_data_platform.simulators.bioguardia.lifecycles import patrols_planned_for
 from open_data_platform.simulators.bioguardia.tables_master import (
+    RESERVES,
     devices_rows,
+    local_day_text,
+    reserves_rows,
     staff_rows,
 )
 from open_data_platform.simulators.bioguardia.world import (
@@ -162,6 +165,38 @@ def test_snapshots_show_future_dated_assignments(world: World) -> None:
         if found:
             break
     assert found
+
+
+def test_reserves_updated_at_never_goes_backwards_when_a_manager_leaves(
+    world: World,
+) -> None:
+    header = [c.name for c in RESERVES.columns]
+    manager_col = header.index("manager_staff_id")
+    updated_col = header.index("updated_at")
+    leaves = [
+        (slot, world.staff_member(slot, 0))
+        for slot in range(len(world.reserves))
+        if local_midnight(DAY) <= world.staff_member(slot, 0).terminated_at
+    ]
+    leaves = [
+        (slot, m)
+        for slot, m in leaves
+        if m.terminated_at < world.staff_member(slot, 1).hired_at
+    ][:3]
+    assert leaves, "no manager leaves after the test day"
+    for slot, member in leaves:
+        left_on = date.fromisoformat(local_day_text(member.terminated_at))
+        reserve_id = world.reserves[slot].reserve_id
+        seen: list[tuple[str, str]] = []
+        for offset in (-1, 0, 1, 10):
+            ctx = DayContext(world, left_on + timedelta(days=offset))
+            row = next(r for r in reserves_rows(ctx) if r[0] == reserve_id)
+            seen.append((row[manager_col], row[updated_col]))
+        assert seen[0][0] == member.staff_id
+        assert seen[1][0] == ""
+        stamps = [datetime.fromisoformat(u) for _, u in seen]
+        assert stamps == sorted(stamps)
+        assert stamps[1] > stamps[0]
 
 
 def test_devices_reference_existing_zones_except_planted_orphans(world: World) -> None:
