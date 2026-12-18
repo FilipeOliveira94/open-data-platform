@@ -50,7 +50,7 @@ def test_wrapper_caps_resources_and_launches_only_the_known_jobs() -> None:
     script = WRAPPER.read_text(encoding="utf-8")
     assert '--master "local[${ODP_SPARK_CORES}]"' in script
     assert '--driver-memory "${ODP_SPARK_DRIVER_MEMORY}"' in script
-    assert "kafka_probe.py | cdc_stream.py) shift ;;" in script
+    assert "kafka_probe.py | cdc_stream.py | scd2_job.py) shift ;;" in script
     assert '"${spark_dir}/${job}" "$@"' in script
     # The driver JVM must not be PID 1, or --kill-in-flight cannot kill it.
     assert "exec /opt/spark/bin/spark-submit" not in script

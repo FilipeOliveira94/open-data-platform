@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild runtime-build up airflow-up down ps logs clean
+.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -112,6 +112,16 @@ live-silver: trino-auth ## Rebuild the Silver tables pending after Bronze, then 
 	$(COMPOSE) --profile lakehouse up -d --wait trino; \
 	$(call medallion_step,silver); \
 	$(call medallion_step,silver-checks)
+
+live-scd2: stack-names ## SCD Type 2 tables from the BioGuardia Bronze executions (ODP-174); REFRESH_FLAGS=--full-rebuild rebuilds
+	@set -e; \
+	set -a; \
+	[ -f .env.example ] && . ./.env.example; \
+	[ -f .env ] && . ./.env; \
+	set +a; \
+	$(ensure_spark_ivy); \
+	$(COMPOSE) up -d --wait postgres minio; \
+	$(call medallion_step,silver-scd2)
 
 stage-quarantine: trino-auth ## Stage MinIO quarantine JSONL into iceberg.gold_staging.quarantine_findings
 	@set -e; \

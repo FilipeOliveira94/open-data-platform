@@ -330,6 +330,45 @@ def render_drop_sql(
     return render.sql(require_run_label(run_label), allow_volume_drop=allow_volume_drop)
 
 
+def render_snapshot_history_sql(
+    contract: DataContract,
+    policy: DedupPolicy,
+    object_keys: Sequence[str],
+    *,
+    view: str,
+) -> tuple[str, str]:
+    """Two statements: the typed and ranked rows of several snapshot executions.
+
+    The first creates ``<view>_typed``, Silver's typed select over the Bronze
+    rows of ``object_keys``; the second creates ``view``, one survivor per
+    execution and key, chosen by Silver's own survivor order, so each
+    execution reads as the snapshot Silver would hold for it. For the SCD
+    Type 2 writer (ODP-174). Names, paths and execution ids only.
+    """
+    rules = require_drop_policy(contract, policy)
+    if contract.update_pattern != SNAPSHOT:
+        msg = f"{contract.source_id}.{contract.dataset}: not a snapshot table"
+        raise SilverError(msg)
+    if not object_keys:
+        msg = f"{contract.source_id}.{contract.dataset}: no Bronze object to read"
+        raise SilverError(msg)
+    name = _require_segment("view", view)
+    for key in object_keys:
+        object_execution(contract, key)
+    # The typed and ranked pieces name no warehouse path, so no bucket.
+    render = _Render(contract, policy, rules, "", SilverBatch(tuple(object_keys)))
+    typed = f"{name}_typed"
+    first = "\n".join(
+        [
+            f"CREATE OR REPLACE TEMPORARY VIEW {_quote_ident(typed)} AS",
+            *render._typed_select(flags=False),
+            *render._from_objects(object_keys),
+        ]
+    )
+    second = "\n".join(render._ranked(name, typed, per=("execution_id",)))
+    return first, second.rstrip().removesuffix(";")
+
+
 class _Render:
     """The statements of one drop table's script."""
 
@@ -444,8 +483,8 @@ class _Render:
             for col in self.columns
         )
 
-    def _ranked(self, name: str, source: str) -> list[str]:
-        partition = ", ".join(_quote_ident(key) for key in self.keys)
+    def _ranked(self, name: str, source: str, *, per: Sequence[str] = ()) -> list[str]:
+        partition = ", ".join(_quote_ident(key) for key in (*per, *self.keys))
         inner = ",\n".join(f"    {_quote_ident(n)}" for n in self.names)
         return [
             f"CREATE OR REPLACE TEMPORARY VIEW {_quote_ident(name)} AS",

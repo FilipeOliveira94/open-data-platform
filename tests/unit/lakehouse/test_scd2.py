@@ -8,15 +8,14 @@ oracle. All values are synthetic.
 
 from __future__ import annotations
 
-import random
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
+from scd2_histories import SHAPES, at, random_history, shapes
 
 from open_data_platform.contracts.load import load_contracts
 from open_data_platform.lakehouse.silver.scd2 import (
-    LOCAL,
     SPECS,
     UPDATED_AT,
     Execution,
@@ -38,12 +37,6 @@ DEVICES = SPECS["devices"]
 STAFF = SPECS["staff"]
 ZONES = SPECS["zones"]
 RESERVES = SPECS["reserves"]
-
-
-def at(day: str, hour: int = 0, minute: int = 0) -> datetime:
-    return datetime.combine(
-        date.fromisoformat(day), datetime.min.time(), LOCAL
-    ).replace(hour=hour, minute=minute)
 
 
 def steps(*ids: str) -> list[Step]:
@@ -778,83 +771,29 @@ def test_as_of_join_sql_refuses_anything_but_an_identifier(bad: str) -> None:
 # -- property tests: incremental equals the oracle --------------------------
 
 
-def _random_history(seed: int, spec: Scd2Spec) -> list[tuple[Step, dict[str, dict]]]:
-    """Snapshots with deletes, returns, reverts, missing days, and versions 2
-    and 3 that repeat, change or drop rows of their date."""
-    rng = random.Random(seed)
-    keys = [f"K{i}" for i in range(5)]
-    ids: list[str] = []
-    day = date(2026, 10, 1)
-    for _ in range(rng.randint(3, 9)):
-        ids.append(f"{day.isoformat()}-v1")
-        for version in (2, 3):
-            if rng.random() < 0.2:
-                ids.append(f"{day.isoformat()}-v{version}")
-        day += timedelta(days=rng.choice([1, 1, 1, 2]))
-    plan = plan_executions(ids).steps
-    state: dict[str, dict[str, object]] = {}
-    past: dict[str, list[dict[str, object]]] = {}
-    history = []
-    for step in plan:
-        restated = step.execution.version > 1
-        if restated and rng.random() < 0.4:
-            history.append((step, {k: dict(v) for k, v in state.items()}))
-            continue
-        export_day = step.execution.export_date
-        for key in keys:
-            if rng.random() < (0.08 if restated else 0.15):
-                state.pop(key, None)
-                continue
-            if restated and key not in state and rng.random() < 0.5:
-                continue
-            row = dict(state.get(key) or _fresh(spec, key, rng, export_day))
-            if past.get(key) and rng.random() < 0.15:
-                # Revert a group to an earlier row: cancelled moves, A-B-A.
-                earlier = rng.choice(past[key])
-                group = rng.choice(spec.groups)
-                row.update({c: earlier[c] for c in group.columns})
-            for column in spec.tracked:
-                if rng.random() < 0.2:
-                    row[column] = _value(column, rng, export_day)
-            row[UPDATED_AT] = at(export_day.isoformat()) + timedelta(
-                hours=rng.randint(-60, 23)
-            )
-            state[key] = row
-            past.setdefault(key, []).append(dict(row))
-        history.append((step, {k: dict(v) for k, v in state.items()}))
-    return history
-
-
-def _fresh(
-    spec: Scd2Spec, key: str, rng: random.Random, day: date
-) -> dict[str, object]:
-    row: dict[str, object] = {c: _value(c, rng, day) for c in spec.read_columns}
-    row[spec.key] = key
-    return row
-
-
-def _value(column: str, rng: random.Random, day: date) -> object:
-    if column == "power_source":
-        return rng.choice([None, None, "solar", "grid"])
-    effective = {c for spec in SPECS.values() for c in spec.effective_columns}
-    if column in effective and rng.random() < 0.1:
-        return None
-    if column.endswith("_at"):
-        return at(day.isoformat()) + timedelta(hours=rng.randint(-150, 30))
-    if column.endswith(("_on", "_from")):
-        return day + timedelta(days=rng.randint(-8, 12))
-    return rng.choice(["a", "b", "c"])
-
-
 SEEDS = range(300)
 ALL_SPECS = sorted(SPECS)
+
+
+@pytest.mark.parametrize("dataset", ALL_SPECS)
+def test_random_histories_reach_every_input_shape(dataset: str) -> None:
+    """The generator still holds every shape the rules accept (lesson L302).
+
+    ``backfill`` is a ``devices`` shape only (``power_source``).
+    """
+    spec = SPECS[dataset]
+    found: set[str] = set()
+    for seed in SEEDS:
+        found |= shapes(spec, random_history(seed, spec))
+    expected = SHAPES if dataset == "devices" else SHAPES - {"backfill"}
+    assert expected <= found, sorted(expected - found)
 
 
 @pytest.mark.parametrize("dataset", ALL_SPECS)
 def test_incremental_equals_the_oracle(dataset: str) -> None:
     spec = SPECS[dataset]
     for seed in SEEDS:
-        history = _random_history(seed, spec)
+        history = random_history(seed, spec)
         incremental = apply_history(spec, history)
         expected = without_lineage(derive_versions(spec, history))
         assert without_lineage(incremental) == expected, seed
@@ -871,7 +810,7 @@ def test_narrowed_keys_equal_applying_every_key(dataset: str) -> None:
     """``affected_keys`` misses no key whose versions or flags change."""
     spec = SPECS[dataset]
     for seed in SEEDS:
-        history = _random_history(seed, spec)
+        history = random_history(seed, spec)
         every: dict[str, list[Version]] = {}
         narrowed: dict[str, list[Version]] = {}
         for step, rows in history:
@@ -890,7 +829,7 @@ def test_narrowed_keys_equal_applying_every_key(dataset: str) -> None:
 def test_reapplying_the_last_step_changes_nothing(dataset: str) -> None:
     spec = SPECS[dataset]
     for seed in SEEDS:
-        history = _random_history(seed, spec)
+        history = random_history(seed, spec)
         state = apply_history(spec, history)
         step, rows = history[-1]
         again = apply_snapshot(spec, state, rows, step)
@@ -901,7 +840,7 @@ def test_reapplying_the_last_step_changes_nothing(dataset: str) -> None:
 def test_versions_never_overlap_and_one_is_current(dataset: str) -> None:
     spec = SPECS[dataset]
     for seed in SEEDS:
-        history = _random_history(seed, spec)
+        history = random_history(seed, spec)
         end = history[-1][0].execution.end
         for versions in apply_history(spec, history).values():
             for left, right in zip(versions, versions[1:], strict=False):
