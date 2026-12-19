@@ -145,6 +145,17 @@ class JobPlan:
         return plan
 
 
+def executions_in_force(
+    promoted: Callable[[str, str], Mapping[str, str]], source_id: str = SOURCE_ID
+) -> tuple[str, ...]:
+    """The whole executions no higher version supersedes, sorted as text."""
+    from open_data_platform.lakehouse.silver.drop_plan import in_force, whole_drops
+    from open_data_platform.lakehouse.silver.drops import MANIFEST_DATASET
+
+    manifest = promoted(source_id, MANIFEST_DATASET)
+    return tuple(sorted(in_force(whole_drops(source_id, manifest))))
+
+
 def build_plan(
     promoted: Callable[[str, str], Mapping[str, str]],
     *,
@@ -161,18 +172,14 @@ def build_plan(
     execution in force whose object this table lacks stays in ``in_force``
     without an object, so the job fails on it instead of skipping a day.
     """
-    from open_data_platform.lakehouse.silver.drop_plan import (
-        in_force,
-        objects_in_force,
-        whole_drops,
-    )
+    from open_data_platform.lakehouse.silver.drop_plan import objects_in_force
     from open_data_platform.lakehouse.silver.drops import (
         MANIFEST_DATASET,
         object_execution,
     )
 
     manifest = promoted(source_id, MANIFEST_DATASET)
-    force = sorted(in_force(whole_drops(source_id, manifest)))
+    force = executions_in_force(promoted, source_id)
     tables = []
     for dataset in SPECS:
         contract, _policy = _contract_and_policy(source_id, dataset)

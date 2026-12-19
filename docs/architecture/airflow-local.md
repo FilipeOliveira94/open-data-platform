@@ -188,7 +188,8 @@ Since P3-13 the write steps are incremental. A step with nothing to do writes no
 | `bronze` | Creates the catalog database and `lakehouse_state` if missing, promotes new raw objects (`lakehouse.refresh.refresh_bronze`), runs `run_bronze.sh` once per changed dataset, then registers the objects and opens their Bronze check. Skips when nothing is new, no later layer is pending, and no check is open |
 | `bronze-checks` | Every open Bronze check ([quality gate](#quality-gate-p3-16)): Trino `COUNT(*)` against the registry row total stored with the write. Records `passed` or `failed` per dataset. Skips when no Bronze check is open |
 | `silver` | Renders and runs `run_silver.sh` for each dataset pending for Silver, then clears its flag, opens its Silver check, and marks Gold pending. Fails without writing when a dataset to build has an open Bronze check. Skips when nothing is pending and no Silver check is open |
-| `silver-checks` | Every open Silver check. Records the result per dataset. Skips when no Silver check is open |
+| `silver-scd2` | The BioGuardia SCD Type 2 tables ([SCD Type 2](silver-layer.md#refresh-and-checks-odp-96), ODP-96): fails while a Bronze check of the five master tables or the manifest is open; starts Spark only when a table has an execution past its watermark, after opening the five tables' Silver checks. Skips when nothing is past the watermark and no Silver check is open |
+| `silver-checks` | Every open Silver check, the SCD Type 2 checks included. Records the result per dataset. Skips when no Silver check is open |
 | `stage-quarantine` | While Gold is pending and no check is open: `lakehouse.quarantine_stage` reads new and replaced sidecars, `run_bronze.sh` merges them in one commit, then `lakehouse_state.quarantine_stagings` records them; with nothing new, no Spark run (ODP-148) |
 | `dbt-build` | While Gold is pending and no check is open: `dbt build --select source:silver.<table>+ … --exclude tag:reconciliation` for the pending Silver datasets (ODP-147; every model with `--full-rebuild`), publishes `manifest.json` and `semantic_manifest.json` ([dbt artifacts](dbt-artifacts.md)), then clears the Gold marks it read |
 | `dbt-parse` / `dbt-reconcile` | `dbt parse`, `dbt test --select tag:reconciliation` |
@@ -218,7 +219,7 @@ What it does not touch: Airflow DAG runs, task instances, and the metadata datab
 
 | DAG | Schedule | Tasks |
 | --- | --- | --- |
-| `transform_lakehouse` | None (also triggered by `ingest_olist_synth_cdc_daily`, P3-04) | `bronze` → `bronze_checks` → `silver` → `silver_checks` → `stage_quarantine` → `dbt_build`, and `prune_work` beside them (P3-10) |
+| `transform_lakehouse` | None (also triggered by `ingest_olist_synth_cdc_daily`, P3-04) | `bronze` → `bronze_checks` → `silver` → `silver_scd2` (ODP-96) → `silver_checks` → `stage_quarantine` → `dbt_build` → `record_storage`, and `prune_work` beside them (P3-10) |
 | `reconcile_gold` | `@weekly` | `dbt_reconcile` |
 
 The tasks use the P3-02 `DEFAULT_ARGS` from `ingest_common.py`: 2 retries, a 2-minute delay, and a 30-minute execution timeout. Since P3-16 the two check tasks have `retries=0`: a failed check is a data result, and it stays open for the next refresh. Both DAGs set `max_active_runs=1` and `catchup=False`. `transform_lakehouse` is linear. All Spark steps share one Ivy cache and one container, so two Spark steps do not run at the same time. Quarantine staging does not read Bronze or Silver. It runs after `silver_checks` only for that reason.

@@ -274,6 +274,17 @@ class PromotionRegistry(Protocol):
         """Return the datasets whose ``layer`` check is pending or failed."""
         ...
 
+    def mark_check(
+        self, layer: str, dataset: tuple[str, str], *, run_label: str
+    ) -> None:
+        """Open a full check of ``dataset`` that no Silver write marks.
+
+        The SCD Type 2 step (ODP-96) opens the check of each table it may
+        write, before its job runs, so a job killed after some commits
+        leaves the check open.
+        """
+        ...
+
     def record_check(
         self,
         layer: str,
@@ -506,6 +517,15 @@ class PostgresPromotionRegistry:
             )
             for source, name, status, marked, expected, scope, baseline in rows
         }
+
+    def mark_check(
+        self, layer: str, dataset: tuple[str, str], *, run_label: str
+    ) -> None:
+        _require_check_layer(layer)
+        with self._connect() as conn:
+            _mark_check(
+                conn, layer, dataset, run_label, datetime.now(UTC), None, SCOPE_FULL
+            )
 
     def record_check(
         self,
@@ -852,6 +872,12 @@ class InMemoryPromotionRegistry:
             for (row_layer, source, name), (check, _run) in self.checks.items()
             if row_layer == layer and check.status != CHECK_PASSED
         }
+
+    def mark_check(
+        self, layer: str, dataset: tuple[str, str], *, run_label: str
+    ) -> None:
+        _require_check_layer(layer)
+        self._mark_check(layer, dataset, run_label, self._now(), None, SCOPE_FULL)
 
     def record_check(
         self,
