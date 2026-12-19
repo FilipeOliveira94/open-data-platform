@@ -117,6 +117,9 @@ Limits:
 - A failed `silver_scd2` stops `silver_checks` and Gold for every source in that run, as a failed `silver` does.
 - The gate reads the tables' state twice (gate and job). Only one writer runs at a time (the pool and `max_active_runs=1`), so the two reads see the same state.
 - "Behind" runs only when a check is open. A gate that wrongly skipped while Silver also failed to apply the new execution is caught on the next refresh that opens the check; that refresh fails anyway on the Silver failure.
+- The checks compare only the open versions with Silver. A closed version lost or changed is not caught by a refresh check; only the reference comparison of a live check finds it.
+- A table whose first snapshot is empty, applied with `--allow-volume-drop`, has no commit, so its check reports it behind after every job and holds Gold until the entity has its first row.
+- A table Trino cannot read counts as waiting, so a broken Trino login starts Spark on every refresh; the step prints the error type per table and does not fail on it.
 
 ## Split by source
 
@@ -227,7 +230,7 @@ The replace and the counts are two commits. A failure between them fails the scr
 
 | Mode | Command | Data |
 | --- | --- | --- |
-| **Live run** | `make live-silver` | The Silver datasets pending after Bronze (`make live-rebuild` for all) |
+| **Live run** | `make live-silver` | The Silver datasets pending after Bronze and the SCD2 tables (`make live-rebuild` for all) |
 | **Unit fixtures** | pytest + `lakehouse.fixtures` | Synthetic payloads only |
 
 ```bash

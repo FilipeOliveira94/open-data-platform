@@ -654,7 +654,15 @@ def _scd2_checks(
     )
     from open_data_platform.lakehouse.silver.scd2_spark import executions_in_force
 
-    plan = table_plan(executions_in_force(registry.promoted), _scd2_state(entity, env))
+    try:
+        plan = table_plan(
+            executions_in_force(registry.promoted), _scd2_state(entity, env)
+        )
+    except ValueError as exc:  # Scd2Error is a ValueError
+        # The check fails and stays open; the other open checks still run.
+        raise MedallionBuildError(
+            f"{entity} SCD2 state unreadable: {type(exc).__name__}"
+        ) from exc
     print(
         f"silver check {entity} SCD2: watermark "
         f"{'none' if plan.watermark is None else plan.watermark.id}",

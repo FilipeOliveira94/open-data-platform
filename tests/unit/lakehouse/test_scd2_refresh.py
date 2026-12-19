@@ -419,6 +419,24 @@ def test_a_table_behind_fails_its_check_and_stays_open(
     }
 
 
+def test_an_unreadable_state_fails_its_check_and_the_others_still_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = _registry(V1, D2)
+    for dataset in ("zones_scd2", "staff_scd2"):
+        registry.mark_check(SILVER, (SOURCE_ID, dataset), run_label="u")
+    trino = FakeTrino(
+        {"zones": _state([V1, D2], [D2]), "staff": _state([V1, D2], [D2])}
+    )
+    applied = state_statements(SPECS["zones"])[0]
+    trino.answers[applied] = "not-an-execution"
+    with pytest.raises(medallion_build.MedallionBuildError, match="zones_scd2"):
+        _check_step(tmp_path, monkeypatch, registry, trino)
+    assert {d: c.status for (_s, d), c in registry.open_checks(SILVER).items()} == {
+        "zones_scd2": "failed"
+    }
+
+
 def test_a_failed_count_fails_the_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
