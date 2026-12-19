@@ -40,7 +40,7 @@ ODP-96 is delivered in three parts (Filipe, 2026-12-17):
 - the Spark writer and the tables, ODP-174;
 - the refresh wiring, the checks and the live evidence, ODP-96.
 
-The tables exist since ODP-174 (writer below). Until ODP-96 wires them into the refresh, they are written only by `make live-scd2`.
+The tables exist since ODP-174 (writer below). Since ODP-96 every refresh writes them (`silver_scd2` in `transform_lakehouse`, the `silver-scd2` step of `make live-refresh`), and `silver-checks` checks them ([refresh and checks](#refresh-and-checks-odp-96)).
 
 Each version has the key, the tracked columns, the source `updated_at`, `valid_from` (inclusive), `valid_to` (exclusive; NULL is open), `is_current`, and `_written_execution`, the last execution that wrote the row. `updated_at` is write lineage too: the source `updated_at` of the last row that set any of the version's values, the newer one when two versions merge.
 
@@ -95,6 +95,28 @@ Limits:
 - The only volume guard is an empty snapshot. A truncated export is applied and closes the open version of every key it lacks; Silver's `min_row_ratio` check does not run here.
 - A full rebuild collects a table's every version into the driver (2 GB by default); the largest, `devices`, has 3,724 at scale 0.1 after five drops. Nothing bounds or logs it as the scale grows.
 - After a retry, executions applied by the committed attempt but not audited are recorded as `behind`, not `applied`. The table is right; only the audit's outcome is off.
+
+### Refresh and checks (ODP-96)
+
+`transform_lakehouse` runs `silver_scd2` after `silver` and before `silver_checks` (`none_failed`, the `lakehouse_gold` pool, 2 retries); `make live-refresh` and `make live-rebuild` run the same step. `medallion_build silver-scd2` (`_silver_scd2`, `silver/scd2_checks.py`):
+
+1. **Bronze gate.** The step fails while a Bronze check of the five master tables or of the ops `export_manifest` is open, as `silver` does for its datasets.
+2. **Watermark gate.** Per table, it reads through Trino what the job reads before planning: the audit's `applied` executions, the table's distinct `_written_execution`, and its snapshot count. It plans with the job's `plan_table` and the job's rule for a table with no commit. No table with an execution to apply: no Spark (a Spark start costs about 13 s). A table Trino cannot read (missing, no audit yet, Trino down) counts as waiting, so the job decides. `--full-rebuild` skips the gate.
+3. **Checks opened.** Before the job, the step opens a Silver check for each of the five tables (`lakehouse_state.layer_checks`, dataset `<entity>_scd2`, scope full), so a job killed after some commits leaves them open. Without the job, it opens the check of each table whose Silver snapshot table has an open check: Silver applied a new execution, and the check then proves the gate was right to skip.
+4. **Task state.** The step ends "ran" when the job ran or any Silver check is open, so `silver_checks` (which runs only after its upstream succeeded) is never skipped over an open check; "skipped" only with nothing to write and nothing to check. The schedule never passes `--allow-volume-drop`: an empty snapshot fails the task on every refresh until `make live-scd2 REFRESH_FLAGS="--allow-volume-drop bioguardia_ops.<entity>"` applies it.
+
+`silver-checks` runs, per open Type 2 check, Trino counts that must be 0:
+- every version has `valid_from` and ends after it starts; `(key, valid_from)` is unique;
+- no two versions of a key overlap;
+- `is_current` equals `valid_from <= end < valid_to` on every row, `end` being the end of the table's watermark date; at most one current row per key;
+- the open versions equal the Silver snapshot table on the key and the tracked columns, `EXCEPT` both ways: every Silver key has one open version holding its latest values, and no key Silver dropped is open.
+
+Before these, the check plans the table over the executions in force and fails if any is past the watermark ("behind"). A failed check stays open, runs again on the next refresh, and holds Gold like every open check (`require_gold_inputs_checked`), although no Gold model reads the Type 2 tables until ODP-175. `is_current` and "behind" use `plan_table`, the writer's own code, so a bug they share passes both; the comparison with Silver, which comes from Silver's own `MERGE`, and the live reference are the independent proofs. Each check passes on a correct fixture and finds a planted defect (`tests/integration/lakehouse/test_scd2_checks_trino.py`). The run state of each task outcome is pinned with `dag.test()` (`tests/unit/infrastructure/test_transform_run_state.py`): a failed `silver_scd2` fails the run and leaves `record_storage` `upstream_failed`.
+
+Limits:
+- A failed `silver_scd2` stops `silver_checks` and Gold for every source in that run, as a failed `silver` does.
+- The gate reads the tables' state twice (gate and job). Only one writer runs at a time (the pool and `max_active_runs=1`), so the two reads see the same state.
+- "Behind" runs only when a check is open. A gate that wrongly skipped while Silver also failed to apply the new execution is caught on the next refresh that opens the check; that refresh fails anyway on the Silver failure.
 
 ## Split by source
 
