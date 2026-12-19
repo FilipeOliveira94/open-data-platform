@@ -66,8 +66,7 @@ def postgres_registry() -> Iterator[PostgresPromotionRegistry]:
 
 def _obj(day: int, execution: str, etag: str = "e") -> AppliedObject:
     key = (
-        f"raw/{SOURCE}/orders/dt=2026-12-{day:02d}/"
-        f"execution_id={execution}/part-0.json"
+        f"raw/{SOURCE}/orders/dt=2026-12-{day:02d}/execution_id={execution}/part-0.json"
     )
     return AppliedObject(key, etag, f"2026-12-{day:02d}", execution)
 
@@ -130,6 +129,10 @@ def _stale_check(registry: Any) -> None:
     )
 
 
+def _mark(registry: Any) -> None:
+    registry.mark_check(SILVER, DATASET, run_label="parity")
+
+
 STEPS: tuple[tuple[str, Callable[[Any], None]], ...] = (
     ("replace with no applied record opens a full check", _replace_without_record),
     ("bootstrap replace", _write(_obj(1, "w1"), _obj(2, "w2"), replace=True)),
@@ -145,6 +148,12 @@ STEPS: tuple[tuple[str, Callable[[Any], None]], ...] = (
     ("failed full check keeps the old baseline", _check(passed=False)),
     ("merge after a failed full check stays full", _write(_obj(8, "w8"))),
     ("full check passes", _check(passed=True, snapshot_id=10)),
+    # ODP-96: a check opened without a write is full and keeps the baseline.
+    ("merge opens a batch check again", _write(_obj(10, "w10"))),
+    ("an opened check turns the batch check full", _mark),
+    ("opened check fails", _check(passed=False)),
+    ("opened check opens again", _mark),
+    ("opened check passes", _check(passed=True, snapshot_id=11)),
 )
 
 

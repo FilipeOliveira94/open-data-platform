@@ -32,14 +32,22 @@ result, not a transient error.
 ``--full-rebuild`` is a Make target (``make live-rebuild``), never this
 schedule.
 
+``silver_scd2`` (ODP-96) writes the BioGuardia SCD Type 2 tables from the
+Bronze executions, after ``silver`` and before ``silver_checks``, which
+checks them. It starts no Spark when no table has an execution past its
+watermark, and it ends as "ran" while a Silver check is open, so the check
+task runs. It fails while a Bronze check of its tables is open. A retry
+re-applies nothing a killed attempt committed (the table's watermark).
+
 Tasks run one after another. Each Spark step shares one Ivy cache and one
 container, so two Spark steps do not run at the same time. Reconciliation
 tests are the separate weekly ``reconcile_gold`` DAG.
 
-The steps that write tables (``bronze``, ``silver``, ``stage_quarantine``,
-``dbt_build``) take the one slot of the ``lakehouse_gold`` pool, which
-``reconcile_gold`` also uses. A reconciliation run never overlaps one of
-those writes. The read-only check steps stay outside the pool.
+The steps that write tables (``bronze``, ``silver``, ``silver_scd2``,
+``stage_quarantine``, ``dbt_build``) take the one slot of the
+``lakehouse_gold`` pool, which ``reconcile_gold`` also uses. A reconciliation
+run never overlaps one of those writes. The read-only check steps stay
+outside the pool.
 
 The Trino service (Compose profile ``lakehouse``) must be up for the check
 steps and dbt.
@@ -82,6 +90,7 @@ STEPS = (
     ("bronze", "bronze", True),
     ("bronze_checks", "bronze-checks", False),
     ("silver", "silver", True),
+    ("silver_scd2", "silver-scd2", True),
     ("silver_checks", "silver-checks", False),
     ("stage_quarantine", "stage-quarantine", True),
     ("dbt_build", "dbt-build", True),

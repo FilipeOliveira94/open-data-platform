@@ -51,6 +51,8 @@ if TYPE_CHECKING:
     from open_data_platform.lakehouse.quarantine_stage import StageIO
     from open_data_platform.lakehouse.run_log import RunLog
     from open_data_platform.lakehouse.silver.common import DedupPolicy
+    from open_data_platform.lakehouse.silver.scd2_checks import TableState
+    from open_data_platform.lakehouse.silver.scd2_spark import TableInput
     from open_data_platform.lakehouse.spark_metrics import SparkMetrics
 
 DEFAULT_SPARK_DIR = "/opt/odp/spark"
@@ -578,6 +580,7 @@ def _silver_checks(
         silver_snapshot_sql,
     )
     from open_data_platform.lakehouse.silver import cli as silver
+    from open_data_platform.lakehouse.silver.scd2_checks import check_entity
 
     open_checks = registry.open_checks(SILVER)
     if not open_checks:
@@ -592,6 +595,10 @@ def _silver_checks(
     snapshots: dict[tuple[str, str], int | None] = {}
 
     def checks_for(dataset: tuple[str, str]) -> Sequence[tuple[str, str]]:
+        entity = check_entity(*dataset)
+        if entity is not None:
+            snapshots[dataset] = None
+            return _scd2_checks(entity, env, registry)
         if dataset not in entries:
             msg = f"silver check of {dataset[0]}.{dataset[1]} has no silver contract"
             raise MedallionBuildError(msg)
@@ -630,6 +637,37 @@ def _silver_checks(
     return _record_checks(
         SILVER, open_checks, checks_for, work.name, env, registry, snapshots
     )
+
+
+def _scd2_checks(
+    entity: str, env: Mapping[str, str], registry: PromotionRegistry
+) -> Sequence[tuple[str, str]]:
+    """Checks of one Type 2 table (ODP-96); fails when it is behind.
+
+    "Behind" is the job's own plan over the executions in force: a gate
+    that skipped a waiting execution, or a job that stopped, shows here.
+    """
+    from open_data_platform.lakehouse.silver.scd2 import SPECS
+    from open_data_platform.lakehouse.silver.scd2_checks import (
+        table_checks,
+        table_plan,
+    )
+    from open_data_platform.lakehouse.silver.scd2_spark import executions_in_force
+
+    plan = table_plan(executions_in_force(registry.promoted), _scd2_state(entity, env))
+    print(
+        f"silver check {entity} SCD2: watermark "
+        f"{'none' if plan.watermark is None else plan.watermark.id}",
+        flush=True,
+    )
+    if plan.steps:
+        msg = (
+            f"{entity} SCD2 is behind: {len(plan.steps)} executions in force "
+            f"not applied, first {plan.steps[0].execution.id}"
+        )
+        print(msg, file=sys.stderr, flush=True)
+        raise MedallionBuildError(msg)
+    return table_checks(SPECS[entity], plan.watermark)
 
 
 def _drop_checks(
@@ -744,11 +782,35 @@ def _silver_scd2(
     """Write the SCD Type 2 tables (ODP-174): plan file, then the Spark job.
 
     The plan names the executions in force and their Bronze objects; the
-    job reads its own watermark per table. No execution in force: no Spark.
+    job reads its own watermark per table. ODP-96 wires it into the refresh:
+
+    - It fails while a Bronze check of the five tables or of the manifest is
+      open, as Silver does for its datasets.
+    - The gate (``scd2_checks``) plans each table from Trino with the job's
+      rule and starts no Spark when no table has an execution to apply. A
+      Trino error, or ``--full-rebuild``, runs the job.
+    - Before the job it opens the Silver check of each Type 2 table; without
+      the job, of each one whose Silver snapshot table has an open check.
+
+    Return ``True`` when the job ran or a Silver check is open, so the check
+    task runs; ``False`` only with nothing to write and nothing to check.
     """
-    from open_data_platform.lakehouse.silver.scd2 import SOURCE_ID, Scd2Error
+    from open_data_platform.lakehouse.promotion_registry import BRONZE, SILVER
+    from open_data_platform.lakehouse.refresh import RefreshError
+    from open_data_platform.lakehouse.silver.drops import MANIFEST_DATASET
+    from open_data_platform.lakehouse.silver.scd2 import SOURCE_ID, SPECS, Scd2Error
+    from open_data_platform.lakehouse.silver.scd2_checks import check_dataset
     from open_data_platform.lakehouse.silver.scd2_spark import build_plan
 
+    unchecked = registry.open_checks(BRONZE)
+    held = sorted(
+        f"{SOURCE_ID}.{dataset} ({unchecked[(SOURCE_ID, dataset)].status})"
+        for dataset in (MANIFEST_DATASET, *SPECS)
+        if (SOURCE_ID, dataset) in unchecked
+    )
+    if held:
+        msg = f"silver-scd2 blocked: bronze check not passed for {', '.join(held)}"
+        raise RefreshError(msg)
     ensure_catalog_database(env)
     try:
         plan = build_plan(
@@ -760,9 +822,29 @@ def _silver_scd2(
         )
     except Scd2Error as exc:
         raise MedallionBuildError(f"silver-scd2: {exc}") from None
+    silver_open = registry.open_checks(SILVER)
     if not any(table.in_force for table in plan.tables):
         print("silver-scd2: no whole BioGuardia execution in Bronze; no table written")
-        return False
+        return bool(silver_open)
+    waiting = tuple(SPECS) if full_rebuild else _scd2_waiting(plan.tables, env)
+    if not waiting:
+        reopen = [d for d in SPECS if (SOURCE_ID, d) in silver_open]
+        for dataset in reopen:
+            registry.mark_check(
+                SILVER, (SOURCE_ID, check_dataset(dataset)), run_label=work.name
+            )
+        print(
+            "silver-scd2: no execution past the watermark; no Spark started"
+            + (f"; checks opened for {', '.join(reopen)}" if reopen else ""),
+            flush=True,
+        )
+        return bool(silver_open) or bool(reopen)
+    print(f"silver-scd2: executions to apply for {', '.join(waiting)}", flush=True)
+    # Opened before the job: a job killed after some commits leaves them open.
+    for dataset in SPECS:
+        registry.mark_check(
+            SILVER, (SOURCE_ID, check_dataset(dataset)), run_label=work.name
+        )
     path = work / "scd2-plan.json"
     path.write_text(plan.to_json() + "\n", encoding="utf-8")
     spark_dir = env.get("ODP_SPARK_DIR", DEFAULT_SPARK_DIR)
@@ -774,6 +856,50 @@ def _silver_scd2(
         msg = f"silver-scd2 exited with status {status}"
         raise MedallionBuildError(msg)
     return True
+
+
+def _scd2_state(entity: str, env: Mapping[str, str]) -> TableState:
+    """One Type 2 table's audit, written executions and commits, from Trino."""
+    from open_data_platform.lakehouse.silver.scd2 import SPECS
+    from open_data_platform.lakehouse.silver.scd2_checks import (
+        TableState,
+        state_statements,
+    )
+
+    applied, written, commits = state_statements(SPECS[entity])
+    return TableState.from_text(
+        trino_scalar(applied, env),
+        trino_scalar(written, env),
+        trino_scalar(commits, env),
+    )
+
+
+def _scd2_waiting(
+    tables: Sequence[TableInput], env: Mapping[str, str]
+) -> tuple[str, ...]:
+    """The Type 2 tables with an execution to apply, by the job's own plan.
+
+    A table Trino cannot read (missing, no audit yet, Trino down) counts as
+    waiting: the job, which reads the same state, decides.
+    """
+    from open_data_platform.lakehouse.silver.scd2 import Scd2Error
+    from open_data_platform.lakehouse.silver.scd2_checks import table_plan
+
+    waiting: list[str] = []
+    for table in tables:
+        try:
+            state = _scd2_state(table.dataset, env)
+        except (MedallionBuildError, Scd2Error, ValueError) as exc:
+            print(
+                f"silver-scd2: cannot read the state of {table.dataset} "
+                f"({type(exc).__name__}); the job decides",
+                flush=True,
+            )
+            waiting.append(table.dataset)
+            continue
+        if table_plan(table.in_force, state).steps:
+            waiting.append(table.dataset)
+    return tuple(waiting)
 
 
 def _run_step(

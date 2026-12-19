@@ -46,6 +46,7 @@ POOL = "lakehouse_gold"
 POOLED_TASKS = {
     ("transform_lakehouse", "bronze"),
     ("transform_lakehouse", "silver"),
+    ("transform_lakehouse", "silver_scd2"),
     ("transform_lakehouse", "stage_quarantine"),
     ("transform_lakehouse", "dbt_build"),
     ("reconcile_gold", "dbt_reconcile"),
@@ -60,14 +61,22 @@ TRANSFORM_ORDER = (
     ("bronze", "bronze"),
     ("bronze_checks", "bronze-checks"),
     ("silver", "silver"),
+    ("silver_scd2", "silver-scd2"),
     ("silver_checks", "silver-checks"),
     ("stage_quarantine", "stage-quarantine"),
     ("dbt_build", "dbt-build"),
     ("record_storage", "storage"),
 )
 # Tasks after the first that run past a skipped step (ODP-95 adds the storage
-# leaf, which must not run after a failure so the DAG run still fails).
-NONE_FAILED_TASKS = {"silver", "stage_quarantine", "dbt_build", "record_storage"}
+# leaf, which must not run after a failure so the DAG run still fails; ODP-96
+# adds the SCD Type 2 step, which runs after a skipped ``silver``).
+NONE_FAILED_TASKS = {
+    "silver",
+    "silver_scd2",
+    "stage_quarantine",
+    "dbt_build",
+    "record_storage",
+}
 
 DAILY = "ingest_olist_synth_cdc_daily"
 WEEKLY = "ingest_olist_synth_cdc_weekly"

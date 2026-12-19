@@ -113,7 +113,7 @@ live-silver: trino-auth ## Rebuild the Silver tables pending after Bronze, then 
 	$(call medallion_step,silver); \
 	$(call medallion_step,silver-checks)
 
-live-scd2: stack-names ## SCD Type 2 tables from the BioGuardia Bronze executions (ODP-174); REFRESH_FLAGS=--full-rebuild rebuilds
+live-scd2: trino-auth ## SCD Type 2 tables from the BioGuardia Bronze executions, then Silver checks (ODP-174, ODP-96); REFRESH_FLAGS=--full-rebuild rebuilds
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \
@@ -121,7 +121,9 @@ live-scd2: stack-names ## SCD Type 2 tables from the BioGuardia Bronze execution
 	set +a; \
 	$(ensure_spark_ivy); \
 	$(COMPOSE) up -d --wait postgres minio; \
-	$(call medallion_step,silver-scd2)
+	$(COMPOSE) --profile lakehouse up -d --wait trino; \
+	$(call medallion_step,silver-scd2); \
+	$(call medallion_step,silver-checks)
 
 stage-quarantine: trino-auth ## Stage MinIO quarantine JSONL into iceberg.gold_staging.quarantine_findings
 	@set -e; \
@@ -184,6 +186,7 @@ live-refresh: trino-auth ## Incremental refresh, the same steps as transform_lak
 	$(call medallion_step,bronze); \
 	$(call medallion_step,bronze-checks); \
 	$(call medallion_step,silver); \
+	$(call medallion_step,silver-scd2); \
 	$(call medallion_step,silver-checks); \
 	$(call medallion_step,stage-quarantine); \
 	$(call medallion_step,dbt-build)
