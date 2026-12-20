@@ -143,6 +143,8 @@ x-airflow-common: &airflow-common
     - ./docker/airflow/check_ingest_env.py:/opt/odp/check_ingest_env.py:ro
     - odp_airflow_logs:/opt/airflow/logs
     - odp_trino_client_auth:/run/odp-trino:ro
+    # The telemetry landing report reads the stream's progress (ODP-98).
+    - odp_stream_checkpoints:/opt/odp/checkpoints:ro
 
 services:
   postgres:
@@ -612,6 +614,74 @@ services:
       retries: 3
       start_period: 300s
 
+  # Gives the stream checkpoint volume to the runtime user (ODP-98). A new
+  # named volume is root-owned; this one-shot makes it uid AIRFLOW_UID.
+  stream-checkpoints-init:
+    image: *runtime-image
+    build: *runtime-build
+    profiles: [telemetry]
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - chown "${AIRFLOW_UID:-50000}:0" /opt/odp/checkpoints && chmod 0775 /opt/odp/checkpoints
+    volumes:
+      - odp_stream_checkpoints:/opt/odp/checkpoints
+
+  # The telemetry stream to Bronze (ODP-98): one Spark driver, one query per
+  # topic, appending to bronze.bioguardia_telemetry__* 24/7. No Airflow
+  # dependency: it keeps landing while Airflow is down. After a stop or a
+  # crash it resumes from the checkpoints on odp_stream_checkpoints. tini
+  # (init) is PID 1, so the driver JVM can be killed from inside.
+  # `make telemetry-bronze-up` starts it (profiles streaming, lakehouse, telemetry).
+  telemetry-bronze:
+    image: *runtime-image
+    build: *runtime-build
+    profiles: [telemetry]
+    restart: unless-stopped
+    init: true
+    user: "${AIRFLOW_UID:-50000}:0"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      minio:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      stream-checkpoints-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *lakehouse-env
+      ODP_KAFKA_BOOTSTRAP: kafka:9092
+      ODP_STREAM_CHECKPOINT_ROOT: /opt/odp/checkpoints
+      ODP_TELEMETRY_TRIGGER_SECONDS: ${ODP_TELEMETRY_TRIGGER_SECONDS:-120}
+      ODP_TELEMETRY_MAX_OFFSETS_PER_TRIGGER: ${ODP_TELEMETRY_MAX_OFFSETS_PER_TRIGGER:-500000}
+    volumes:
+      - ./src:/opt/odp/repo/src:ro
+      - ./pyproject.toml:/opt/odp/repo/pyproject.toml:ro
+      - ./docker/spark:/opt/odp/spark:ro
+      - ./.local/spark-ivy:/tmp/.ivy2
+      - odp_stream_checkpoints:/opt/odp/checkpoints
+    working_dir: /opt/odp/repo
+    entrypoint: ["/opt/odp/spark/run_spark_kafka.sh", "telemetry_bronze.py"]
+    command: ["run"]
+    # Healthy while a query wrote its progress in the last 10 minutes (idle
+    # queries report every few seconds too).
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import pathlib,sys,time; p=list(pathlib.Path('/opt/odp/checkpoints/bronze/progress').glob('*.json')); sys.exit(not p or time.time()-max(f.stat().st_mtime for f in p) > 600)",
+        ]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 600s
+
 volumes:
   odp_postgres_data:
   odp_minio_data:
@@ -626,3 +696,6 @@ volumes:
   # Kafka log segments (72-hour retention) and the producer's checkpoint.
   odp_kafka_data:
   odp_telemetry_state:
+  # Structured Streaming checkpoints and progress of the telemetry stream to
+  # Bronze (ODP-98). Not under the work root, which prune-work clears.
+  odp_stream_checkpoints:

@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Run a PySpark job: the P11-04 probe (kafka_probe.py) and the ODP-46 CDC
-# consumer (cdc_stream.py) on Kafka, and the ODP-174 SCD Type 2 writer
+# consumer (cdc_stream.py) and the ODP-98 telemetry stream to Bronze
+# (telemetry_bronze.py) on Kafka, and the ODP-174 SCD Type 2 writer
 # (scd2_job.py), which loads the Kafka package without using it.
 # Same catalog, S3A, and secret handling as run_bronze.sh: the JDBC password
 # and S3 keys are a properties file, not --conf values.
-# Usage: run_spark_kafka.sh <kafka_probe.py|cdc_stream.py|scd2_job.py> [options]
+# Usage: run_spark_kafka.sh <kafka_probe.py|cdc_stream.py|telemetry_bronze.py|scd2_job.py> [options]
 set -euo pipefail
 
 job="${1:-}"
 case "${job}" in
-  kafka_probe.py | cdc_stream.py | scd2_job.py) shift ;;
+  kafka_probe.py | cdc_stream.py | telemetry_bronze.py | scd2_job.py) shift ;;
   *)
-    echo "usage: run_spark_kafka.sh <kafka_probe.py|cdc_stream.py|scd2_job.py> [options]" >&2
+    echo "usage: run_spark_kafka.sh <kafka_probe.py|cdc_stream.py|telemetry_bronze.py|scd2_job.py> [options]" >&2
     exit 2
     ;;
 esac

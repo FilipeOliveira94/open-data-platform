@@ -42,9 +42,11 @@ psql_state() {
   "${COMPOSE[@]}" exec -T postgres psql -U "${POSTGRES_USER}" -d iceberg -A -F $'\t' -P footer=off -c "$1"
 }
 
-# Every ops and finance table that has a Bronze table.
+# Every ops and finance table that has a Bronze table. The telemetry stream's
+# tables (ODP-98) have no execution_id and no manifest.
 TABLES=$(trino "SELECT table_schema || '.' || table_name FROM iceberg.information_schema.tables
   WHERE table_schema = 'bronze' AND table_name LIKE 'bioguardia_%'
+    AND NOT starts_with(table_name, 'bioguardia_telemetry__')
     AND table_name NOT LIKE '%__export_manifest' ORDER BY 1" | tail -n +2)
 
 counts=""

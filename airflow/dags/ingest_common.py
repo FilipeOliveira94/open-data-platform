@@ -85,6 +85,18 @@ def raw_asset(source_id: str) -> Asset:
     return Asset(name=f"raw_{source_id}", uri=f"odp-raw://{source_id}")
 
 
+# The telemetry stream's Bronze tables (ODP-98). The hourly landing report
+# emits it after an hour in which the stream was fresh; the hourly telemetry
+# Silver work (ODP-99) is scheduled on it.
+BRONZE_TELEMETRY_ASSET = Asset(
+    name="bronze_bioguardia_telemetry", uri="odp-bronze://bioguardia_telemetry"
+)
+TELEMETRY_LANDING = "open_data_platform.streaming.telemetry_landing"
+# ``telemetry_landing report`` exit status when the stream is stale; a unit
+# test checks it equals ``telemetry_landing.STALE_EXIT_CODE``.
+STREAM_STALE_EXIT_CODE = 78
+
+
 # Seconds between SIGTERM and SIGKILL for the child process group.
 KILL_GRACE_SECONDS = 10.0
 

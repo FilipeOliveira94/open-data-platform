@@ -39,6 +39,7 @@ EXPECTED_DAGS = {
     "ingest_olist_synth_cdc_weekly",
     "ingest_bioguardia_ops",
     "ingest_bioguardia_finance",
+    "telemetry_bronze_hourly",
 }
 BIOGUARDIA_DAGS = {"ingest_bioguardia_ops", "ingest_bioguardia_finance"}
 
