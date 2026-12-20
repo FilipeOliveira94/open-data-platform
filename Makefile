@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild runtime-build up airflow-up down ps logs clean
+.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild telemetry-bronze-up telemetry-bronze-stop telemetry-bronze telemetry-bronze-drill runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -308,6 +308,37 @@ cdc-stream-stop: ## Stop the CDC consumer; a batch cut short is replayed from th
 
 cdc-stream-rebuild: ## Rebuild the stream tables from a new Debezium snapshot (cdc-drop, then cdc-up); the change log stays
 	bash scripts/cdc_stream_rebuild.sh
+
+# ODP-98: the telemetry stream to Bronze (docs/architecture/telemetry-bronze.md).
+# The service runs 24/7 with restart: unless-stopped; the other modes run as
+# one-off containers of the same service and refuse while it holds the lock.
+TELEMETRY_PROFILES = --profile streaming --profile lakehouse --profile telemetry
+telemetry-bronze-up: stack-names trino-auth ## Start the telemetry stream to Bronze (Kafka and the producer too)
+	@set -e; \
+	set -a; \
+	[ -f .env.example ] && . ./.env.example; \
+	[ -f .env ] && . ./.env; \
+	set +a; \
+	$(ensure_spark_ivy); \
+	$(COMPOSE) up -d --wait postgres minio; \
+	$(call medallion_step,ensure-catalog); \
+	$(COMPOSE) $(TELEMETRY_PROFILES) up -d kafka kafka-init bioguardia-telemetry telemetry-bronze
+
+telemetry-bronze-stop: ## Stop the telemetry stream to Bronze; a batch cut short is replayed at the next start
+	$(COMPOSE) $(TELEMETRY_PROFILES) stop telemetry-bronze
+
+telemetry-bronze: trino-auth ## One telemetry_bronze mode; ARGS="status", "check", "drain" or "drain --allow-data-loss"
+	@test -n "$(ARGS)" || (echo "ARGS is required, for example ARGS=status" >&2; exit 2)
+	@set -e; \
+	set -a; \
+	[ -f .env.example ] && . ./.env.example; \
+	[ -f .env ] && . ./.env; \
+	set +a; \
+	$(ensure_spark_ivy); \
+	$(COMPOSE) $(TELEMETRY_PROFILES) run --rm -T telemetry-bronze $(ARGS)
+
+telemetry-bronze-drill: ## ODP-98 drills: STEP=measure|restart|crash|airflow-down|edge|all
+	bash scripts/odp_98_telemetry_drill.sh $(or $(STEP),all)
 
 kafka-spark-probe-drill: ## P11-04: run, rewind, kill mid-batch, drain, check, drop (RUN_SECONDS, default 120)
 	bash scripts/p11_04_kafka_probe_drill.sh $(or $(RUN_SECONDS),120)

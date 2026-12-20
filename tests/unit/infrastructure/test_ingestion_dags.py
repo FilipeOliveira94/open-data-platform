@@ -28,6 +28,7 @@ DAG_FILES = {
     "platform_env.py",
     "platform_health.py",
     "reconcile_gold.py",
+    "telemetry_bronze_hourly.py",
     "seed_olist_synth_cdc.py",
     "transform_lakehouse.py",
 }
