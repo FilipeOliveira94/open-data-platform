@@ -436,6 +436,24 @@ class World:
                 return member
             generation += 1
 
+    def staff_changed_at(self, slot: int, instant: int) -> int | None:
+        """The latest hire or termination in ``slot`` at or before ``instant``.
+
+        Unlike the current member's hire date, it never goes backwards as
+        ``instant`` grows: a termination replaces the hire it ends.
+        """
+        generation = 0
+        latest: int | None = None
+        while True:
+            member = self.staff_member(slot, generation)
+            if instant < member.hired_at:
+                return latest
+            latest = member.hired_at
+            if instant < member.terminated_at:
+                return latest
+            latest = member.terminated_at
+            generation += 1
+
     def staff_listed(self, slot: int, until: int) -> StaffMember | None:
         """The member a snapshot at ``until`` lists for ``slot``.
 
