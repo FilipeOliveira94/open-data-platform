@@ -453,6 +453,11 @@ def _registry(*datasets: str) -> InMemoryPromotionRegistry:
             run_label="unit",
             replace_dataset=False,
         )
+        # The step waits for the Bronze check (ODP-96).
+        marked = registry.open_checks("bronze")[("bioguardia_ops", dataset)].marked_at
+        registry.record_check(
+            "bronze", ("bioguardia_ops", dataset), marked, passed=True, run_label="u"
+        )
     return registry
 
 
@@ -469,7 +474,9 @@ def test_plan_file_keeps_an_execution_without_its_object() -> None:
     assert JobPlan.from_json(plan.to_json()) == plan
 
 
-def test_medallion_step_writes_the_plan_and_runs_the_job(tmp_path: Path) -> None:
+def test_medallion_step_writes_the_plan_and_runs_the_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     calls: list[Sequence[str]] = []
 
     def record(command: Sequence[str], _env: Mapping[str, str]) -> int:
@@ -477,26 +484,24 @@ def test_medallion_step_writes_the_plan_and_runs_the_job(tmp_path: Path) -> None
         return 0
 
     env = {"ODP_WAREHOUSE_BUCKET": "odp-warehouse", "ODP_SPARK_DIR": "/spark"}
-    original = medallion_build.ensure_catalog_database
-    medallion_build.ensure_catalog_database = lambda _env: None  # type: ignore[assignment]
-    try:
-        ran = medallion_build.run_step(
-            "silver-scd2",
-            tmp_path / "run",
-            env,
-            record,
-            registry=_registry(*SPECS),
-            allow_volume_drop=frozenset({("bioguardia_ops", "zones")}),
-        )
-        idle = medallion_build.run_step(
-            "silver-scd2",
-            tmp_path / "idle",
-            env,
-            record,
-            registry=InMemoryPromotionRegistry(),
-        )
-    finally:
-        medallion_build.ensure_catalog_database = original  # type: ignore[assignment]
+    monkeypatch.setattr(medallion_build, "ensure_catalog_database", lambda _env: None)
+    # The gate reads empty tables: every table waits (ODP-96).
+    monkeypatch.setattr(medallion_build, "trino_scalar", lambda _sql, _env: "")
+    ran = medallion_build.run_step(
+        "silver-scd2",
+        tmp_path / "run",
+        env,
+        record,
+        registry=_registry(*SPECS),
+        allow_volume_drop=frozenset({("bioguardia_ops", "zones")}),
+    )
+    idle = medallion_build.run_step(
+        "silver-scd2",
+        tmp_path / "idle",
+        env,
+        record,
+        registry=InMemoryPromotionRegistry(),
+    )
     assert ran is True and idle is False
     assert len(calls) == 1
     assert calls[0][:3] == ["bash", "/spark/run_spark_kafka.sh", "scd2_job.py"]
