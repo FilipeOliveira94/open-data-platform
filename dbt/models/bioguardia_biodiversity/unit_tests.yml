@@ -4,14 +4,22 @@ version: 2
 # they read every fixture row; the changed-period path is proven live
 # (scripts/odp_103_gold_check.sh). 2026-10-01 is a Thursday: its week starts
 # Monday 2026-09-28.
+#
+# The device marts take a device-day's zone from the devices Type 2 table
+# (ODP-175): the version valid at the end of the local -03:00 day. Their
+# guard reads the Silver manifest and silver_audit.scd2_applied; the anchors
+# below give a Type 2 table that applied the latest devices drop (10-02 v1),
+# so the guard passes. The lagging cases are the positive control
+# dbt/tests/controls/devices_scd2_guard_catches_a_lag.sql.
 unit_tests:
 - name: mart_bioguardia_species_activity_counts_species_only_and_no_people
   description: >-
     Acoustic: human_voice and chainsaw segments are not species activity; a
     flagged (quarantined) segment still counts, as for every source; a
-    recorder missing from devices counts under zone unknown. Camera trap: the
-    image with a person is left out whole, its animal too (Gold boundary), so
-    sp3 has one image and one individual, not two images and six.
+    recorder with no devices version counts under zone unknown. Camera trap:
+    the image with a person is left out whole, its animal too (Gold
+    boundary), so sp3 has one image and one individual, not two images and
+    six.
   model: mart_bioguardia_species_activity
   overrides:
     macros:
@@ -20,10 +28,19 @@ unit_tests:
   - input: ref('gold_pending_changes')
     format: sql
     rows: select cast(null as varchar) as model_name where false
-  - input: source('silver', 'bioguardia_ops__devices')
+  - &devices_drop_applied
+    input: source('silver', 'bioguardia_ops__export_manifest')
     rows:
-    - {device_id: rec-a, zone_id: z1}
-    - {device_id: cam-a, zone_id: z1}
+    - {table: devices, change_type: snapshot, export_date: "2026-10-02", export_version: 1}
+  - &devices_scd2_caught_up
+    input: source('silver_audit', 'scd2_applied')
+    rows:
+    - {source_id: bioguardia_ops, dataset: devices, execution_id: 2026-10-01-v1, outcome: applied}
+    - {source_id: bioguardia_ops, dataset: devices, execution_id: 2026-10-02-v1, outcome: applied}
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: rec-a, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: cam-a, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
   - input: source('silver', 'bioguardia_ops__acoustic_detections')
     rows:
     - {detection_id: d1, device_id: rec-a, _event_day: "2026-10-01", sound_class: species, species_id: sp1, _quarantined: false}
@@ -46,6 +63,71 @@ unit_tests:
     - {zone_id: z1, week_start: "2026-10-05", method: acoustic, species_id: sp1, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
     - {zone_id: z1, week_start: "2026-09-28", method: camera_trap, species_id: sp1, detection_count: 2, individual_count: 3, device_count: 1, active_days: 2}
     - {zone_id: z1, week_start: "2026-09-28", method: camera_trap, species_id: sp3, detection_count: 1, individual_count: 1, device_count: 1, active_days: 1}
+
+- name: mart_bioguardia_species_activity_takes_the_zone_at_the_end_of_each_day
+  description: >-
+    ODP-175. Each device-day takes the zone of the Type 2 version valid at the
+    end of its local -03:00 day. mov moves z1 to z2 at 14:00 on Thursday
+    10-01: 09-30 is z1, all of 10-01 and 10-02 are z2. mid changes at exactly
+    the next local midnight: 10-01 stays z1, 10-02 is z3. cal has a pending
+    calibration version with the same zone: no duplicated detection. new is
+    first seen at 15:00 on 10-01: 09-30 has no version (unknown), 10-01 has
+    z1. del is closed at the 10-01 window start: 09-30 is z1, 10-01 unknown.
+    utc changes at 02:00 UTC on 10-02, 23:00 local on 10-01: 10-01 is z4 (a
+    UTC day end would give z1). Species ids name the device.
+  model: mart_bioguardia_species_activity
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_pending_changes')
+    format: sql
+    rows: select cast(null as varchar) as model_name where false
+  - *devices_drop_applied
+  - *devices_scd2_caught_up
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: mov, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-01 14:00:00.000000 -03:00"}
+    - {device_id: mov, zone_id: z2, valid_from: "2026-10-01 14:00:00.000000 -03:00", valid_to: null}
+    - {device_id: mid, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-02 00:00:00.000000 -03:00"}
+    - {device_id: mid, zone_id: z3, valid_from: "2026-10-02 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: cal, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-01 10:00:00.000000 -03:00"}
+    - {device_id: cal, zone_id: z1, valid_from: "2026-10-01 10:00:00.000000 -03:00", valid_to: "2026-10-05 00:00:00.000000 -03:00"}
+    - {device_id: cal, zone_id: z1, valid_from: "2026-10-05 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: new, zone_id: z1, valid_from: "2026-10-01 15:00:00.000000 -03:00", valid_to: null}
+    - {device_id: del, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-01 00:00:00.000000 -03:00"}
+    - {device_id: utc, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-02 02:00:00.000000 UTC"}
+    - {device_id: utc, zone_id: z4, valid_from: "2026-10-02 02:00:00.000000 UTC", valid_to: null}
+  - input: source('silver', 'bioguardia_ops__acoustic_detections')
+    rows:
+    - {detection_id: a1, device_id: mov, _event_day: "2026-09-30", sound_class: species, species_id: s-mov}
+    - {detection_id: a2, device_id: mov, _event_day: "2026-10-01", sound_class: species, species_id: s-mov}
+    - {detection_id: a3, device_id: mov, _event_day: "2026-10-02", sound_class: species, species_id: s-mov}
+    - {detection_id: a4, device_id: mid, _event_day: "2026-10-01", sound_class: species, species_id: s-mid}
+    - {detection_id: a5, device_id: mid, _event_day: "2026-10-02", sound_class: species, species_id: s-mid}
+    - {detection_id: a6, device_id: cal, _event_day: "2026-10-01", sound_class: species, species_id: s-cal}
+    - {detection_id: a7, device_id: cal, _event_day: "2026-10-05", sound_class: species, species_id: s-cal}
+    - {detection_id: a8, device_id: new, _event_day: "2026-09-30", sound_class: species, species_id: s-new}
+    - {detection_id: a9, device_id: new, _event_day: "2026-10-01", sound_class: species, species_id: s-new}
+    - {detection_id: a10, device_id: del, _event_day: "2026-09-30", sound_class: species, species_id: s-del}
+    - {detection_id: a11, device_id: del, _event_day: "2026-10-01", sound_class: species, species_id: s-del}
+    - {detection_id: a12, device_id: utc, _event_day: "2026-10-01", sound_class: species, species_id: s-utc}
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    rows:
+    - {image_id: i1, device_id: mov, _event_day: "2026-10-01", is_human: true, detections: '[]'}
+  expect:
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: s-mov, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: z2, week_start: "2026-09-28", method: acoustic, species_id: s-mov, detection_count: 2, individual_count: null, device_count: 1, active_days: 2}
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: s-mid, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: z3, week_start: "2026-09-28", method: acoustic, species_id: s-mid, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: s-cal, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: z1, week_start: "2026-10-05", method: acoustic, species_id: s-cal, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: unknown, week_start: "2026-09-28", method: acoustic, species_id: s-new, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: s-new, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: s-del, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: unknown, week_start: "2026-09-28", method: acoustic, species_id: s-del, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
+    - {zone_id: z4, week_start: "2026-09-28", method: acoustic, species_id: s-utc, detection_count: 1, individual_count: null, device_count: 1, active_days: 1}
 
 - name: mart_bioguardia_zone_diversity_shannon_per_method
   description: >-
@@ -82,7 +164,7 @@ unit_tests:
   description: >-
     Blank and animal images of one camera on one day are one camera-day; the
     image with a person is left out, so that camera's second day is not
-    active. A camera missing from devices counts under zone unknown.
+    active. A camera with no devices version counts under zone unknown.
   model: mart_bioguardia_camera_effort
   overrides:
     macros:
@@ -97,9 +179,11 @@ unit_tests:
     - {image_id: i2, device_id: cam-a, _event_day: "2026-10-01", is_human: false, is_blank: false}
     - {image_id: i3, device_id: cam-a, _event_day: "2026-10-02", is_human: true, is_blank: false}
     - {image_id: i4, device_id: cam-x, _event_day: "2026-10-01", is_human: false, is_blank: false}
-  - input: source('silver', 'bioguardia_ops__devices')
+  - *devices_drop_applied
+  - *devices_scd2_caught_up
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
     rows:
-    - {device_id: cam-a, zone_id: z1}
+    - {device_id: cam-a, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
   - input: ref('mart_bioguardia_export_days')
     rows:
     - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
@@ -128,9 +212,11 @@ unit_tests:
     - {image_id: i1, device_id: cam-a, _event_day: "2026-10-01", is_human: false, is_blank: false}
     - {image_id: i2, device_id: null, _event_day: "2026-10-01", is_human: false, is_blank: true}
     - {image_id: i3, device_id: null, _event_day: "2026-10-08", is_human: false, is_blank: false}
-  - input: source('silver', 'bioguardia_ops__devices')
+  - *devices_drop_applied
+  - *devices_scd2_caught_up
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
     rows:
-    - {device_id: cam-a, zone_id: z1}
+    - {device_id: cam-a, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
   - input: ref('mart_bioguardia_export_days')
     rows:
     - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
@@ -140,13 +226,54 @@ unit_tests:
     - {zone_id: unknown, week_start: "2026-09-28", camera_days_active: 0, cameras_active: 0, image_count: 1, blank_image_count: 1, days_landed: 1}
     - {zone_id: unknown, week_start: "2026-10-05", camera_days_active: 0, cameras_active: 0, image_count: 1, blank_image_count: 0, days_landed: 0}
 
+- name: mart_bioguardia_camera_effort_a_camera_day_is_in_one_zone
+  description: >-
+    ODP-175. cam-m moves z1 to z2 at 14:00 on 10-01. Its 10-01 images, from
+    before and after the move, are one camera-day under z2 (the zone at the
+    end of the day), so camera-days summed over zones (1 + 2) equal the
+    camera's three distinct days. cam-m is an active camera in both zones
+    that week. cam-d is closed at the 10-02 window start: its 10-02 images
+    count under unknown.
+  model: mart_bioguardia_camera_effort
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_pending_changes')
+    format: sql
+    rows: select cast(null as varchar) as model_name where false
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    rows:
+    - {image_id: i1, device_id: cam-m, _event_day: "2026-09-30", is_human: false, is_blank: true}
+    - {image_id: i2, device_id: cam-m, _event_day: "2026-10-01", is_human: false, is_blank: false}
+    - {image_id: i3, device_id: cam-m, _event_day: "2026-10-01", is_human: false, is_blank: false}
+    - {image_id: i4, device_id: cam-m, _event_day: "2026-10-02", is_human: false, is_blank: false}
+    - {image_id: i5, device_id: cam-d, _event_day: "2026-10-01", is_human: false, is_blank: false}
+    - {image_id: i6, device_id: cam-d, _event_day: "2026-10-02", is_human: false, is_blank: true}
+  - *devices_drop_applied
+  - *devices_scd2_caught_up
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: cam-m, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-01 14:00:00.000000 -03:00"}
+    - {device_id: cam-m, zone_id: z2, valid_from: "2026-10-01 14:00:00.000000 -03:00", valid_to: null}
+    - {device_id: cam-d, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-02 00:00:00.000000 -03:00"}
+  - input: ref('mart_bioguardia_export_days')
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: true}
+  expect:
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", camera_days_active: 2, cameras_active: 2, image_count: 2, blank_image_count: 1, days_landed: 2}
+    - {zone_id: z2, week_start: "2026-09-28", camera_days_active: 2, cameras_active: 1, image_count: 3, blank_image_count: 0, days_landed: 2}
+    - {zone_id: unknown, week_start: "2026-09-28", camera_days_active: 1, cameras_active: 1, image_count: 1, blank_image_count: 1, days_landed: 2}
+
 - name: mart_bioguardia_camera_occupancy_counts_only_images_with_a_device
   description: >-
     ODP-166. i5 is the zone-week with no camera-day: before the fix it gave
     0/0 = NaN; now no row. i4 is a species seen only in an image without a
     device, in a zone-week with camera-days: before, occupancy 0.0; now no
-    row. i3 adds nothing to sp1 in zone unknown. cam-x is missing from
-    devices: its detection counts under zone unknown against that zone's
+    row. i3 adds nothing to sp1 in zone unknown. cam-x has no devices
+    version: its detection counts under zone unknown against that zone's
     effort.
   model: mart_bioguardia_camera_occupancy
   overrides:
@@ -163,9 +290,11 @@ unit_tests:
     - {image_id: i3, device_id: null, _event_day: "2026-10-02", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":2}]'}
     - {image_id: i4, device_id: null, _event_day: "2026-10-02", is_human: false, detections: '[{"label":"animal","species_id":"sp2","count":1}]'}
     - {image_id: i5, device_id: null, _event_day: "2026-10-08", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":1}]'}
-  - input: source('silver', 'bioguardia_ops__devices')
+  - *devices_drop_applied
+  - *devices_scd2_caught_up
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
     rows:
-    - {device_id: cam-a, zone_id: z1}
+    - {device_id: cam-a, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
   - input: ref('mart_bioguardia_camera_effort')
     rows:
     - {zone_id: z1, week_start: "2026-09-28", camera_days_active: 2}
@@ -196,16 +325,50 @@ unit_tests:
     - {image_id: i2, device_id: cam-a, _event_day: "2026-10-01", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":3}]'}
     - {image_id: i3, device_id: cam-b, _event_day: "2026-10-02", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":1}]'}
     - {image_id: i4, device_id: cam-b, _event_day: "2026-10-02", is_human: true, detections: '[{"label":"human","count":1},{"label":"animal","species_id":"sp2","count":1}]'}
-  - input: source('silver', 'bioguardia_ops__devices')
+  - *devices_drop_applied
+  - *devices_scd2_caught_up
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
     rows:
-    - {device_id: cam-a, zone_id: z1}
-    - {device_id: cam-b, zone_id: z1}
+    - {device_id: cam-a, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: cam-b, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
   - input: ref('mart_bioguardia_camera_effort')
     rows:
     - {zone_id: z1, week_start: "2026-09-28", camera_days_active: 4}
   expect:
     rows:
     - {zone_id: z1, week_start: "2026-09-28", species_id: sp1, camera_days_detected: 2, camera_days_active: 4, naive_occupancy: 0.5}
+
+- name: mart_bioguardia_camera_occupancy_detects_in_the_zone_effort_counts
+  description: >-
+    ODP-175. cam-m moves z1 to z2 at 14:00 on 10-01: its sp1 morning image of
+    10-01 is detected under z2, the zone effort gives that camera-day, and
+    its 09-30 image under z1. Both rows keep detected <= active.
+  model: mart_bioguardia_camera_occupancy
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_pending_changes')
+    format: sql
+    rows: select cast(null as varchar) as model_name where false
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    rows:
+    - {image_id: i1, device_id: cam-m, _event_day: "2026-09-30", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":1}]'}
+    - {image_id: i2, device_id: cam-m, _event_day: "2026-10-01", is_human: false, detections: '[{"label":"animal","species_id":"sp1","count":1}]'}
+  - *devices_drop_applied
+  - *devices_scd2_caught_up
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: cam-m, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-01 14:00:00.000000 -03:00"}
+    - {device_id: cam-m, zone_id: z2, valid_from: "2026-10-01 14:00:00.000000 -03:00", valid_to: null}
+  - input: ref('mart_bioguardia_camera_effort')
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", camera_days_active: 1}
+    - {zone_id: z2, week_start: "2026-09-28", camera_days_active: 2}
+  expect:
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", species_id: sp1, camera_days_detected: 1, camera_days_active: 1, naive_occupancy: 1.0}
+    - {zone_id: z2, week_start: "2026-09-28", species_id: sp1, camera_days_detected: 1, camera_days_active: 2, naive_occupancy: 0.5}
 
 - name: fct_bioguardia_biodiversity_quality_findings_contract_and_unknown_device
   description: >-

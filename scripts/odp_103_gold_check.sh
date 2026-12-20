@@ -32,6 +32,15 @@
 # ODP-138 adds the alert response mart to each round's compares, an r4 check
 # that a forced build gives the same rows, and an r6 check that pending
 # alerts across the 10-12 gap carry it.
+# ODP-175: each round runs silver-scd2 (as live-refresh does), and the three
+# device marts are compared exactly, zone included, with a reference that
+# reads the devices Type 2 table another way (the latest version started
+# before the next local midnight, alive at it). r5 first runs without
+# silver-scd2: the device marts must fail their guard, commit nothing and
+# stay pending; then the step runs and the round passes. Each round logs the
+# device-days whose as-of zone differs from the current Silver zone, and
+# rebuild checks there are some (positive control) and that the rebuilt
+# device marts equal the incremental ones with 0 rows different.
 # Logs go to .local/odp-103/.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -57,6 +66,9 @@ INCREMENTAL=(
   "bioguardia_biodiversity.mart_bioguardia_camera_occupancy"
   "bioguardia_operations.mart_bioguardia_patrol_coverage"
 )
+DEVICE_MARTS=(mart_bioguardia_species_activity mart_bioguardia_zone_diversity mart_bioguardia_camera_effort mart_bioguardia_camera_occupancy)
+# The refresh steps before Gold, in live-refresh's order (ODP-96).
+PRE_GOLD=(bronze bronze-checks silver silver-scd2 silver-checks stage-quarantine)
 
 timed() {  # timed <name> <command...>; logs rc and seconds
   local name="$1"; shift
@@ -99,11 +111,32 @@ dbt_bg() {  # dbt_bg <label> build|reconcile|unit
 }
 refresh() {  # refresh <label>: medallion steps through Gold
   local s
-  for s in bronze bronze-checks silver silver-checks stage-quarantine dbt-build; do
+  for s in "${PRE_GOLD[@]}" dbt-build; do
     step "$1" "${s}" || { log "FAIL $1 ${s}"; FAILURES=$((FAILURES + 1)); return 1; }
   done
 }
 q() { trino "$1" < /dev/null | tr -d '"'; }
+
+# ODP-175: CTE z (device_id, d, zone_id) for the device-days of CTE $1
+# (device_id, d): the as-of zone at the end of the local day, read another
+# way than the bioguardia_device_as_of macro. The version that started last
+# before the next local midnight holds the day's end when it is still open
+# then; NULL when the device has no version then.
+zone_at() {
+  echo "z AS (SELECT de.device_id, de.d, CASE WHEN count(v.valid_from) > 0 AND coalesce(max_by(v.valid_to, v.valid_from) >= de.e, true) THEN max_by(v.zone_id, v.valid_from) END AS zone_id FROM (SELECT device_id, d, from_iso8601_timestamp(cast(d + INTERVAL '1' DAY AS varchar) || 'T00:00:00-03:00') AS e FROM $1) de LEFT JOIN ${S}.bioguardia_ops__devices_scd2 v ON v.device_id = de.device_id AND v.valid_from < de.e GROUP BY de.device_id, de.d, de.e)"
+}
+CAMERA_ANIMALS="${S}.bioguardia_ops__camera_trap_images i CROSS JOIN unnest(cast(json_parse(i.detections) AS array(row(label varchar, species_id varchar, \"count\" bigint)))) x (label, species_id, n) WHERE NOT i.is_human AND i._event_day IS NOT NULL AND x.label = 'animal' AND x.species_id IS NOT NULL"
+# Device-days of the device marts' inputs (CTE dd).
+DEVICE_DAYS="dd AS (SELECT device_id, _event_day AS d FROM ${S}.bioguardia_ops__acoustic_detections WHERE _event_day IS NOT NULL AND device_id IS NOT NULL UNION SELECT device_id, _event_day FROM ${S}.bioguardia_ops__camera_trap_images WHERE _event_day IS NOT NULL AND device_id IS NOT NULL)"
+
+# Snapshot id of each device mart, one line.
+device_snapshots() {
+  local t out=""
+  for t in "${DEVICE_MARTS[@]}"; do
+    out+="$(q "SELECT snapshot_id FROM ${B}.\"${t}\$snapshots\" ORDER BY committed_at DESC LIMIT 1") "
+  done
+  echo "${out}"
+}
 
 # Snapshot id of every incremental mart, one line.
 snapshots() {
@@ -141,6 +174,20 @@ report() {  # report <label>
   compare "camera effort per week (zone-free)" \
     "SELECT week_start, sum(camera_days_active), sum(image_count) FROM ${B}.mart_bioguardia_camera_effort GROUP BY 1" \
     "SELECT cast(date_trunc('week', _event_day) AS date), count(DISTINCT cast(_event_day AS varchar) || '|' || device_id), count(*) FROM ${S}.bioguardia_ops__camera_trap_images WHERE NOT is_human AND _event_day IS NOT NULL GROUP BY 1"
+  # ODP-175: the device marts, zone included, against the as-of reference.
+  compare "acoustic activity per zone (as-of zone)" \
+    "SELECT zone_id, week_start, species_id, detection_count, device_count, active_days FROM ${B}.mart_bioguardia_species_activity WHERE method = 'acoustic'" \
+    "WITH a AS (SELECT _event_day AS d, device_id, species_id FROM ${S}.bioguardia_ops__acoustic_detections WHERE sound_class = 'species' AND species_id IS NOT NULL AND _event_day IS NOT NULL), days AS (SELECT DISTINCT device_id, d FROM a), $(zone_at days) SELECT coalesce(z.zone_id, 'unknown'), cast(date_trunc('week', a.d) AS date), a.species_id, count(*), count(DISTINCT a.device_id), count(DISTINCT a.d) FROM a LEFT JOIN z ON z.device_id = a.device_id AND z.d = a.d GROUP BY 1, 2, 3"
+  compare "camera activity per zone (as-of zone)" \
+    "SELECT zone_id, week_start, species_id, detection_count, individual_count, device_count, active_days FROM ${B}.mart_bioguardia_species_activity WHERE method = 'camera_trap'" \
+    "WITH c AS (SELECT i._event_day AS d, i.device_id, i.image_id, x.species_id, x.n FROM ${CAMERA_ANIMALS}), days AS (SELECT DISTINCT device_id, d FROM c), $(zone_at days) SELECT coalesce(z.zone_id, 'unknown'), cast(date_trunc('week', c.d) AS date), c.species_id, count(DISTINCT c.image_id), sum(c.n), count(DISTINCT c.device_id), count(DISTINCT c.d) FROM c LEFT JOIN z ON z.device_id = c.device_id AND z.d = c.d GROUP BY 1, 2, 3"
+  compare "camera effort per zone (as-of zone)" \
+    "SELECT zone_id, week_start, camera_days_active, cameras_active, image_count, blank_image_count FROM ${B}.mart_bioguardia_camera_effort" \
+    "WITH c AS (SELECT _event_day AS d, device_id, is_blank FROM ${S}.bioguardia_ops__camera_trap_images WHERE NOT is_human AND _event_day IS NOT NULL), days AS (SELECT DISTINCT device_id, d FROM c), $(zone_at days) SELECT coalesce(z.zone_id, 'unknown'), cast(date_trunc('week', c.d) AS date), count(DISTINCT cast(c.d AS varchar) || '|' || c.device_id), count(DISTINCT c.device_id), count(*), count_if(c.is_blank) FROM c LEFT JOIN z ON z.device_id = c.device_id AND z.d = c.d GROUP BY 1, 2"
+  compare "camera occupancy per zone (as-of zone)" \
+    "SELECT zone_id, week_start, species_id, camera_days_detected FROM ${B}.mart_bioguardia_camera_occupancy" \
+    "WITH c AS (SELECT DISTINCT i._event_day AS d, i.device_id, x.species_id FROM ${CAMERA_ANIMALS} AND i.device_id IS NOT NULL), days AS (SELECT DISTINCT device_id, d FROM c), $(zone_at days) SELECT coalesce(z.zone_id, 'unknown'), cast(date_trunc('week', c.d) AS date), c.species_id, count(*) FROM c LEFT JOIN z ON z.device_id = c.device_id AND z.d = c.d GROUP BY 1, 2, 3"
+  log "    device-days: $(q "WITH ${DEVICE_DAYS}, $(zone_at dd) SELECT 'total=' || cast(count(*) AS varchar) || ' as_of_zone_differs_from_current=' || cast(count_if(z.zone_id <> s.zone_id) AS varchar) || ' no_version=' || cast(count_if(z.zone_id IS NULL) AS varchar) || ' not_in_current_devices=' || cast(count_if(s.device_id IS NULL) AS varchar) FROM z LEFT JOIN ${S}.bioguardia_ops__devices s ON s.device_id = z.device_id"); devices Type 2 rows $(q "SELECT count(*) FROM ${S}.bioguardia_ops__devices_scd2")"
   compare "diversity against species activity" \
     "SELECT zone_id, week_start, method, species_richness, round(shannon_index, 9) FROM ${B}.mart_bioguardia_zone_diversity" \
     "WITH a AS (SELECT zone_id, week_start, method, detection_count c, sum(detection_count) OVER (PARTITION BY zone_id, week_start, method) t FROM ${B}.mart_bioguardia_species_activity) SELECT zone_id, week_start, method, count(*), round(0.0 - sum(cast(c AS double) / t * ln(cast(c AS double) / t)), 9) FROM a GROUP BY 1, 2, 3"
@@ -199,6 +246,29 @@ noop_round() {  # r4: nothing new, then a forced build with nothing pending
   report r4b
 }
 
+guard_round() {  # r5 (ODP-175): six days with silver-scd2 skipped, then run
+  local label=r5 d rc before after
+  for d in 06 07 08 09 10 11; do
+    land "2026-10-${d}" 1 || { log "FAIL land 2026-10-${d}"; FAILURES=$((FAILURES + 1)); }
+  done
+  for s in "${PRE_GOLD[@]}"; do
+    [[ "${s}" == silver-scd2 ]] && continue
+    step r5g "${s}" || { FAILURES=$((FAILURES + 1)); return 1; }
+  done
+  before="$(device_snapshots)"
+  step r5g dbt-build
+  rc=$?
+  after="$(device_snapshots)"
+  check "r5: dbt-build fails while the devices Type 2 table lags Silver (rc=${rc})" test "${rc}" -ne 0
+  check "r5: the failure is the device marts' guard" grep -q "has not applied the latest devices execution" "${OUT}/r5g-dbt-build.out"
+  check "r5: no device mart committed" test "${before}" = "${after}"
+  check "r5: the Gold marks stay pending" test "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM lakehouse_state.pending_layers WHERE layer = 'gold'")" -gt 0
+  for s in silver-scd2 silver-checks dbt-build; do
+    step "${label}" "${s}" || { log "FAIL ${label} ${s}"; FAILURES=$((FAILURES + 1)); return 1; }
+  done
+  report "${label}"
+}
+
 gap_round() {  # r6: 10-12 rejected at landing, 10-13 lands
   local rc
   "${LAND[@]}" python -m open_data_platform.ingestion.bioguardia.landing \
@@ -217,7 +287,7 @@ gap_round() {  # r6: 10-12 rejected at landing, 10-13 lands
 kill_round() {  # r7: kill the dbt build during the species MERGE, then retry
   local label=r7 pid waited=0 qid before after
   land 2026-10-14 1
-  for s in bronze bronze-checks silver silver-checks stage-quarantine; do step "${label}" "${s}" || return 1; done
+  for s in "${PRE_GOLD[@]}"; do step "${label}" "${s}" || return 1; done
   before="$(q "SELECT snapshot_id FROM ${B}.\"mart_bioguardia_species_activity\$snapshots\" ORDER BY committed_at DESC LIMIT 1")"
   "${RUN[@]}" python -m open_data_platform.lakehouse.medallion_build dbt-build --run-label "${label}" \
     > "${OUT}/${label}-killed-dbt-build.out" 2>&1 &
@@ -253,7 +323,7 @@ scale1() {
 
 rebuild() {  # save the incremental marts, rebuild every model from Silver, compare
   SCENARIO=rebuild
-  local t name diff touched
+  local t name
   q "CREATE SCHEMA IF NOT EXISTS iceberg.odp103_check" > /dev/null
   for t in "${INCREMENTAL[@]}"; do
     name="${t#*.}"
@@ -266,25 +336,18 @@ rebuild() {  # save the incremental marts, rebuild every model from Silver, comp
   LABEL=r9
   compare "patrol coverage, rebuilt against incremental" \
     "SELECT * FROM ${O}.mart_bioguardia_patrol_coverage" "SELECT * FROM iceberg.odp103_check.mart_bioguardia_patrol_coverage"
-  # Device-based marts: a week keeps the zone a device had when it was built
-  # (Filipe, 2026-12-11). Rows may differ only in zone-weeks of a device that
-  # had more than one zone in any Silver devices snapshot (Iceberg time travel
-  # over every snapshot: a device can move twice, and the scale-1 drop of r8
-  # reassigns zones).
-  local sid union=""
-  for sid in $(q "SELECT snapshot_id FROM ${S}.\"bioguardia_ops__devices\$snapshots\" ORDER BY committed_at"); do
-    union+="${union:+ UNION ALL }SELECT device_id, zone_id FROM ${S}.bioguardia_ops__devices FOR VERSION AS OF ${sid}"
-  done
-  q "CREATE OR REPLACE TABLE iceberg.odp103_check.moved AS WITH z AS (SELECT DISTINCT device_id, zone_id FROM (${union}) h) SELECT device_id, zone_id FROM z WHERE device_id IN (SELECT device_id FROM z GROUP BY 1 HAVING count(*) > 1)" > /dev/null
-  log "  devices with more than one zone across the devices snapshots: $(q "SELECT count(DISTINCT device_id) FROM iceberg.odp103_check.moved")"
-  # Shannon is compared at the 9 decimals the model rounds to.
-  local cols
-  for name in mart_bioguardia_species_activity mart_bioguardia_camera_effort mart_bioguardia_camera_occupancy mart_bioguardia_zone_diversity; do
+  # Device-based marts (ODP-175): each device-day takes its as-of zone, so the
+  # rebuild equals the incremental marts row for row, zone included, after
+  # devices moved (the scale-1 drop of r8 reassigns zones). Shannon is
+  # compared at the 9 decimals the model rounds to.
+  local cols moved
+  moved="$(q "WITH ${DEVICE_DAYS}, $(zone_at dd) SELECT count_if(z.zone_id <> s.zone_id) FROM z JOIN ${S}.bioguardia_ops__devices s ON s.device_id = z.device_id")"
+  check "r9: device-days whose as-of zone differs from the current zone exist (${moved})" test "${moved:-0}" -gt 0
+  for name in "${DEVICE_MARTS[@]}"; do
     cols="*"
     [[ "${name}" == mart_bioguardia_zone_diversity ]] && cols="zone_id, week_start, method, species_richness, detection_count, round(shannon_index, 9) AS shannon_index, days_landed"
-    diff="$(q "WITH r AS (SELECT ${cols} FROM ${B}.${name}), i AS (SELECT ${cols} FROM iceberg.odp103_check.${name}), d AS ((SELECT * FROM r EXCEPT ALL SELECT * FROM i) UNION ALL (SELECT * FROM i EXCEPT ALL SELECT * FROM r)), touched AS (SELECT DISTINCT m.zone_id, cast(date_trunc('week', a._event_day) AS date) AS week_start FROM (SELECT device_id, _event_day FROM ${S}.bioguardia_ops__acoustic_detections UNION ALL SELECT device_id, _event_day FROM ${S}.bioguardia_ops__camera_trap_images) a JOIN iceberg.odp103_check.moved m ON m.device_id = a.device_id) SELECT count(*), count_if(NOT EXISTS (SELECT 1 FROM touched t WHERE t.zone_id = d.zone_id AND t.week_start = d.week_start)) FROM d")"
-    check "r9: ${name} rebuilt differs only in zone-weeks of moved devices (differing rows, outside them): ${diff}" \
-      test "${diff##*$'\t'}" = 0
+    LABEL=r9 compare "${name}, rebuilt against incremental" \
+      "SELECT ${cols} FROM ${B}.${name}" "SELECT ${cols} FROM iceberg.odp103_check.${name}"
   done
   report r9
 }
@@ -296,7 +359,7 @@ rounds() {
   round r2 2026-10-02:1 2026-10-03:1 2026-10-04:1 2026-10-05:1
   round r3 2026-10-01:2
   noop_round
-  round r5 2026-10-06:1 2026-10-07:1 2026-10-08:1 2026-10-09:1 2026-10-10:1 2026-10-11:1
+  guard_round
   gap_round
   kill_round
   check "dbt unit tests of the BioGuardia models pass" dbt_bg r7 unit

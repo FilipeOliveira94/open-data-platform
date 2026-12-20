@@ -91,14 +91,29 @@ sources:
       - name: bioguardia_ops__deleted_records
       - name: bioguardia_finance__fine_payments
 
+  - name: silver_scd2
+    database: iceberg
+    schema: silver
+    description: >-
+      The SCD Type 2 master tables (ODP-174), in the silver schema but kept out
+      of the silver source: no Silver contract names them and no Gold mark
+      selects them (ODP-147). The device marts read the devices history as a
+      lookup for each device-day's zone (ODP-175); a Type 2 run changes no
+      version before its own window, so a change to it alone needs no build.
+    tables:
+      - name: bioguardia_ops__devices_scd2
+
   - name: silver_audit
     database: iceberg
     schema: silver_audit
     description: >-
       Silver write audit. changed_days lists the event days each BioGuardia
       Silver write can change (ODP-149); incremental Gold reads it (ODP-103).
+      scd2_applied lists the executions each Type 2 table applied (ODP-174);
+      the device marts check it before they build (ODP-175).
     tables:
       - name: changed_days
+      - name: scd2_applied
 
   - name: gold_audit
     database: iceberg

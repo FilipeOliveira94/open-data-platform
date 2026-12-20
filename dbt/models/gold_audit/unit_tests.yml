@@ -45,9 +45,6 @@ unit_tests:
   - input: source('silver', 'bioguardia_finance__export_manifest')
     format: sql
     rows: select 1 as unused where false
-  - input: source('silver', 'bioguardia_ops__devices')
-    format: sql
-    rows: select 1 as unused where false
   - input: source('silver', 'bioguardia_ops__patrols')
     format: sql
     rows: select 1 as unused where false

@@ -6,6 +6,90 @@ cast(date_trunc('week', {{ day_column }}) as date)
 {%- endmacro %}
 
 {#
+  The device-day as-of join (ODP-175): the version of `dim` (the devices
+  Type 2 table, ODP-174) valid at the last instant of the local -03:00 day
+  `fact`.`day_column`. Versions are half-open [valid_from, valid_to), so
+  the version holding the instant just before the next local midnight is
+  the one with valid_from before that midnight and valid_to at or after it
+  (ODP-173's as_of_join_sql rule at that instant, without an epsilon). A
+  device-day takes the zone of that day's devices drop: a change dated at
+  the next midnight belongs to the next day. -03:00 is the offset of
+  _event_day and of the Type 2 windows (silver/drops.py LOCAL_OFFSET).
+  Identifiers only: no value is ever rendered.
+#}
+{% macro bioguardia_device_as_of(dim, fact, day_column) -%}
+{%- for name in [dim, fact, day_column] -%}
+  {%- if not modules.re.fullmatch('[a-z_][a-z0-9_]{0,62}', name) -%}
+    {{ exceptions.raise_compiler_error('bioguardia_device_as_of takes lower-case identifiers') }}
+  {%- endif -%}
+{%- endfor -%}
+{%- set next_midnight = "with_timezone(cast(" ~ fact ~ "." ~ day_column ~ " + interval '1' day as timestamp(6)), '-03:00')" -%}
+{{ dim }}.device_id = {{ fact }}.device_id AND {{ dim }}.valid_from < {{ next_midnight }} AND ({{ dim }}.valid_to IS NULL OR {{ dim }}.valid_to >= {{ next_midnight }})
+{%- endmacro %}
+
+{#
+  Whether the devices Type 2 table lags Silver (ODP-175): true when the
+  latest devices execution in `manifest` (columns "table", export_date,
+  export_version) is newer, by date then version, than the latest
+  `applied` execution of bioguardia_ops.devices in `applied` (the
+  silver_audit.scd2_applied columns; execution ids are <date>-v<N>).
+  False when Silver holds no devices drop. A one-row relation for FROM,
+  column `behind`.
+#}
+{% macro bioguardia_devices_scd2_behind(manifest, applied) -%}
+(
+  with silver_latest as (
+    select export_date, cast(export_version as bigint) as export_version
+    from {{ manifest }}
+    where "table" = 'devices'
+    order by export_date desc, export_version desc
+    limit 1
+  ),
+  applied_latest as (
+    select
+      cast(substr(execution_id, 1, 10) as date) as export_date,
+      cast(regexp_extract(execution_id, '-v([0-9]+)$', 1) as bigint) as export_version
+    from {{ applied }}
+    where source_id = 'bioguardia_ops' and dataset = 'devices' and outcome = 'applied'
+    order by 1 desc, 2 desc
+    limit 1
+  )
+  select
+    s.export_date is not null
+    and (
+      a.export_date is null
+      or a.export_date < s.export_date
+      or (a.export_date = s.export_date and a.export_version < s.export_version)
+    ) as behind
+  from (values 1) as base (one)
+  left join silver_latest as s on true
+  left join applied_latest as a on true
+)
+{%- endmacro %}
+
+{#
+  The guard of the device marts (ODP-175): a one-row relation whose column
+  `ok` is true, or whose query fails when the devices Type 2 table has not
+  applied the latest devices execution Silver holds. Each device mart cross
+  joins it and filters `where ready.ok`, so Trino evaluates it inside the
+  model's own statement in every build path, and a failure stops the MERGE
+  before it commits. The message names tables only.
+#}
+{% macro bioguardia_devices_scd2_ready() -%}
+(
+  select
+    case
+      when not scd2_state.behind then true
+      else cast(fail('silver.bioguardia_ops__devices_scd2 has not applied the latest devices execution in Silver; run silver-scd2 before Gold') as boolean)
+    end as ok
+  from {{ bioguardia_devices_scd2_behind(
+      source('silver', 'bioguardia_ops__export_manifest'),
+      source('silver_audit', 'scd2_applied')
+  ) }} as scd2_state
+)
+{%- endmacro %}
+
+{#
   The staged quarantine findings of BioGuardia drops that describe Silver
   (ODP-149's rules per change type). The sidecars of every execution stay
   staged, so a sidecar counts only when its execution is in force:

@@ -6,9 +6,11 @@
   Each depends_on line below is a Silver table some replace_periods model
   reads, so the per-source selection of `dbt-build` (ODP-147) reaches this
   model whenever it reaches an incremental model. A change to a driver makes
-  rows pending; a change to another table it reads (devices, patrols) builds
-  this model with nothing new pending, so the incremental models change
-  nothing (a week keeps the zone it was built with).
+  rows pending; a change to another table it reads (patrols) builds this
+  model with nothing new pending, so the incremental models change nothing.
+  The device marts read the devices Type 2 table (source silver_scd2,
+  ODP-175), which no Gold mark selects: a Type 2 run changes no version
+  before its own window, so a device-day already built keeps its as-of zone.
   tests/unit/lakehouse/test_gold_incremental.py checks that every driver in
   meta.gold_drivers, and every Silver table an incremental model reads, has
   its line here.
@@ -18,7 +20,6 @@
 -- depends_on: {{ source('silver', 'bioguardia_ops__patrol_track_points') }}
 -- depends_on: {{ source('silver', 'bioguardia_ops__export_manifest') }}
 -- depends_on: {{ source('silver', 'bioguardia_finance__export_manifest') }}
--- depends_on: {{ source('silver', 'bioguardia_ops__devices') }}
 -- depends_on: {{ source('silver', 'bioguardia_ops__patrols') }}
 {{ config(
     schema='gold_audit',

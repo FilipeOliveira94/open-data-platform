@@ -1,4 +1,8 @@
 {{ gold_table_config('bioguardia_biodiversity', 'fct_bioguardia_biodiversity_quality_findings') }}
+-- The devices sidecars are findings here, so a devices refresh alone must
+-- select this model (ODP-147). Since ODP-175 no mart it reads depends on the
+-- devices snapshot, so the line is explicit.
+-- depends_on: {{ source('silver', 'bioguardia_ops__devices') }}
 
 -- Quality findings of the BioGuardia biodiversity marts (ODP-103): contract
 -- violations staged from the quarantine sidecars (flagged rows stay in Silver
@@ -29,7 +33,7 @@ business as (
     end as source_dataset,
     cast(week_start as varchar) || '|' || species_id as business_key,
     'device_id' as field,
-    'Detections of a device missing from devices, counted under zone unknown' as detail,
+    'Detections of a device with no devices version on their day, counted under zone unknown' as detail,
     cast(null as varchar) as silver_action
   from {{ ref('mart_bioguardia_species_activity') }}
   where zone_id = 'unknown'

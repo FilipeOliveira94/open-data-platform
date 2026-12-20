@@ -7,12 +7,14 @@
 -- Species activity per zone, week and method (acoustic or camera_trap).
 -- Acoustic: classifier segments with sound_class 'species' (never
 -- human_voice). Camera trap: images without people where the species was
--- found; individuals is the sum of the classifier's counts. A device missing
--- from devices counts under zone 'unknown'. The zone is the device's zone in
--- Silver when the week was built (ODP-96 adds the as-of zone).
+-- found; individuals is the sum of the classifier's counts. Each device-day
+-- counts under the zone of the device's Type 2 version at the end of that
+-- local day (ODP-175, bioguardia_device_as_of); a device-day with no version
+-- (never registered, before its first version, from its delete on) counts
+-- under zone 'unknown'.
 with devices as (
-  select device_id, zone_id
-  from {{ source('silver', 'bioguardia_ops__devices') }}
+  select device_id, zone_id, valid_from, valid_to
+  from {{ source('silver_scd2', 'bioguardia_ops__devices_scd2') }}
 ),
 
 acoustic as (
@@ -71,6 +73,8 @@ select
   count(distinct x.device_id) as device_count,
   count(distinct x.event_day) as active_days
 from daily as x
+cross join {{ bioguardia_devices_scd2_ready() }} as ready
 left join devices as d
-  on d.device_id = x.device_id
+  on {{ bioguardia_device_as_of('d', 'x', 'event_day') }}
+where ready.ok
 group by 1, 2, 3, 4

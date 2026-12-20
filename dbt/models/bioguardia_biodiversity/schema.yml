@@ -7,8 +7,9 @@ models:
   description: >-
     Species activity per zone, Monday week of the local event day, and method
     (acoustic segments of sound_class species; camera-trap images without
-    people). Incremental by week. The zone is the device's zone when the week
-    was built.
+    people). Incremental by week. Each device-day counts under the zone of the
+    device's Type 2 version at the end of that local day (ODP-175); a
+    device-day with no version counts under zone unknown.
   config:
     meta:
       gold_drivers:
@@ -200,7 +201,8 @@ models:
   description: >-
     Quality findings of the biodiversity marts: contract violations of
     acoustic_detections, camera_trap_images and devices (flagged rows stay in
-    Silver and Gold) and detections of devices missing from devices.
+    Silver and Gold) and detections of a device with no devices Type 2
+    version on their day (device_unknown, ODP-175).
   data_tests:
   - column_types:
       arguments:
