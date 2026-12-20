@@ -509,6 +509,8 @@ Every ingestion DAG emits an Airflow Asset per raw source it lands, on the succe
 
 The URI is `odp-raw://{source_id}`. `transform_lakehouse` is scheduled on any of them (`AssetAny`) with `max_active_runs=1`. No DAG uses `TriggerDagRunOperator`. A manual `transform_lakehouse` trigger still works.
 
+The telemetry stream is not an ingestion DAG: it lands Bronze through the Compose service `telemetry-bronze`. The hourly `telemetry_bronze_hourly` DAG reports on it and emits `bronze_bioguardia_telemetry` (`odp-bronze://bioguardia_telemetry`) after a fresh hour, for the hourly Silver work (ODP-99) ([telemetry stream to Bronze](telemetry-bronze.md#hourly-landing-report)).
+
 Each write task of the transform after `bronze` uses the trigger rule `none_failed`, so a skipped step does not stop a layer that is still pending from an earlier failed run. A check task keeps `all_success` and is skipped when its write step was skipped. A step with nothing to do exits 99, which `run_python_args` turns into a skipped task. Since P3-16 a write step does not skip while a check of its layer is open, so the check task still runs; see [Quality gate](#quality-gate-p3-16).
 
 ## Execution metadata (P3-08)

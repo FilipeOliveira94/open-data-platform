@@ -44,6 +44,8 @@ Unscheduled work, no milestone, by type.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [ODP-129](https://github.com/FilipeOliveira94/open-data-platform/issues/129) | Fresh-stack bootstrap: Olist staged CSVs and the coverage ledger | ci-testing | fix | - | Med/- | Sm/- | Planned |
 | [ODP-135](https://github.com/FilipeOliveira94/open-data-platform/issues/135) | Race in the interleaved-transactions CDC integration test | cdc-streaming | fix | - | Lo/- | Sm/- | Planned |
+| [ODP-181](https://github.com/FilipeOliveira94/open-data-platform/issues/181) | Work-root prune keeps streaming checkpoints | cdc-streaming | fix | - | Med/- | Sm/- | Planned |
+| [ODP-182](https://github.com/FilipeOliveira94/open-data-platform/issues/182) | Manual runs of the CDC DAGs fail to render | cdc-streaming | fix | - | Med/- | Sm/- | Planned |
 | [ODP-158](https://github.com/FilipeOliveira94/open-data-platform/issues/158) | Silver: flag timestamps and dates that do not parse | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
 | [ODP-162](https://github.com/FilipeOliveira94/open-data-platform/issues/162) | Contracts: state that lots, soil results and notices have no hard deletes | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-176](https://github.com/FilipeOliveira94/open-data-platform/issues/176) | Generator reserves updated_at never goes backwards | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
