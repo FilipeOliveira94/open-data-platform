@@ -53,7 +53,7 @@ cast(date_trunc('week', {{ day_column }}) as date)
     from {{ applied }}
     where source_id = 'bioguardia_ops' and dataset = 'devices' and outcome = 'applied'
     union all
-    select _written_execution
+    select distinct _written_execution
     from {{ written }}
     where _written_execution is not null
   ),

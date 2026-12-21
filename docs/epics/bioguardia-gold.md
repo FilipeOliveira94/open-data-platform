@@ -53,7 +53,7 @@ None recorded yet.
 
 - Aggregates only on the site; no single-person location.
 - Silver holds the synthetic direct identifiers until ODP-97; only the Gold boundary keeps them out of Gold.
-- A device-day counts under the device's zone at the end of that local day, so on the day a device moves its earlier hours count in the new zone (ODP-175). Zone attributes (area, fire-risk class) are still the current ones. The devices Type 2 table is a lookup, so a devices drop that lands after Gold built later days, or a version 2 of the latest applied devices date, leaves those device-days on their old zone until a Gold rebuild (`docs/architecture/gold-layer.md`).
+- A device-day counts under the device's zone at the end of that local day, so on the day a device moves its earlier hours count in the new zone (ODP-175). Zone attributes (area, fire-risk class) are still the current ones. The devices Type 2 table is a lookup, so a devices drop for a date whose detections Gold already built, or a version 2 of the latest applied devices date, leaves those device-days on their old zone until a Gold rebuild (`docs/architecture/gold-layer.md`).
 - Rows whose event time did not parse are findings, not mart rows, until ODP-158 flags them in Silver.
 - The incident lifecycle is each incident's current state: Silver keeps one row per incident, so the times of earlier statuses (verified, under investigation) are not in Gold (ODP-157).
 - Carbon stock uses each zone's current area (ODP-157).

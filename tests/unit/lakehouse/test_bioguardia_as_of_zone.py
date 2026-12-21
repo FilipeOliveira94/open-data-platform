@@ -124,4 +124,4 @@ def test_the_guard_watermark_counts_the_table_written_executions() -> None:
         ("silver_audit", "scd2_applied"),
         ("silver_scd2", "bioguardia_ops__devices_scd2"),
     ]
-    assert "select _written_execution" in text
+    assert "select distinct _written_execution" in text
