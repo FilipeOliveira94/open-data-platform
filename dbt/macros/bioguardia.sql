@@ -30,13 +30,16 @@ cast(date_trunc('week', {{ day_column }}) as date)
 {#
   Whether the devices Type 2 table lags Silver (ODP-175): true when the
   latest devices execution in `manifest` (columns "table", export_date,
-  export_version) is newer, by date then version, than the latest
-  `applied` execution of bioguardia_ops.devices in `applied` (the
-  silver_audit.scd2_applied columns; execution ids are <date>-v<N>).
-  False when Silver holds no devices drop. A one-row relation for FROM,
-  column `behind`.
+  export_version) is newer, by date then version, than the Type 2
+  watermark. The watermark is the writer's own (scd2.plan_table): the
+  greater of the `applied` executions of bioguardia_ops.devices in
+  `applied` (the silver_audit.scd2_applied columns) and the table's
+  `_written_execution` values in `written`, so a run whose table commit
+  landed and whose audit row was lost does not hold Gold. Execution ids
+  are <date>-v<N>. False when Silver holds no devices drop. A one-row
+  relation for FROM, column `behind`.
 #}
-{% macro bioguardia_devices_scd2_behind(manifest, applied) -%}
+{% macro bioguardia_devices_scd2_behind(manifest, applied, written) -%}
 (
   with silver_latest as (
     select export_date, cast(export_version as bigint) as export_version
@@ -45,12 +48,20 @@ cast(date_trunc('week', {{ day_column }}) as date)
     order by export_date desc, export_version desc
     limit 1
   ),
+  executions as (
+    select execution_id
+    from {{ applied }}
+    where source_id = 'bioguardia_ops' and dataset = 'devices' and outcome = 'applied'
+    union all
+    select _written_execution
+    from {{ written }}
+    where _written_execution is not null
+  ),
   applied_latest as (
     select
       cast(substr(execution_id, 1, 10) as date) as export_date,
       cast(regexp_extract(execution_id, '-v([0-9]+)$', 1) as bigint) as export_version
-    from {{ applied }}
-    where source_id = 'bioguardia_ops' and dataset = 'devices' and outcome = 'applied'
+    from executions
     order by 1 desc, 2 desc
     limit 1
   )
@@ -84,7 +95,8 @@ cast(date_trunc('week', {{ day_column }}) as date)
     end as ok
   from {{ bioguardia_devices_scd2_behind(
       source('silver', 'bioguardia_ops__export_manifest'),
-      source('silver_audit', 'scd2_applied')
+      source('silver_audit', 'scd2_applied'),
+      source('silver_scd2', 'bioguardia_ops__devices_scd2')
   ) }} as scd2_state
 )
 {%- endmacro %}

@@ -98,8 +98,8 @@ sources:
       The SCD Type 2 master tables (ODP-174), in the silver schema but kept out
       of the silver source: no Silver contract names them and no Gold mark
       selects them (ODP-147). The device marts read the devices history as a
-      lookup for each device-day's zone (ODP-175); a Type 2 run changes no
-      version before its own window, so a change to it alone needs no build.
+      lookup for each device-day's zone (ODP-175); a change to it alone builds
+      nothing (limits in docs/architecture/gold-layer.md).
     tables:
       - name: bioguardia_ops__devices_scd2
 

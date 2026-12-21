@@ -111,3 +111,17 @@ def test_the_guard_message_names_tables_only() -> None:
     (message,) = re.findall(r"fail\('([^']*)'\)", text)
     assert "{{" not in message
     assert "silver.bioguardia_ops__devices_scd2" in message
+
+
+def test_the_guard_watermark_counts_the_table_written_executions() -> None:
+    """ODP-173's watermark: audit `applied` rows and `_written_execution`."""
+    text = MACROS.read_text(encoding="utf-8")
+    call = re.search(r"bioguardia_devices_scd2_behind\((.*?)\) \}\}", text, re.S)
+    assert call is not None
+    sources = re.findall(r"source\('(\w+)', '(\w+)'\)", call.group(1))
+    assert sources == [
+        ("silver", "bioguardia_ops__export_manifest"),
+        ("silver_audit", "scd2_applied"),
+        ("silver_scd2", "bioguardia_ops__devices_scd2"),
+    ]
+    assert "select _written_execution" in text

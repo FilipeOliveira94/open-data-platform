@@ -9,8 +9,12 @@
   rows pending; a change to another table it reads (patrols) builds this
   model with nothing new pending, so the incremental models change nothing.
   The device marts read the devices Type 2 table (source silver_scd2,
-  ODP-175), which no Gold mark selects: a Type 2 run changes no version
-  before its own window, so a device-day already built keeps its as-of zone.
+  ODP-175), which no Gold mark selects: a Type 2 run changes versions only
+  inside its window (from the end of the previous applied devices date to
+  the end of its own), and the refresh applies a day's devices drop with
+  that day's detections. A late devices drop or a version 2 of an applied
+  date leaves built device-days on their old zone until a rebuild
+  (docs/architecture/gold-layer.md).
   tests/unit/lakehouse/test_gold_incremental.py checks that every driver in
   meta.gold_drivers, and every Silver table an incremental model reads, has
   its line here.
