@@ -96,4 +96,16 @@ make telemetry-silver-check STEP=run|reference|kill|rebuild|drop|calibration
 
 ## Live check
 
-To be filled with the measured rounds.
+2026-12-21, on this worktree's own Compose stack (WSL2, Docker Desktop), with the producer and the stream to Bronze running from 16:15Z, the ops drop of 2026-12-19 landed and the devices Type 2 table built (`make live-bronze live-silver`). Each round ran `make telemetry-silver-check STEP=...`; every run ended with `telemetry_silver check` passing (10 checks, completeness included) and the independent reference (`scripts/odp_99_telemetry_reference.py`) finding 0 differing rows on all six tables.
+
+| Round | What it showed |
+| --- | --- |
+| First run (`odp99-run-20261221T162827`) | 58 s for 12 hours. Readings: 277,776 new Bronze rows, 277,490 Silver rows, 286 duplicate copies, 197 uncalibrated. Health: 247,211 new, 246,974 rows, 237 duplicates. No quarantine, `after_watermark` 0, watermark 04:27:59Z |
+| Kill | The run was killed 26 s in, after the readings commit: no run recorded, Trino read every table (readings 313,262 rows from the killed commit beside the previous aggregates). The retry (`odp99-retry-20261221T163327`, same snapshots) took 42 s |
+| Stop and replay | The producer stopped 16:35Z to 16:49Z. The next run (`odp99-run-20261221T165225`) took 50 s for 3 hours: 179,637 new readings, 507 duplicate copies; 159,766 new health rows. Of the readings received after the first run, 44,385 arrived more than 10 minutes after their `event_time`, 144 more than 1 hour after (at most 2 h 38 min); all landed in their own hour, `after_watermark` 0 |
+| Rebuild | Stream to Bronze stopped; catch-up run 48 s; the next run found nothing new (exit 99, no Spark, 1 s); `--full-rebuild` took 61 s for 12 hours; the fingerprints (rows and checksum, `_written_run` excluded) of all six tables equal the incremental ones: readings 510,761 rows, health 454,625, device-hour 106,471, zone-hour 61,530 |
+| Normal hour | One hour after the rebuild, the run (`odp99-run-20261221T175652`) took 75 s: 557,605 new readings and 495,049 new health rows, 1,056 and 937 duplicate copies, 761 uncalibrated readings. Device-buffered uploads touched 8 hours, which it rewrote whole (1,067,692 readings rows); `after_watermark` 0 |
+| Clock skew | Not seen live: the planted windows of 2026-12-21 (00:33 to 06:33Z) closed before the stream started at 16:15Z (`planted_in_window` 0), and no event was quarantined. The next ones are clock-behind windows on 2026-12-22, 03:32 to 04:32Z and 08:43 to 10:43Z (from the simulator's `telemetry_planted`). The skew paths and their bounds are proven by the Spark test |
+| Late calibration | Not run live: the next ops drop (2026-12-21) is released at 2026-12-22 02:00 −03:00 and landing refuses it before then (exit 75). `make telemetry-silver-check STEP=calibration DAY=2026-12-21` runs it after the release. The devices-change path is proven by the Spark test (r3: a calibration window and a zone move restate exactly the hours they touch) |
+
+After-watermark events do not occur in the simulated world: a replayed upload has `event_time` at or after its delivery minus 12 h, which is never before the previous watermark. The Spark test plants one.
