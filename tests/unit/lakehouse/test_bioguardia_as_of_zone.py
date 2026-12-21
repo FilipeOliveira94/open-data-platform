@@ -12,10 +12,12 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-import jinja2
 import pytest
 
 from open_data_platform.lakehouse.silver import drops, scd2
+
+# jinja2 ships with the airflow group (dbt renders the same macros on Trino).
+jinja2 = pytest.importorskip("jinja2", reason="uv group 'airflow' is not installed")
 
 ROOT = Path(__file__).resolve().parents[3]
 MACROS = ROOT / "dbt" / "macros" / "bioguardia.sql"
