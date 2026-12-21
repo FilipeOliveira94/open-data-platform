@@ -352,8 +352,8 @@ telemetry-silver: trino-auth ## One telemetry_silver mode; ARGS="run", "check" o
 	$(ensure_spark_ivy); \
 	$(COMPOSE) --profile lakehouse run --rm -T spark python -m open_data_platform.streaming.telemetry_silver $(ARGS)
 
-telemetry-silver-check: ## ODP-99 live check: STEP=smoke|rounds|rebuild|reference|all
-	bash scripts/odp_99_telemetry_silver_check.sh $(or $(STEP),all)
+telemetry-silver-check: ## ODP-99 live check: STEP=run|reference|kill|rebuild|calibration [DAY=YYYY-MM-DD]
+	bash scripts/odp_99_telemetry_silver_check.sh $(or $(STEP),run)
 
 kafka-spark-probe-drill: ## P11-04: run, rewind, kill mid-batch, drain, check, drop (RUN_SECONDS, default 120)
 	bash scripts/p11_04_kafka_probe_drill.sh $(or $(RUN_SECONDS),120)

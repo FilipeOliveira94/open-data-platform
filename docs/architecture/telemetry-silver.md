@@ -1,0 +1,95 @@
+# Telemetry Silver and hourly aggregates (ODP-99)
+
+Readings and health from the BioGuardia telemetry Bronze tables ([telemetry stream to Bronze](telemetry-bronze.md)), deduplicated, placed in the UTC hour of their device clock, with skewed clocks quarantined, the primary metric calibrated as of `event_time`, and hourly aggregates per device and per zone.
+
+- Code: rules in `src/open_data_platform/streaming/telemetry_silver_rules.py` (pure Python), the Spark job in `telemetry_silver_spark.py` (`docker/spark/telemetry_silver.py` through `run_spark_kafka.sh`), the run wrapper in `telemetry_silver.py`.
+- Orchestration: DAG `telemetry_silver_hourly` on the `bronze_bioguardia_telemetry` Asset; `make telemetry-silver ARGS=...` runs any mode by hand.
+- Evidence: `tests/unit/streaming/test_telemetry_silver_rules.py` (rules and a property test of the devices diff), `tests/integration/lakehouse/test_telemetry_silver_spark.py` (the job against a Python oracle) and the live check below.
+
+## Tables
+
+All are Iceberg format 2, partitioned by `event_hour` (identity), so one hour is one set of partitions and is replaced whole. Names are `silver.bioguardia_telemetry__<dataset>`.
+
+| Dataset | Grain | Content |
+| --- | --- | --- |
+| `readings` | `event_id` | Typed payload fields; the 12 metrics as doubles, the device type's primary metric calibrated; `primary_metric`, `primary_raw`, `calibration_gain`, `calibration_offset` (NULL without a device version); `_copies`, the survivor's `topic`, `kafka_partition`, `kafka_offset`, `kafka_ts`; `_written_run` |
+| `health` | `event_id` | Typed payload fields, `_copies`, Kafka coordinates, `_written_run` |
+| `readings_quarantine`, `health_quarantine` | `event_id`, or a Bronze row when it has no `event_time` | `reason`, `event_id`, device, both times, `_copies`, Kafka coordinates. Never the payload: Bronze keeps it. Rows without `event_time` sit in the NULL `event_hour` partition, one per Bronze row |
+| `readings_device_hour` | hour, device, metric of its type | `reading_count`, `value_count`, min, max, `value_sum` (`DECIMAL(24,6)`, exact, so the sum does not depend on order), mean |
+| `readings_zone_hour` | hour, zone, device type, metric | `device_count` and the same sums over the device-hours of the zone |
+
+`silver_audit.telemetry_changed_hours` holds one row per run, dataset and recomputed hour with its cause (`new_data`, `devices`, `backfill`, `rebuild`), written before any data commit. `lakehouse_state.telemetry_silver_runs` (PostgreSQL) holds one row per finished run: the Bronze and devices snapshot ids it read to, the watermark, the job's counts (`result`) and the check status.
+
+## Rules
+
+| Rule | Detail |
+| --- | --- |
+| Hour | The UTC hour of `event_time` (Bronze's parse of the device clock). Copies of an event share `event_time`, so they share an hour |
+| Duplicates | One row per `event_id`: the first valid copy by `(kafka_ts, kafka_partition, kafka_offset)`, else the first copy. `_copies` counts the Bronze rows of the event |
+| Invalid payload | Not JSON, `event_id` missing or unequal to Bronze's, no `device_id`, a device type outside the stream's, or a `gateway_time` that does not parse: `invalid_payload` |
+| Clock window | Against the gateway's receive time: more than 5 minutes ahead is `clock_ahead`; more than 25 hours behind is `clock_behind`. Both bounds are inclusive (exactly 5 minutes ahead or 25 hours behind is accepted). Normal clocks run at most 1 s ahead; 25 h is the 12 h device buffer, 12 h of gateway replay after a stop, and 1 h for the catch-up. The simulator plants 2 h ahead and back to 2000-01-01 |
+| No `event_time` | Bronze could not parse it: `event_time_invalid`, one quarantine row per Bronze row, appended once (Kafka coordinates are the key) |
+| Watermark | `max(previous, latest accepted gateway_time − 12 h)`, per run. It is informational (Filipe, 2026-12-21, Q1 (a)): an event older than the watermark still lands in its hour, the hour is recomputed, and the run counts it as `after_watermark`. An hour is final only after about 25 h |
+| Calibration | `primary = raw × calibration_gain + calibration_offset` in doubles, from the devices Type 2 version valid at `event_time` (`as_of_join_sql`: `valid_from <= t < valid_to`). No version: the calibrated value is NULL, the row stays, and the run counts it as `uncalibrated`. Other metrics are factory-calibrated and pass through |
+| Zone | The zone of the device's version at the end of the hour's local day (UTC−3, the next local midnight `m`, ODP-175's rule `valid_from < m AND (valid_to IS NULL OR valid_to >= m)`), `unknown` without one. The offset is a whole hour, so a UTC hour never straddles local midnight |
+
+## A run
+
+1. The wrapper takes a PostgreSQL advisory lock (one run at a time, DAG or `make`), reads the current snapshot of the two Bronze tables and of `silver.bioguardia_ops__devices_scd2` from the catalog, and decides without Spark. It uses the devices snapshot only when the layer check `(bioguardia_ops, devices_scd2)` is not open; otherwise it keeps the last run's, and a later run catches up. With nothing new, it exits 99 and starts no Spark.
+2. The job reads the Bronze rows appended since the last run's snapshot (an Iceberg incremental append scan, exclusive start). Their event hours are the new-data hours.
+3. Readings only: it compares the devices versions at the last and the new snapshot, for the devices whose versions differ, and adds every hour Silver holds in which the calibration at some instant, or the end-of-day zone of its local day, changed (`changed_hours`).
+4. It records the hours in `telemetry_changed_hours`, then recomputes each hour from every Bronze row in it and replaces it: one overwrite per table, in the order quarantine, readings, device-hour, zone-hour, then the health tables. Rows without `event_time` are appended to quarantine once.
+5. On success the wrapper records the run with its check `open`. A failed job records nothing.
+
+`--full-rebuild` recomputes every table from all Bronze with one `CREATE OR REPLACE TABLE ... AS SELECT` each. `--hours FROM..TO` (whole UTC hours) also recomputes the hours with Bronze data in that range.
+
+Rows reach Spark as data frames; statements carry table names, hours and run labels only. Output is counts, hours and snapshot ids.
+
+## Pipeline design checklist
+
+| Question | Answer |
+| --- | --- |
+| Change type | Append-only event stream keyed by `event_id`. Each hour is a function of its Bronze rows and the devices versions, so recomputing a hour is idempotent |
+| Window and missed windows | From the last recorded run's Bronze snapshots (exclusive) to the current ones. A missed or failed run leaves nothing behind: the next reads every snapshot since |
+| Re-run | The same run again gives the same rows (whole-hour overwrite). Nothing new: exit 99, no Spark, no commit. A full rebuild equals the incremental tables (Spark test and live round) |
+| Deletes | The stream has none. Bronze deletes nothing. A devices change restates hours through the diff |
+| What a run reads | New Bronze rows, all Bronze rows of the touched hours, two devices snapshots and the readings table's partition list. It grows with new data times touched hours, not with history; see the live measurements |
+| Readers during and after a failed write | Each table commit is atomic. A run killed between commits leaves some tables of an hour newer than others (readings ahead of the aggregates or health) until the retry, which starts from the same snapshots and recomputes a superset of hours. The run row, written last, marks a whole run |
+| Ownership and concurrency | Only this job writes these tables; the advisory lock and `max_active_runs=1` keep one run at a time. The stream appends to Bronze during a run, and `transform_lakehouse` may write the devices table: the pinned snapshots isolate both |
+| Triggers | The hourly `bronze_bioguardia_telemetry` Asset (ODP-98), which needs a fresh stream; several queued events make one run |
+| Failure state | Before the first commit nothing changes. After some commits the run is not recorded; the changed-hours rows already list its hours. The DAG task fails and the checks task does not run |
+| Evidence | Unit and property tests, the Spark test against the oracle (duplicates, both skews and their bounds, late upload, a killed run and its retry, a devices change, nothing new, backfill, rebuild), the DAG run-state tests and the live check below |
+
+## Checks
+
+`telemetry_silver check` (the DAG's second task) runs Trino counts that must be 0 over the hours that every run with an unpassed check recorded: one row per `event_id`; keys present, `event_hour` equal to the hour of `event_time`, clock inside the window; no event both in Silver and in quarantine; device-hour counts equal the readings per device and hour; zone-hour sums equal device-hour sums. The runs then turn `passed` or `failed`; a failed check is retried on the next Asset event. The task emits `silver_bioguardia_telemetry` when they pass.
+
+## What R2 (ODP-142) and ODP-102 read
+
+- Landed distinct events per device, day and stream: readings and health are the Silver rows plus quarantine (a quarantined event is landed). Alerts come from Bronze `bioguardia_telemetry__alerts` (distinct `event_id`), and the gateway-skipped class from Bronze `bioguardia_telemetry__gateway` (`skipped_detail`, deduplicated by `record_id`).
+- The day comes from `event_id` (`<device>-<yyyymmdd>-...`, the true emission day), not from `event_time`, which a skewed clock moves.
+- `_copies` gives the duplicates per event; `silver_audit.telemetry_changed_hours` gives the hours to recompute; the run row's watermark says which hours are closed to device-buffered uploads.
+- ODP-102: calibrated readings and the zone-hour aggregates on the ODP-175 zone rule. Alerts Silver is not built here; ODP-102 adds it on the same dedup and skew path.
+
+## Limits
+
+- The incremental read needs the last processed Bronze snapshot. When ODP-60 expires snapshots, it must keep each Bronze telemetry table's snapshot recorded by the last run (`lakehouse_state.telemetry_silver_runs`), or the next run must be a `--full-rebuild`.
+- A run recomputes every touched hour from all its Bronze rows: about 13 hours per hourly run when outage uploads arrive 12 h late, and every held hour from the first changed calibration onward after a devices drop with late calibrations.
+- No compaction or expiry of these tables (ODP-104, ODP-60).
+- A metric that is missing or does not parse is NULL; `value_count` below `reading_count` in the device-hour table counts them.
+- Health has no aggregates; alerts and gateway have no Silver table (ODP-102 and R2 read Bronze).
+
+## Operations
+
+```bash
+make telemetry-silver ARGS=run                       # one run; exit 99 when nothing is new
+make telemetry-silver ARGS="run --full-rebuild"
+make telemetry-silver ARGS="run --hours 2026-12-21T00:00:00+00:00..2026-12-21T06:00:00+00:00"
+make telemetry-silver ARGS=check                     # Trino checks of unchecked runs
+make telemetry-silver ARGS=status                    # last runs with their counts
+make telemetry-silver-check STEP=run|reference|kill|rebuild|calibration
+```
+
+## Live check
+
+To be filled with the measured rounds.
