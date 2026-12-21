@@ -20,16 +20,18 @@
 #              new: exit 99, no Spark); fingerprint every table; run
 #              `--full-rebuild`; fingerprint again (equal); reference; start
 #              the stream again.
-# calibration  Publish the ops drop of DAY (default today, --allow-future),
-#              land it in Bronze and the Type 2 tables, then `run`: the run
-#              reads the devices change and recomputes the hours it names.
+# drop         Publish the ops drop of DAY (default today, --allow-future),
+#              land it, and build Bronze, Silver and the Type 2 tables
+#              (`make live-bronze live-silver`).
+# calibration  `drop`, then `run`: the run reads the devices change and
+#              recomputes the hours it names.
 #
 # Prints counts, hours, durations, snapshot ids and run labels only. Output
 # also goes to .local/odp-99/<step>.log.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-STEP="${1:?usage: $0 run|reference|kill|rebuild|calibration}"
+STEP="${1:?usage: $0 run|reference|kill|rebuild|drop|calibration}"
 OUT=".local/odp-99"
 mkdir -p "${OUT}"
 exec > >(tee -a "${OUT}/${STEP}.log") 2>&1
@@ -133,13 +135,22 @@ step_rebuild() {
   checked
 }
 
-step_calibration() {
-  local day="${DAY:-$(date -u +%Y-%m-%d)}"
+step_drop() {
+  local day="${DAY:-$(date -u +%Y-%m-%d)}" started
+  started=$(date +%s)
   make --no-print-directory bioguardia-export START="${day}" END="${day}" ARGS=--allow-future
+  "${COMPOSE[@]}" run --rm -T -e ODP_LANDING_BUCKET spark python -m \
+    open_data_platform.ingestion.bioguardia.landing land --source bioguardia_ops \
+    --export-date "${day}" --export-version 1 --lookback-days 0 --no-coverage
   make --no-print-directory live-bronze
-  make --no-print-directory live-scd2
+  make --no-print-directory live-silver
+  log "drop ${day}: exported, landed, Bronze, Silver and Type 2 in $(($(date +%s) - started)) s"
+}
+
+step_calibration() {
+  step_drop
   step_run
-  log "hours recomputed for the devices change: see devices_hours in the status line"
+  log "hours the devices change named: devices_hours in the job's result above"
 }
 
 "${COMPOSE[@]}" up -d --wait trino >/dev/null
@@ -148,6 +159,7 @@ case "${STEP}" in
   reference) reference ;;
   kill) step_kill ;;
   rebuild) step_rebuild ;;
+  drop) step_drop ;;
   calibration) step_calibration ;;
   *) fail "unknown step ${STEP}" ;;
 esac

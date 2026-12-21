@@ -39,9 +39,9 @@ All are Iceberg format 2, partitioned by `event_hour` (identity), so one hour is
 2. The job reads the Bronze rows appended since the last run's snapshot (an Iceberg incremental append scan, exclusive start). Their event hours are the new-data hours.
 3. Readings only: it compares the devices versions at the last and the new snapshot, for the devices whose versions differ, and adds every hour Silver holds in which the calibration at some instant, or the end-of-day zone of its local day, changed (`changed_hours`).
 4. It records the hours in `telemetry_changed_hours`, then recomputes each hour from every Bronze row in it and replaces it: one overwrite per table, in the order quarantine, readings, device-hour, zone-hour, then the health tables. Rows without `event_time` are appended to quarantine once.
-5. On success the wrapper records the run with its check `open`. A failed job records nothing.
+5. On success the wrapper records the run with its check `open`. A failed job records nothing. A retry under a label already recorded (the task failed after recording) exits 0 without Spark.
 
-`--full-rebuild` recomputes every table from all Bronze with one `CREATE OR REPLACE TABLE ... AS SELECT` each. `--hours FROM..TO` (whole UTC hours) also recomputes the hours with Bronze data in that range.
+`--full-rebuild` recomputes every table from all Bronze with one `CREATE OR REPLACE TABLE ... AS SELECT` each. `--hours FROM..TO` (whole UTC hours) also recomputes the hours with Bronze data in that range. Before its job starts, a rebuild or backfill is written to `lakehouse_state.telemetry_silver_pending`; the recorded run deletes it. Until then every run redoes it: a pending rebuild turns the next run into a rebuild, and a pending backfill widens the next run's range to hold it. So a killed rebuild or backfill is never left half done behind green hourly runs.
 
 Rows reach Spark as data frames; statements carry table names, hours and run labels only. Output is counts, hours and snapshot ids.
 
@@ -57,12 +57,12 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 | Readers during and after a failed write | Each table commit is atomic. A run killed between commits leaves some tables of an hour newer than others (readings ahead of the aggregates or health) until the retry, which starts from the same snapshots and recomputes a superset of hours. The run row, written last, marks a whole run |
 | Ownership and concurrency | Only this job writes these tables; the advisory lock and `max_active_runs=1` keep one run at a time. The stream appends to Bronze during a run, and `transform_lakehouse` may write the devices table: the pinned snapshots isolate both |
 | Triggers | The hourly `bronze_bioguardia_telemetry` Asset (ODP-98), which needs a fresh stream; several queued events make one run |
-| Failure state | Before the first commit nothing changes. After some commits the run is not recorded; the changed-hours rows already list its hours. The DAG task fails and the checks task does not run |
+| Failure state | Before the first commit nothing changes. After some commits the run is not recorded; the changed-hours rows already list its hours. The DAG task fails and the checks task does not run. A failed rebuild or backfill stays pending, and the next run redoes it |
 | Evidence | Unit and property tests, the Spark test against the oracle (duplicates, both skews and their bounds, late upload, a killed run and its retry, a devices change, nothing new, backfill, rebuild), the DAG run-state tests and the live check below |
 
 ## Checks
 
-`telemetry_silver check` (the DAG's second task) runs Trino counts that must be 0 over the hours that every run with an unpassed check recorded: one row per `event_id`; keys present, `event_hour` equal to the hour of `event_time`, clock inside the window; no event both in Silver and in quarantine; device-hour counts equal the readings per device and hour; zone-hour sums equal device-hour sums. The runs then turn `passed` or `failed`; a failed check is retried on the next Asset event. The task emits `silver_bioguardia_telemetry` when they pass.
+`telemetry_silver check` (the DAG's second task) takes the run lock and runs Trino counts that must be 0 over the hours that every run with an unpassed check recorded: every distinct Bronze event of those hours, at the last run's snapshot, is one Silver or quarantine row (completeness); one row per `event_id`; keys present, `event_hour` equal to the hour of `event_time`, clock inside the window; no event both in Silver and in quarantine; device-hour counts equal the readings per device and hour; zone-hour sums equal device-hour sums. The runs then turn `passed` or `failed`; a failed check is retried on the next Asset event. The task emits `silver_bioguardia_telemetry` when they pass.
 
 ## What R2 (ODP-142) and ODP-102 read
 
@@ -76,6 +76,9 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 - The incremental read needs the last processed Bronze snapshot. When ODP-60 expires snapshots, it must keep each Bronze telemetry table's snapshot recorded by the last run (`lakehouse_state.telemetry_silver_runs`), or the next run must be a `--full-rebuild`.
 - A run recomputes every touched hour from all its Bronze rows: about 13 hours per hourly run when outage uploads arrive 12 h late, and every held hour from the first changed calibration onward after a devices drop with late calibrations.
 - No compaction or expiry of these tables (ODP-104, ODP-60).
+- With no recorded run and an open devices check, a run waits (exit 99, the DAG task shows skipped) until the check passes; it says so in its log line.
+- If a run is killed after some commits and a devices write then opens the Type 2 check, the retry keeps the last recorded devices snapshot: hours restated at the newer one sit beside aggregates at the older one until the check passes and a later run reads the change.
+- Dedup and the Silver-or-quarantine check work per hour, on the premise that copies of an event share `event_time` (the producer re-sends the same message).
 - A metric that is missing or does not parse is NULL; `value_count` below `reading_count` in the device-hour table counts them.
 - Health has no aggregates; alerts and gateway have no Silver table (ODP-102 and R2 read Bronze).
 
