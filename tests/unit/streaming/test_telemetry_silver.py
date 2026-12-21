@@ -21,6 +21,7 @@ class FakeState:
     def __init__(self, runs: list[dict] | None = None) -> None:
         self.runs = list(runs or [])
         self.locked = False
+        self.pending: dict[str, tuple] = {}
 
     @contextmanager
     def transaction(self, _env, _label):
@@ -55,6 +56,13 @@ class FakeState:
                 " result check_status"
             ).split()
             self.runs.append(dict(zip(keys, params, strict=True)))
+        elif text.startswith("SELECT kind, hours_from"):
+            rows = [(k, *v) for k, v in self.pending.items()]
+        elif text.startswith("INSERT INTO lakehouse_state.telemetry_silver_pending"):
+            self.pending[params[0]] = (params[1], params[2])
+        elif text.startswith("DELETE FROM lakehouse_state.telemetry_silver_pending"):
+            for kind in params[0]:
+                self.pending.pop(kind, None)
         return _Cursor(rows)
 
 
@@ -173,11 +181,58 @@ def test_an_open_devices_check_keeps_the_devices_snapshot(
 
 def test_a_run_label_runs_once_and_a_held_lock_refuses(tmp_path, monkeypatch) -> None:
     state = FakeState([_recorded("r1", readings=5)])
-    with pytest.raises(r.TelemetrySilverError, match="already recorded"):
-        _run(state, tmp_path, monkeypatch, run_label="r1")
+    # A retry of a recorded run (the task failed after recording) succeeds
+    # without Spark.
+    assert _run(state, tmp_path, monkeypatch, run_label="r1") == (0, [])
+    assert [x["run_label"] for x in state.runs] == ["r1"]
     state.locked = True
     with pytest.raises(r.TelemetrySilverError, match="holds the lock"):
         _run(state, tmp_path, monkeypatch)
+
+
+def test_a_killed_rebuild_is_redone_by_the_next_run(tmp_path, monkeypatch) -> None:
+    state = FakeState([_recorded("r1", readings=5)])
+    with pytest.raises(r.TelemetrySilverError):
+        _run(
+            state,
+            tmp_path,
+            monkeypatch,
+            run_label="rb",
+            full_rebuild=True,
+            spark_status=1,
+        )
+    assert set(state.pending) == {ts.REBUILD}
+    status, calls = _run(state, tmp_path, monkeypatch, run_label="r2")
+    assert status == 0
+    plan = r.JobPlan.from_json(Path(calls[0][4]).read_text(encoding="utf-8"))
+    assert plan.full_rebuild
+    assert state.runs[-1]["full_rebuild"] is True
+    assert state.pending == {}
+
+
+def test_a_killed_backfill_widens_the_next_one(tmp_path, monkeypatch) -> None:
+    state = FakeState([_recorded("r1")])
+    first = ("2026-12-20T01:00:00+00:00", "2026-12-20T05:00:00+00:00")
+    with pytest.raises(r.TelemetrySilverError):
+        _run(
+            state, tmp_path, monkeypatch, run_label="b1", backfill=first, spark_status=1
+        )
+    assert state.pending == {ts.BACKFILL: first}
+    second = ("2026-12-20T03:00:00+00:00", "2026-12-20T09:00:00+00:00")
+    _status, calls = _run(state, tmp_path, monkeypatch, run_label="b2", backfill=second)
+    plan = r.JobPlan.from_json(Path(calls[0][4]).read_text(encoding="utf-8"))
+    assert (plan.backfill_from, plan.backfill_to) == (first[0], second[1])
+    assert state.pending == {}
+
+
+def test_widen_keeps_the_hull() -> None:
+    a = ("2026-12-20T01:00:00+00:00", "2026-12-20T05:00:00+00:00")
+    assert ts.widen(None, None) is None
+    assert ts.widen(a, None) == a
+    assert ts.widen(None, a) == a
+    # Offsets differ, the instants decide.
+    b = ("2026-12-19T23:00:00-03:00", "2026-12-20T03:00:00+00:00")
+    assert ts.widen(b, a) == ("2026-12-20T01:00:00+00:00", "2026-12-20T05:00:00+00:00")
 
 
 def test_rebuild_reads_everything_and_backfill_names_its_hours(
@@ -197,8 +252,17 @@ def test_rebuild_reads_everything_and_backfill_names_its_hours(
 
 def test_checks_name_tables_and_labels_only() -> None:
     planted = ("SMK-000123-20261220-R000042", "SMK-000123", "ZONE-0042")
-    statements = ts.check_statements(["asset_triggered__2026-12-21T10:00:05+00:00"])
-    assert len(statements) == 8
+    label = "asset_triggered__2026-12-21T10:00:05+00:00"
+    assert len(ts.check_statements([label])) == 8
+    statements = ts.check_statements([label], r.Snapshots(11, 12, 13))
+    assert len(statements) == 10
+    complete = [s for n, s in statements if "every Bronze event" in n]
+    assert [
+        ("FOR VERSION AS OF 11" in s, "FOR VERSION AS OF 12" in s) for s in complete
+    ] == [
+        (True, False),
+        (False, True),
+    ]
     for name, statement in statements:
         assert not any(p in statement for p in planted), name
         assert "silver_audit.telemetry_changed_hours" in statement, name
@@ -217,9 +281,21 @@ def test_check_records_the_outcome(monkeypatch) -> None:
                 return _Cursor([])
             return super().execute(statement, params)
 
-    state = Checked()
+    state = Checked([_recorded("r2")])
     monkeypatch.setattr(ts, "state_transaction", state.transaction)
-    assert ts.check({}, scalar=lambda _s, _e: "0", now=lambda: NOW) == 0
+    seen: list[str] = []
+
+    def scalar(statement, _env):
+        seen.append(statement)
+        return "0"
+
+    assert ts.check({}, scalar=scalar, now=lambda: NOW) == 0
     assert state.updated[0] == ts.CHECK_PASSED and state.updated[2] == ["r1", "r2"]
+    # The completeness checks read Bronze at the last run's snapshots.
+    assert sum("FOR VERSION AS OF 11" in s for s in seen) == 1
     assert ts.check({}, scalar=lambda _s, _e: "3", now=lambda: NOW) == 1
     assert state.updated[0] == ts.CHECK_FAILED
+    assert not state.locked
+    state.locked = True
+    with pytest.raises(r.TelemetrySilverError, match="holds the lock"):
+        ts.check({}, scalar=scalar, now=lambda: NOW)

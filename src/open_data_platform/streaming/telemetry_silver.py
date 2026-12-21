@@ -28,7 +28,8 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -53,6 +54,7 @@ from open_data_platform.streaming.telemetry_silver_rules import (
     bronze_table,
     changed_hours_table,
     decide,
+    parse_hour,
     qualified,
     require_run_label,
     stream_tables,
@@ -81,7 +83,18 @@ DDL = (
             CHECK (check_status IN ('open', 'passed', 'failed')),
         checked_at timestamptz
     )""",
+    # A rebuild or backfill that started and did not finish: the next run
+    # redoes it, so an unfinished one is never left behind silently.
+    f"""CREATE TABLE IF NOT EXISTS {SCHEMA}.telemetry_silver_pending (
+        kind text PRIMARY KEY CHECK (kind IN ('rebuild', 'backfill')),
+        hours_from text,
+        hours_to text,
+        run_label text NOT NULL,
+        started_at timestamptz NOT NULL
+    )""",
 )
+REBUILD = "rebuild"
+BACKFILL = "backfill"
 
 ProcessRunner = Callable[[Sequence[str], Mapping[str, str]], int]
 
@@ -108,6 +121,27 @@ def last_run(conn) -> LastRun | None:
     if row is None:
         return None
     return LastRun(row[0], Snapshots(row[1], row[2], row[3]), row[4])
+
+
+def pending(conn) -> dict[str, tuple[str | None, str | None]]:
+    """Unfinished rebuild or backfill: kind -> (hours_from, hours_to)."""
+    rows = conn.execute(
+        f"SELECT kind, hours_from, hours_to FROM {SCHEMA}.telemetry_silver_pending"
+    ).fetchall()
+    return {row[0]: (row[1], row[2]) for row in rows}
+
+
+def widen(
+    asked: tuple[str, str] | None, left: tuple[str | None, str | None] | None
+) -> tuple[str, str] | None:
+    """The smallest hour range holding both backfills."""
+    if left is None or left[0] is None or left[1] is None:
+        return asked
+    if asked is None:
+        return (left[0], left[1])
+    low = min((asked[0], left[0]), key=parse_hour)
+    high = max((asked[1], left[1]), key=parse_hour)
+    return (low, high)
 
 
 def _snapshot(metadata: Mapping[str, object] | None) -> int | None:
@@ -181,29 +215,43 @@ def run(
 ) -> int:
     require_run_label(run_label)
     started = now()
-    with state_transaction(env, "telemetry silver") as conn:
-        for statement in DDL:
-            conn.execute(statement)
-    # The advisory lock lives as long as this session: through the Spark job.
-    with state_transaction(env, "telemetry silver lock") as lock:
+    with _locked(env, "run"):
+        return _locked_run(
+            env,
+            run_label=run_label,
+            work_root=work_root,
+            full_rebuild=full_rebuild,
+            backfill=backfill,
+            run_command=run_command,
+            metadata_of=metadata_of or _catalog_metadata(env),
+            devices_check_open=devices_check_open or _devices_check(env),
+            started=started,
+            now=now,
+        )
+
+
+@contextmanager
+def _locked(env: Mapping[str, str], mode: str) -> Iterator[None]:
+    """Hold the advisory lock (one run or check at a time) and create the
+    state tables under it. The lock lives as long as its session: through
+    the Spark job."""
+    with state_transaction(env, f"telemetry silver {mode} lock") as lock:
         held = lock.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()
         if not held or not held[0]:
             raise TelemetrySilverError("another telemetry Silver run holds the lock")
         try:
-            return _locked_run(
-                env,
-                run_label=run_label,
-                work_root=work_root,
-                full_rebuild=full_rebuild,
-                backfill=backfill,
-                run_command=run_command,
-                metadata_of=metadata_of or _catalog_metadata(env),
-                devices_check_open=devices_check_open or _devices_check(env),
-                started=started,
-                now=now,
-            )
+            with state_transaction(env, "telemetry silver") as conn:
+                for statement in DDL:
+                    conn.execute(statement)
+            yield
         finally:
-            lock.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+            try:
+                lock.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+            except Exception as exc:  # noqa: BLE001 - the session's end frees it
+                _say(
+                    f"lock release failed ({type(exc).__name__});"
+                    " the session's end frees it"
+                )
 
 
 def _locked_run(
@@ -225,8 +273,19 @@ def _locked_run(
             (run_label,),
         ).fetchone()
         last = last_run(conn)
+        left = pending(conn)
     if known is not None:
-        raise TelemetrySilverError(f"run label {run_label} is already recorded")
+        # A retry of a run that finished (the task failed after recording it).
+        _say(f"run label {run_label} is already recorded; nothing to do")
+        return 0
+    if REBUILD in left and not full_rebuild:
+        _say(f"an unfinished rebuild ({left[REBUILD]}) is redone by this run")
+        full_rebuild = True
+    if BACKFILL in left:
+        wider = widen(backfill, left[BACKFILL])
+        if wider != backfill:
+            _say("an unfinished backfill is redone by this run")
+        backfill = wider
     current = current_snapshots(metadata_of)
     decision = decide(
         last,
@@ -257,6 +316,20 @@ def _locked_run(
     plan_path, result_path = work / "plan.json", work / "result.json"
     plan_path.write_text(plan.to_json() + "\n", encoding="utf-8")
     result_path.unlink(missing_ok=True)
+    kinds = ([REBUILD] if full_rebuild else []) + ([BACKFILL] if backfill else [])
+    if kinds:
+        with state_transaction(env, "telemetry silver") as conn:
+            for kind in kinds:
+                low, high = (None, None) if kind == REBUILD else backfill  # type: ignore[misc]
+                conn.execute(
+                    f"INSERT INTO {SCHEMA}.telemetry_silver_pending (kind, hours_from,"
+                    " hours_to, run_label, started_at) VALUES (%s, %s, %s, %s, %s)"
+                    " ON CONFLICT (kind) DO UPDATE SET"
+                    " hours_from = EXCLUDED.hours_from,"
+                    " hours_to = EXCLUDED.hours_to, run_label = EXCLUDED.run_label,"
+                    " started_at = EXCLUDED.started_at",
+                    (kind, low, high, run_label, started),
+                )
     spark_dir = env.get("ODP_SPARK_DIR", "/opt/odp/spark")
     status = run_command(
         [
@@ -293,6 +366,13 @@ def _locked_run(
                 CHECK_OPEN,
             ),
         )
+        # A full rebuild also covers any backfill.
+        done = [REBUILD, BACKFILL] if full_rebuild else kinds
+        if done:
+            conn.execute(
+                f"DELETE FROM {SCHEMA}.telemetry_silver_pending WHERE kind = ANY(%s)",
+                (done,),
+            )
     _say(f"recorded run {run_label}; check open")
     return 0
 
@@ -342,11 +422,17 @@ def _both_ways(left: str, right: str) -> str:
     )
 
 
-def check_statements(run_labels: Sequence[str]) -> list[tuple[str, str]]:
+def check_statements(
+    run_labels: Sequence[str], snapshots: Snapshots | None = None
+) -> list[tuple[str, str]]:
     """``(name, statement)`` pairs; each statement's value must be 0.
 
     They read only the hours that the runs recorded in the changed-hours
-    audit. Names and run labels only; no row value.
+    audit. ``snapshots``, the last run's, add the completeness checks: every
+    Bronze event of those hours at that snapshot is one Silver or quarantine
+    row. An hour an earlier run wrote and the last did not got no Bronze row
+    in between, so the last run's snapshot holds for it too. Names, snapshot
+    ids and run labels only; no row value.
     """
     labels = _labels(run_labels)
     audit = f"{TRINO_CATALOG}.{changed_hours_table()}"
@@ -381,6 +467,28 @@ def check_statements(run_labels: Sequence[str]) -> list[tuple[str, str]]:
                 f" WHERE s.event_hour IN ({hours})",
             ),
         ]
+        snapshot = None if snapshots is None else getattr(snapshots, stream)
+        if snapshot is not None:
+            bronze = (
+                f"{TRINO_CATALOG}.{bronze_table(stream)}"
+                f" FOR VERSION AS OF {int(snapshot)}"
+            )
+            key = (
+                "coalesce(event_id, topic || ':' || CAST(kafka_partition AS varchar)"
+                " || ':' || CAST(kafka_offset AS varchar))"
+            )
+            out.append(
+                (
+                    f"{stream}: every Bronze event is in Silver or quarantine",
+                    f"SELECT (SELECT count(DISTINCT {key}) FROM {bronze}"
+                    " WHERE event_time IS NOT NULL AND event_day IN"
+                    f" (SELECT DISTINCT CAST(event_hour AS date) FROM ({hours}))"
+                    f" AND date_trunc('hour', event_time) IN ({hours}))"
+                    f" - (SELECT count(*) FROM {silver})"
+                    f" - (SELECT count(*) FROM {_t(quarantine_ds)}"
+                    f" WHERE event_hour IN ({hours}))",
+                )
+            )
     readings_hours = (
         f"SELECT DISTINCT event_hour FROM {audit} WHERE dataset = 'readings'"
         f" AND run_label IN ({labels})"
@@ -422,20 +530,31 @@ def check(
         from open_data_platform.lakehouse.medallion_build import trino_scalar
 
         scalar = trino_scalar
+    # Under the run lock: a run in flight would make the checks read a
+    # half-written state.
+    with _locked(env, "check"):
+        return _locked_check(env, scalar, now)
+
+
+def _locked_check(
+    env: Mapping[str, str],
+    scalar: Callable[[str, Mapping[str, str]], str],
+    now: Callable[[], datetime],
+) -> int:
     with state_transaction(env, "telemetry silver") as conn:
-        for statement in DDL:
-            conn.execute(statement)
         rows = conn.execute(
             f"SELECT run_label FROM {SCHEMA}.telemetry_silver_runs"
             " WHERE check_status <> %s ORDER BY finished_at",
             (CHECK_PASSED,),
         ).fetchall()
+        last = last_run(conn)
     labels = [r[0] for r in rows]
-    if not labels:
+    if not labels or last is None:
         _say("check: no run to check")
         return SKIP_EXIT_CODE
+    statements = check_statements(labels, last.snapshots)
     failed = []
-    for name, statement in check_statements(labels):
+    for name, statement in statements:
         value = scalar(statement, env)
         if value.strip() != "0":
             failed.append(name)
@@ -447,7 +566,7 @@ def check(
             " checked_at = %s WHERE run_label = ANY(%s)",
             (status, now(), labels),
         )
-    _say(f"check {status}: {len(labels)} runs, {len(check_statements(labels))} checks")
+    _say(f"check {status}: {len(labels)} runs, {len(statements)} checks")
     return 1 if failed else 0
 
 
