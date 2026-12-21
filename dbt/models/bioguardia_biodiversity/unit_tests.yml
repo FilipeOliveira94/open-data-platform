@@ -413,6 +413,11 @@ unit_tests:
   - input: source('silver', 'bioguardia_ops__camera_trap_images')
     rows:
     - {raw_object_key: "bioguardia_ops/camera_trap_images/dt=2026-10-01/part-0.jsonl.gz", record_index: 2, _event_day: "2026-10-01"}
+  # A depends_on line only (ODP-175: the selection parent of the devices
+  # sidecars); the model reads no row of it.
+  - input: source('silver', 'bioguardia_ops__devices')
+    format: sql
+    rows: select 1 as unused where false
   expect:
     rows:
     - {issue_class: contract_violation, reason: invalid_value, source_dataset: bioguardia_ops.acoustic_detections, business_key: '{"detection_id":"d9"}', field: confidence, silver_action: flagged}
