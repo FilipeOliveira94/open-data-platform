@@ -131,6 +131,19 @@ def pending(conn) -> dict[str, tuple[str | None, str | None]]:
     return {row[0]: (row[1], row[2]) for row in rows}
 
 
+def check_hours(hours: tuple[str, str] | None) -> None:
+    """Reject a backfill range the job would refuse, before it is stored as
+    pending (a stored bad range would fail every later run)."""
+    if hours is None:
+        return
+    try:
+        low, high = parse_hour(hours[0]), parse_hour(hours[1])
+    except ValueError as error:
+        raise TelemetrySilverError("a backfill bound is not an ISO time") from error
+    if high <= low:
+        raise TelemetrySilverError("backfill end must be after its start")
+
+
 def widen(
     asked: tuple[str, str] | None, left: tuple[str | None, str | None] | None
 ) -> tuple[str, str] | None:
@@ -214,6 +227,7 @@ def run(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     require_run_label(run_label)
+    check_hours(backfill)
     started = now()
     with _locked(env, "run"):
         return _locked_run(
@@ -482,7 +496,8 @@ def check_statements(
                     f"{stream}: every Bronze event is in Silver or quarantine",
                     f"SELECT (SELECT count(DISTINCT {key}) FROM {bronze}"
                     " WHERE event_time IS NOT NULL AND event_day IN"
-                    f" (SELECT DISTINCT CAST(event_hour AS date) FROM ({hours}))"
+                    " (SELECT DISTINCT CAST(event_hour AT TIME ZONE 'UTC' AS date)"
+                    f" FROM ({hours}))"
                     f" AND date_trunc('hour', event_time) IN ({hours}))"
                     f" - (SELECT count(*) FROM {silver})"
                     f" - (SELECT count(*) FROM {_t(quarantine_ds)}"

@@ -76,6 +76,7 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 - The incremental read needs the last processed Bronze snapshot. When ODP-60 expires snapshots, it must keep each Bronze telemetry table's snapshot recorded by the last run (`lakehouse_state.telemetry_silver_runs`), or the next run must be a `--full-rebuild`.
 - A run recomputes every touched hour from all its Bronze rows: about 13 hours per hourly run when outage uploads arrive 12 h late, and every held hour from the first changed calibration onward after a devices drop with late calibrations.
 - No compaction or expiry of these tables (ODP-104, ODP-60).
+- The advisory lock does not wait: a second run or check while one holds it fails at once with a message naming the lock (a manual `make telemetry-silver` during a DAG run fails one of them; the DAG retries on the next Asset event).
 - With no recorded run and an open devices check, a run waits (exit 99, the DAG task shows skipped) until the check passes; it says so in its log line.
 - If a run is killed after some commits and a devices write then opens the Type 2 check, the retry keeps the last recorded devices snapshot: hours restated at the newer one sit beside aggregates at the older one until the check passes and a later run reads the change.
 - Dedup and the Silver-or-quarantine check work per hour, on the premise that copies of an event share `event_time` (the producer re-sends the same message).
@@ -90,7 +91,7 @@ make telemetry-silver ARGS="run --full-rebuild"
 make telemetry-silver ARGS="run --hours 2026-12-21T00:00:00+00:00..2026-12-21T06:00:00+00:00"
 make telemetry-silver ARGS=check                     # Trino checks of unchecked runs
 make telemetry-silver ARGS=status                    # last runs with their counts
-make telemetry-silver-check STEP=run|reference|kill|rebuild|calibration
+make telemetry-silver-check STEP=run|reference|kill|rebuild|drop|calibration
 ```
 
 ## Live check

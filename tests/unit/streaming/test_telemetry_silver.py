@@ -225,6 +225,27 @@ def test_a_killed_backfill_widens_the_next_one(tmp_path, monkeypatch) -> None:
     assert state.pending == {}
 
 
+@pytest.mark.parametrize(
+    "hours",
+    [
+        ("2026-12-20T01:30:00+00:00", "2026-12-20T05:00:00+00:00"),
+        ("2026-12-20T05:00:00+00:00", "2026-12-20T05:00:00+00:00"),
+        ("2026-12-20T01:00:00", "2026-12-20T05:00:00+00:00"),
+        ("yesterday", "2026-12-20T05:00:00+00:00"),
+    ],
+)
+def test_a_bad_backfill_range_is_refused_before_it_is_stored(
+    hours, tmp_path, monkeypatch
+) -> None:
+    state = FakeState([_recorded("r1")])
+    with pytest.raises(r.TelemetrySilverError):
+        _run(state, tmp_path, monkeypatch, run_label="b1", backfill=hours)
+    assert state.pending == {}
+    # The next plain run is not wedged by it.
+    status, _calls = _run(state, tmp_path, monkeypatch, run_label="r2")
+    assert status in (0, ts.SKIP_EXIT_CODE)
+
+
 def test_widen_keeps_the_hull() -> None:
     a = ("2026-12-20T01:00:00+00:00", "2026-12-20T05:00:00+00:00")
     assert ts.widen(None, None) is None
