@@ -8,6 +8,9 @@
 -- image (blank and timelapse included, images with people excluded). It is
 -- the occupancy denominator; summing it over weeks gives the effort of any
 -- longer period. days_landed counts the ops drops landed in the week.
+-- Each camera-day counts under the zone of the camera's Type 2 version at
+-- the end of that local day (ODP-175), so a camera-day is in one zone; one
+-- with no version, or an image without a device, counts under 'unknown'.
 with images as (
   select _event_day as event_day, device_id, is_blank
   from {{ source('silver', 'bioguardia_ops__camera_trap_images') }}
@@ -15,9 +18,19 @@ with images as (
     and not is_human
 ),
 
+camera_days as (
+  select
+    event_day,
+    device_id,
+    count(*) as image_count,
+    count_if(is_blank) as blank_image_count
+  from images
+  group by event_day, device_id
+),
+
 devices as (
-  select device_id, zone_id
-  from {{ source('silver', 'bioguardia_ops__devices') }}
+  select device_id, zone_id, valid_from, valid_to
+  from {{ source('silver_scd2', 'bioguardia_ops__devices_scd2') }}
 ),
 
 landed as (
@@ -30,14 +43,16 @@ landed as (
 effort as (
   select
     coalesce(d.zone_id, 'unknown') as zone_id,
-    {{ bioguardia_week('i.event_day') }} as week_start,
-    count(distinct cast(i.event_day as varchar) || '|' || i.device_id) as camera_days_active,
-    count(distinct i.device_id) as cameras_active,
-    count(*) as image_count,
-    count_if(i.is_blank) as blank_image_count
-  from images as i
+    {{ bioguardia_week('x.event_day') }} as week_start,
+    count(distinct cast(x.event_day as varchar) || '|' || x.device_id) as camera_days_active,
+    count(distinct x.device_id) as cameras_active,
+    sum(x.image_count) as image_count,
+    sum(x.blank_image_count) as blank_image_count
+  from camera_days as x
+  cross join {{ bioguardia_devices_scd2_ready() }} as ready
   left join devices as d
-    on d.device_id = i.device_id
+    on {{ bioguardia_device_as_of('d', 'x', 'event_day') }}
+  where ready.ok
   group by 1, 2
 )
 

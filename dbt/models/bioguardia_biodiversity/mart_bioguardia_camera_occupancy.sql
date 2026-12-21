@@ -11,8 +11,10 @@
 -- An image without a device (a flagged contract violation) is no camera-day,
 -- so it counts in effort's image counts but detects nothing here: every row
 -- has 1 <= camera_days_detected <= camera_days_active, never 0/0 (ODP-166).
+-- A camera-day takes the zone of the camera's Type 2 version at the end of
+-- that local day (ODP-175), the same zone effort gives it.
 with images as (
-  select i._event_day as event_day, i.device_id, camera_detection.species_id
+  select distinct i._event_day as event_day, i.device_id, camera_detection.species_id
   from {{ source('silver', 'bioguardia_ops__camera_trap_images') }} as i
   cross join {{ bioguardia_camera_detections('i.detections') }}
   where {{ gold_day_predicate('i._event_day') }}
@@ -23,19 +25,21 @@ with images as (
 ),
 
 devices as (
-  select device_id, zone_id
-  from {{ source('silver', 'bioguardia_ops__devices') }}
+  select device_id, zone_id, valid_from, valid_to
+  from {{ source('silver_scd2', 'bioguardia_ops__devices_scd2') }}
 ),
 
 detected as (
   select
     coalesce(d.zone_id, 'unknown') as zone_id,
-    {{ bioguardia_week('i.event_day') }} as week_start,
-    i.species_id,
-    count(distinct cast(i.event_day as varchar) || '|' || i.device_id) as camera_days_detected
-  from images as i
+    {{ bioguardia_week('x.event_day') }} as week_start,
+    x.species_id,
+    count(distinct cast(x.event_day as varchar) || '|' || x.device_id) as camera_days_detected
+  from images as x
+  cross join {{ bioguardia_devices_scd2_ready() }} as ready
   left join devices as d
-    on d.device_id = i.device_id
+    on {{ bioguardia_device_as_of('d', 'x', 'event_day') }}
+  where ready.ok
   group by 1, 2, 3
 ),
 
