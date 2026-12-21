@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild telemetry-bronze-up telemetry-bronze-stop telemetry-bronze telemetry-bronze-drill runtime-build up airflow-up down ps logs clean
+.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild telemetry-bronze-up telemetry-bronze-stop telemetry-bronze telemetry-bronze-drill telemetry-silver telemetry-silver-check runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -339,6 +339,21 @@ telemetry-bronze: trino-auth ## One telemetry_bronze mode; ARGS="status", "check
 
 telemetry-bronze-drill: ## ODP-98 drills: STEP=measure|restart|crash|airflow-down|edge|all
 	bash scripts/odp_98_telemetry_drill.sh $(or $(STEP),all)
+
+# ODP-99: telemetry Silver and hourly aggregates (docs/architecture/telemetry-silver.md).
+# ARGS="run", "run --full-rebuild", "run --hours FROM..TO", "check" or "status".
+telemetry-silver: trino-auth ## One telemetry_silver mode; ARGS="run", "check" or "status"
+	@test -n "$(ARGS)" || (echo "ARGS is required, for example ARGS=run" >&2; exit 2)
+	@set -e; \
+	set -a; \
+	[ -f .env.example ] && . ./.env.example; \
+	[ -f .env ] && . ./.env; \
+	set +a; \
+	$(ensure_spark_ivy); \
+	$(COMPOSE) --profile lakehouse run --rm -T spark python -m open_data_platform.streaming.telemetry_silver $(ARGS)
+
+telemetry-silver-check: ## ODP-99 live check: STEP=smoke|rounds|rebuild|reference|all
+	bash scripts/odp_99_telemetry_silver_check.sh $(or $(STEP),all)
 
 kafka-spark-probe-drill: ## P11-04: run, rewind, kill mid-batch, drain, check, drop (RUN_SECONDS, default 120)
 	bash scripts/p11_04_kafka_probe_drill.sh $(or $(RUN_SECONDS),120)

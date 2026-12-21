@@ -1,0 +1,534 @@
+"""Telemetry Silver and hourly aggregates (ODP-99): run, check, status.
+
+``python -m open_data_platform.streaming.telemetry_silver <mode>``; the
+``telemetry_silver_hourly`` DAG runs ``run`` then ``check`` on each
+``bronze_bioguardia_telemetry`` Asset event, and ``make telemetry-silver
+ARGS=…`` runs any mode.
+
+- ``run``: under a PostgreSQL advisory lock (one run at a time, DAG or
+  ``make``), read the current snapshot of the two Bronze tables and of the
+  devices Type 2 table from the catalog, without Spark, and decide with
+  :func:`telemetry_silver_rules.decide`. With nothing new it exits
+  :data:`SKIP_EXIT_CODE` and starts no Spark. Otherwise it writes the plan,
+  runs the Spark job (``run_spark_kafka.sh telemetry_silver.py``) and, on
+  success, records the run in ``lakehouse_state.telemetry_silver_runs``
+  with its check ``open``. A failed job records nothing, so the next run
+  starts from the same snapshots and recomputes a superset of hours.
+- ``check``: Trino counts that must be 0 over the hours recorded for every
+  run whose check is not ``passed``; each run then turns ``passed`` or
+  ``failed``. Nothing to check exits :data:`SKIP_EXIT_CODE`.
+- ``status``: the last runs with their counts.
+
+Output is counts, snapshot ids, hours and run labels only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+
+from open_data_platform.lakehouse.promotion_registry import SCHEMA, state_transaction
+from open_data_platform.streaming.telemetry_silver_rules import (
+    AHEAD_LIMIT,
+    AUDIT_NAMESPACE,
+    BEHIND_LIMIT,
+    BRONZE_NAMESPACE,
+    DEVICES_CHECK,
+    DEVICES_SOURCE,
+    DEVICES_TABLE,
+    RUN,
+    SILVER_NAMESPACE,
+    SKIP,
+    SOURCE_ID,
+    STREAMS,
+    JobPlan,
+    LastRun,
+    Snapshots,
+    TelemetrySilverError,
+    bronze_table,
+    changed_hours_table,
+    decide,
+    qualified,
+    require_run_label,
+    stream_tables,
+)
+
+SKIP_EXIT_CODE = 99
+TRINO_CATALOG = "iceberg"
+LOCK_KEY = 990_099  # pg advisory lock: one telemetry Silver run at a time
+CHECK_OPEN = "open"
+CHECK_PASSED = "passed"
+CHECK_FAILED = "failed"
+
+DDL = (
+    f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}",
+    f"""CREATE TABLE IF NOT EXISTS {SCHEMA}.telemetry_silver_runs (
+        run_label text PRIMARY KEY,
+        started_at timestamptz NOT NULL,
+        finished_at timestamptz NOT NULL,
+        readings_snapshot_id bigint,
+        health_snapshot_id bigint,
+        devices_snapshot_id bigint,
+        full_rebuild boolean NOT NULL,
+        watermark timestamptz,
+        result jsonb NOT NULL,
+        check_status text NOT NULL
+            CHECK (check_status IN ('open', 'passed', 'failed')),
+        checked_at timestamptz
+    )""",
+)
+
+ProcessRunner = Callable[[Sequence[str], Mapping[str, str]], int]
+
+
+def _say(message: str) -> None:
+    print(f"telemetry_silver: {message}", flush=True)
+
+
+def _run_process(command: Sequence[str], env: Mapping[str, str]) -> int:
+    import subprocess
+
+    return subprocess.run(list(command), env=dict(env), check=False).returncode
+
+
+# -- state ------------------------------------------------------------------------
+
+
+def last_run(conn) -> LastRun | None:
+    row = conn.execute(
+        f"SELECT run_label, readings_snapshot_id, health_snapshot_id,"
+        f" devices_snapshot_id, watermark FROM {SCHEMA}.telemetry_silver_runs"
+        " ORDER BY finished_at DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None
+    return LastRun(row[0], Snapshots(row[1], row[2], row[3]), row[4])
+
+
+def _snapshot(metadata: Mapping[str, object] | None) -> int | None:
+    if not metadata:
+        return None
+    value = metadata.get("current-snapshot-id")
+    if isinstance(value, int) and value >= 0:
+        return value
+    return None
+
+
+def current_snapshots(
+    metadata_of: Callable[[str, str], Mapping[str, object] | None],
+) -> Snapshots:
+    """The tables' current snapshot ids from the catalog, without Spark."""
+    devices_ns, devices_table = DEVICES_TABLE.split(".")
+    return Snapshots(
+        readings=_snapshot(metadata_of(BRONZE_NAMESPACE, f"{SOURCE_ID}__readings")),
+        health=_snapshot(metadata_of(BRONZE_NAMESPACE, f"{SOURCE_ID}__health")),
+        devices=_snapshot(metadata_of(devices_ns, devices_table)),
+    )
+
+
+def build_plan(
+    run_label: str,
+    bucket: str,
+    last: LastRun | None,
+    current: Snapshots,
+    devices: int | None,
+    *,
+    full_rebuild: bool,
+    backfill: tuple[str, str] | None,
+) -> JobPlan:
+    """The Spark job's plan: from the last run's snapshots to the current."""
+    fresh = full_rebuild or last is None
+    start = {
+        "readings": None if fresh else last.snapshots.readings,
+        "health": None if fresh else last.snapshots.health,
+        "devices": None if last is None else last.snapshots.devices,
+    }
+    end = {"readings": current.readings, "health": current.health, "devices": devices}
+    watermark = None if fresh or last.watermark is None else last.watermark.isoformat()
+    return JobPlan(
+        run_label=run_label,
+        bucket=bucket,
+        readings_table=bronze_table("readings"),
+        health_table=bronze_table("health"),
+        devices_table=DEVICES_TABLE,
+        silver_namespace=SILVER_NAMESPACE,
+        audit_namespace=AUDIT_NAMESPACE,
+        start=start,
+        end=end,
+        full_rebuild=full_rebuild,
+        backfill_from=None if backfill is None else backfill[0],
+        backfill_to=None if backfill is None else backfill[1],
+        watermark=watermark,
+    )
+
+
+def run(
+    env: Mapping[str, str],
+    *,
+    run_label: str,
+    work_root: Path,
+    full_rebuild: bool = False,
+    backfill: tuple[str, str] | None = None,
+    run_command: ProcessRunner = _run_process,
+    metadata_of: Callable[[str, str], Mapping[str, object] | None] | None = None,
+    devices_check_open: Callable[[], bool] | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> int:
+    require_run_label(run_label)
+    started = now()
+    with state_transaction(env, "telemetry silver") as conn:
+        for statement in DDL:
+            conn.execute(statement)
+    # The advisory lock lives as long as this session: through the Spark job.
+    with state_transaction(env, "telemetry silver lock") as lock:
+        held = lock.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()
+        if not held or not held[0]:
+            raise TelemetrySilverError("another telemetry Silver run holds the lock")
+        try:
+            return _locked_run(
+                env,
+                run_label=run_label,
+                work_root=work_root,
+                full_rebuild=full_rebuild,
+                backfill=backfill,
+                run_command=run_command,
+                metadata_of=metadata_of or _catalog_metadata(env),
+                devices_check_open=devices_check_open or _devices_check(env),
+                started=started,
+                now=now,
+            )
+        finally:
+            lock.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+
+
+def _locked_run(
+    env: Mapping[str, str],
+    *,
+    run_label: str,
+    work_root: Path,
+    full_rebuild: bool,
+    backfill: tuple[str, str] | None,
+    run_command: ProcessRunner,
+    metadata_of: Callable[[str, str], Mapping[str, object] | None],
+    devices_check_open: Callable[[], bool],
+    started: datetime,
+    now: Callable[[], datetime],
+) -> int:
+    with state_transaction(env, "telemetry silver") as conn:
+        known = conn.execute(
+            f"SELECT 1 FROM {SCHEMA}.telemetry_silver_runs WHERE run_label = %s",
+            (run_label,),
+        ).fetchone()
+        last = last_run(conn)
+    if known is not None:
+        raise TelemetrySilverError(f"run label {run_label} is already recorded")
+    current = current_snapshots(metadata_of)
+    decision = decide(
+        last,
+        current,
+        devices_check_open=devices_check_open(),
+        full_rebuild=full_rebuild,
+        backfill=backfill is not None,
+    )
+    _say(
+        f"{decision.action}: {decision.reason}; bronze readings {current.readings},"
+        f" health {current.health}; devices {decision.devices}"
+        f" (current {current.devices}); last run"
+        f" {'none' if last is None else last.run_label}"
+    )
+    if decision.action != RUN:
+        return SKIP_EXIT_CODE
+    plan = build_plan(
+        run_label,
+        env.get("ODP_WAREHOUSE_BUCKET", ""),
+        last,
+        current,
+        decision.devices,
+        full_rebuild=full_rebuild,
+        backfill=backfill,
+    )
+    work = work_root / f"telemetry-silver-{run_label.replace(':', '_')}"
+    work.mkdir(parents=True, exist_ok=True)
+    plan_path, result_path = work / "plan.json", work / "result.json"
+    plan_path.write_text(plan.to_json() + "\n", encoding="utf-8")
+    result_path.unlink(missing_ok=True)
+    spark_dir = env.get("ODP_SPARK_DIR", "/opt/odp/spark")
+    status = run_command(
+        [
+            "bash",
+            f"{spark_dir}/run_spark_kafka.sh",
+            "telemetry_silver.py",
+            "--plan",
+            str(plan_path),
+            "--result",
+            str(result_path),
+        ],
+        env,
+    )
+    if status != 0:
+        raise TelemetrySilverError(f"Spark job exited with status {status}")
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    watermark = result.get("watermark")
+    with state_transaction(env, "telemetry silver") as conn:
+        conn.execute(
+            f"INSERT INTO {SCHEMA}.telemetry_silver_runs (run_label, started_at,"
+            " finished_at, readings_snapshot_id, health_snapshot_id,"
+            " devices_snapshot_id, full_rebuild, watermark, result, check_status)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                run_label,
+                started,
+                now(),
+                current.readings,
+                current.health,
+                decision.devices,
+                full_rebuild,
+                None if watermark is None else datetime.fromisoformat(watermark),
+                json.dumps(result, sort_keys=True),
+                CHECK_OPEN,
+            ),
+        )
+    _say(f"recorded run {run_label}; check open")
+    return 0
+
+
+def _catalog_metadata(env: Mapping[str, str]):
+    from open_data_platform.lakehouse.iceberg_catalog import table_metadata
+    from open_data_platform.object_storage import client_from_env
+
+    client = client_from_env(env)
+
+    def read(namespace: str, table: str):
+        return table_metadata(client, env, namespace, table)
+
+    return read
+
+
+def _devices_check(env: Mapping[str, str]) -> Callable[[], bool]:
+    def is_open() -> bool:
+        from open_data_platform.lakehouse.promotion_registry import (
+            SILVER,
+            PostgresPromotionRegistry,
+        )
+
+        checks = PostgresPromotionRegistry(env).open_checks(SILVER)
+        return (DEVICES_SOURCE, DEVICES_CHECK) in checks
+
+    return is_open
+
+
+# -- checks ---------------------------------------------------------------------
+
+
+def _t(dataset: str) -> str:
+    return f"{TRINO_CATALOG}.{qualified(dataset)}"
+
+
+def _labels(run_labels: Sequence[str]) -> str:
+    if not run_labels:
+        raise TelemetrySilverError("no run to check")
+    return ", ".join(f"'{require_run_label(label)}'" for label in run_labels)
+
+
+def _both_ways(left: str, right: str) -> str:
+    return (
+        f"SELECT (SELECT count(*) FROM ({left} EXCEPT {right}))"
+        f" + (SELECT count(*) FROM ({right} EXCEPT {left}))"
+    )
+
+
+def check_statements(run_labels: Sequence[str]) -> list[tuple[str, str]]:
+    """``(name, statement)`` pairs; each statement's value must be 0.
+
+    They read only the hours that the runs recorded in the changed-hours
+    audit. Names and run labels only; no row value.
+    """
+    labels = _labels(run_labels)
+    audit = f"{TRINO_CATALOG}.{changed_hours_table()}"
+    ahead = int(AHEAD_LIMIT.total_seconds())
+    behind = int(BEHIND_LIMIT.total_seconds())
+    out: list[tuple[str, str]] = []
+    for stream in STREAMS:
+        quarantine_ds, silver_ds = stream_tables(stream)[:2]
+        hours = (
+            f"SELECT DISTINCT event_hour FROM {audit} WHERE dataset = '{stream}'"
+            f" AND run_label IN ({labels})"
+        )
+        silver = f"{_t(silver_ds)} WHERE event_hour IN ({hours})"
+        out += [
+            (
+                f"{stream}: one row per event_id",
+                f"SELECT count(*) FROM (SELECT event_id FROM {silver}"
+                " GROUP BY event_id HAVING count(*) > 1)",
+            ),
+            (
+                f"{stream}: hour, keys and clock window",
+                f"SELECT count(*) FROM {silver} AND (event_id IS NULL"
+                " OR device_id IS NULL OR gateway_time IS NULL"
+                " OR event_hour <> date_trunc('hour', event_time)"
+                f" OR to_unixtime(event_time) > to_unixtime(gateway_time) + {ahead}"
+                f" OR to_unixtime(event_time) < to_unixtime(gateway_time) - {behind})",
+            ),
+            (
+                f"{stream}: no event both in Silver and quarantined",
+                f"SELECT count(*) FROM {_t(silver_ds)} s JOIN {_t(quarantine_ds)} q"
+                " ON q.event_id = s.event_id AND q.event_hour = s.event_hour"
+                f" WHERE s.event_hour IN ({hours})",
+            ),
+        ]
+    readings_hours = (
+        f"SELECT DISTINCT event_hour FROM {audit} WHERE dataset = 'readings'"
+        f" AND run_label IN ({labels})"
+    )
+    where = f"WHERE event_hour IN ({readings_hours})"
+    device_hour, zone_hour = _t("readings_device_hour"), _t("readings_zone_hour")
+    out += [
+        (
+            "readings: device-hour counts equal Silver",
+            _both_ways(
+                f"SELECT event_hour, device_id, count(*) FROM {_t('readings')} {where}"
+                " GROUP BY event_hour, device_id",
+                f"SELECT event_hour, device_id, max(reading_count) FROM {device_hour}"
+                f" {where} GROUP BY event_hour, device_id",
+            ),
+        ),
+        (
+            "readings: zone-hour sums equal device-hour sums",
+            _both_ways(
+                "SELECT event_hour, device_type, metric, count(*), sum(reading_count),"
+                f" sum(value_count), sum(value_sum) FROM {device_hour} {where}"
+                " GROUP BY event_hour, device_type, metric",
+                "SELECT event_hour, device_type, metric, sum(device_count),"
+                " sum(reading_count), sum(value_count), sum(value_sum)"
+                f" FROM {zone_hour} {where} GROUP BY event_hour, device_type, metric",
+            ),
+        ),
+    ]
+    return out
+
+
+def check(
+    env: Mapping[str, str],
+    *,
+    scalar: Callable[[str, Mapping[str, str]], str] | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> int:
+    if scalar is None:
+        from open_data_platform.lakehouse.medallion_build import trino_scalar
+
+        scalar = trino_scalar
+    with state_transaction(env, "telemetry silver") as conn:
+        for statement in DDL:
+            conn.execute(statement)
+        rows = conn.execute(
+            f"SELECT run_label FROM {SCHEMA}.telemetry_silver_runs"
+            " WHERE check_status <> %s ORDER BY finished_at",
+            (CHECK_PASSED,),
+        ).fetchall()
+    labels = [r[0] for r in rows]
+    if not labels:
+        _say("check: no run to check")
+        return SKIP_EXIT_CODE
+    failed = []
+    for name, statement in check_statements(labels):
+        value = scalar(statement, env)
+        if value.strip() != "0":
+            failed.append(name)
+            _say(f"check FAILED {name}: {value.strip()}")
+    status = CHECK_FAILED if failed else CHECK_PASSED
+    with state_transaction(env, "telemetry silver") as conn:
+        conn.execute(
+            f"UPDATE {SCHEMA}.telemetry_silver_runs SET check_status = %s,"
+            " checked_at = %s WHERE run_label = ANY(%s)",
+            (status, now(), labels),
+        )
+    _say(f"check {status}: {len(labels)} runs, {len(check_statements(labels))} checks")
+    return 1 if failed else 0
+
+
+def status(env: Mapping[str, str], limit: int = 10) -> int:
+    with state_transaction(env, "telemetry silver") as conn:
+        for statement in DDL:
+            conn.execute(statement)
+        rows = conn.execute(
+            f"SELECT run_label, finished_at, readings_snapshot_id,"
+            f" health_snapshot_id, devices_snapshot_id, watermark, check_status,"
+            f" result FROM {SCHEMA}.telemetry_silver_runs"
+            " ORDER BY finished_at DESC LIMIT %s",
+            (limit,),
+        ).fetchall()
+    for row in rows:
+        result = row[7] if isinstance(row[7], dict) else json.loads(row[7])
+        streams = result.get("streams", {})
+        parts = []
+        for stream, stats in streams.items():
+            parts.append(
+                f"{stream} new {stats.get('new_rows')} hours"
+                f" {stats.get('hours_written')} rows {stats.get('rows_written')}"
+                f" quarantined {stats.get('quarantined')}"
+            )
+        _say(
+            f"{row[0]} at {row[1]:%Y-%m-%dT%H:%M}Z: snapshots {row[2]}/{row[3]}/"
+            f"{row[4]}, watermark {row[5]}, check {row[6]}; " + "; ".join(parts)
+        )
+    return 0
+
+
+def _default_label() -> str:
+    return "manual__" + datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="telemetry_silver")
+    modes = parser.add_subparsers(dest="mode", required=True)
+    run_mode = modes.add_parser("run")
+    run_mode.add_argument("--run-label", default=None)
+    run_mode.add_argument(
+        "--work-root",
+        type=Path,
+        default=Path(os.environ.get("ODP_WORK_ROOT", "/opt/odp/work")),
+    )
+    run_mode.add_argument("--full-rebuild", action="store_true")
+    run_mode.add_argument(
+        "--hours", default=None, help="backfill FROM..TO, ISO hours with an offset"
+    )
+    modes.add_parser("check")
+    status_mode = modes.add_parser("status")
+    status_mode.add_argument("--limit", type=int, default=10)
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    env = os.environ
+    try:
+        if args.mode == "run":
+            backfill = None
+            if args.hours:
+                low, sep, high = args.hours.partition("..")
+                if not sep:
+                    raise TelemetrySilverError("--hours takes FROM..TO")
+                backfill = (low, high)
+            return run(
+                env,
+                run_label=args.run_label or _default_label(),
+                work_root=args.work_root,
+                full_rebuild=args.full_rebuild,
+                backfill=backfill,
+            )
+        if args.mode == "check":
+            return check(env)
+        return status(env, args.limit)
+    except RuntimeError as exc:
+        # TelemetrySilverError, RegistryError and the Trino client's
+        # MedallionBuildError: their messages name the cause, never a value.
+        _say(f"FAIL {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
+
+__all__ = ["SKIP", "main"]
