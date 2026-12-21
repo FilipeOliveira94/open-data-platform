@@ -232,6 +232,7 @@ def test_a_killed_backfill_widens_the_next_one(tmp_path, monkeypatch) -> None:
         ("2026-12-20T05:00:00+00:00", "2026-12-20T05:00:00+00:00"),
         ("2026-12-20T01:00:00", "2026-12-20T05:00:00+00:00"),
         ("yesterday", "2026-12-20T05:00:00+00:00"),
+        ("0001-01-01T00:00:00+01:00", "2026-12-20T05:00:00+00:00"),
     ],
 )
 def test_a_bad_backfill_range_is_refused_before_it_is_stored(

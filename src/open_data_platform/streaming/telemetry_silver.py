@@ -138,7 +138,7 @@ def check_hours(hours: tuple[str, str] | None) -> None:
         return
     try:
         low, high = parse_hour(hours[0]), parse_hour(hours[1])
-    except ValueError as error:
+    except (ValueError, OverflowError) as error:
         raise TelemetrySilverError("a backfill bound is not an ISO time") from error
     if high <= low:
         raise TelemetrySilverError("backfill end must be after its start")
