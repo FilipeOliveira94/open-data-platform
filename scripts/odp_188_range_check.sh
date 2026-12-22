@@ -6,7 +6,7 @@
 #   git restore --source origin/main -- config dbt src   # the code before
 #   scripts/odp_188_range_check.sh before
 #   git restore --source HEAD -- config dbt src          # the changed code
-#   scripts/odp_188_range_check.sh after|noop
+#   scripts/odp_188_range_check.sh after|noop|superseded
 #
 # before  Lands 2026-10-01 (v1, then v2), 11-18 and 12-04, builds through Gold,
 #         and saves every BioGuardia Gold table to iceberg.odp188_check.
@@ -15,6 +15,8 @@
 #         findings and every mart against the saved tables.
 # noop    Lands 12-04 again (every sidecar keeps its ETag), then a refresh with
 #         nothing new: no Iceberg table gets a new version.
+#
+# superseded  Lands 10-01 v1 again: its findings are staged and Gold ignores them.
 #
 # Output is names, counts and durations, never keys or row values.
 #
@@ -149,11 +151,18 @@ noop() {
     cmp -s "${OUT}/noop-before.txt" "${OUT}/noop-after.txt"
 }
 
+superseded() {
+  land superseded bioguardia_ops "${DATES[0]}" --export-version 1
+  step superseded stage-quarantine
+  step superseded dbt-build
+  planted superseded
+}
+
 SCENARIO="${1:-}"
 case "${SCENARIO}" in
   before) CODE=origin/main ;;
-  after|noop) CODE=HEAD ;;
-  *) echo "usage: $0 before|after|noop" >&2; exit 2 ;;
+  after|noop|superseded) CODE=HEAD ;;
+  *) echo "usage: $0 before|after|noop|superseded" >&2; exit 2 ;;
 esac
 log "== ${SCENARIO} with the pipeline code of ${CODE} ($(git rev-parse --short "${CODE}"))"
 check "${SCENARIO}: config, dbt and src are those of ${CODE}" git diff --quiet "${CODE}" -- config dbt src

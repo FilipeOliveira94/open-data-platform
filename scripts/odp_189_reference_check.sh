@@ -9,7 +9,7 @@
 #   git restore --source origin/main -- config dbt src   # the code before
 #   scripts/odp_189_reference_check.sh before
 #   git restore --source HEAD -- config dbt src          # the changed code
-#   scripts/odp_189_reference_check.sh after|noop
+#   scripts/odp_189_reference_check.sh after|noop|superseded
 set -u
 export CHECK_ISSUE=189 CHECK_DATES="2026-10-01 2026-10-02"
 export CHECK_COMPARE=scripts/odp_189_planted_compare.py

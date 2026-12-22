@@ -11,7 +11,11 @@ after   Bronze and staging have out_of_range on exactly the planted rows of the
         executions in force, Silver flags exactly the planted rows it holds,
         and Gold has one contract violation for each of those whose table a
         findings model covers. The findings models of before and after differ
-        only by those rows, both ways.
+        only by those rows, both ways. A change-table row that a later drop
+        delivered again is not planted in Silver any more; its finding stays.
+superseded
+        After the replaced version 1 landed again too: the same, and staging
+        also has one finding for each planted row of that version.
 Exit 1 when one fails. scripts/odp_189_planted_compare.py replaces the
 constants to compare another planted defect with its finding.
 """
@@ -116,6 +120,24 @@ def held(planted: set[Row]) -> int:
     return count
 
 
+def replaced_later(rows: set[Row], executions: list[str]) -> set[Row]:
+    """The change-table rows that a newer Bronze row in force replaces."""
+    replaced: set[Row] = set()
+    for table in {row[1] for row in rows if TABLES[row[1]].change_type == "change"}:
+        newest: dict[str, tuple[float, str]] = {}
+        for execution, key, updated in trino(
+            "SELECT regexp_extract(raw_object_key, '/execution_id=([^/]+)/', 1),"
+            f" {key_sql(table)},"
+            " coalesce(to_unixtime(try(from_iso8601_timestamp(updated_at))), -1)"
+            f" FROM iceberg.bronze.bioguardia_ops__{table}"
+        ):
+            if execution in executions:
+                rank = (float(updated), execution)
+                newest[key] = max(newest.get(key, rank), rank)
+        replaced |= {r for r in rows if r[1] == table and newest[r[2]][1] != r[0]}
+    return replaced
+
+
 def source_key(business_key: str) -> str:
     """A staged JSON key as the planted list writes it."""
     return "/".join(str(v) for v in json.loads(business_key).values())
@@ -175,17 +197,21 @@ def main(phase: str) -> int:
     latest = f"{IN_FORCE[-1][0]}-v{IN_FORCE[-1][1]}"
     executions = [f"{day}-v{version}" for day, version in IN_FORCE]
     landed = {(e, *row) for e in executions for row in planted[e]}
-    # A snapshot table holds its latest drop only.
-    in_silver = {
+    # A snapshot table holds its latest drop only, and reports only that one.
+    reported = {
         row
         for row in landed
         if TABLES[row[1]].change_type != "snapshot" or row[0] == latest
     }
-    in_gold = {row for row in in_silver if row[1] not in NOT_IN_GOLD}
+    # A change table reports every date, and holds the newest row of a key.
+    newer = replaced_later(reported, executions)
+    in_silver = reported - newer
+    in_gold = {row for row in reported if row[1] not in NOT_IN_GOLD}
     print(f"planted per execution: { {e: len(rows) for e, rows in planted.items()} }")
     print(f"in force: {len(landed)}, in Silver: {len(in_silver)}, Gold: {len(in_gold)}")
-    replaced = Counter(row[1] for row in landed - in_silver)
-    print(f"in replaced snapshots: {dict(sorted(replaced.items()))}")
+    for what, rows in (("snapshots", landed - reported), ("change rows", newer)):
+        tables = Counter(row[1] for row in rows)
+        print(f"in replaced {what}: {dict(sorted(tables.items()))}")
     print(f"planted tables and fields: {len({(t, c) for _, t, _, c in landed})}")
     check("something was planted", len(in_gold) > 0)
 
@@ -195,16 +221,21 @@ def main(phase: str) -> int:
     staged = Counter(row for _, row in findings)
     if phase == "before":
         by_key = {(t, k, c) for _, t, k, c in in_silver}
-        check(f"planted rows in Silver: {held(by_key)}", held(by_key) == len(in_silver))
+        count = held(by_key)
+        check(f"planted rows in Silver: {count}", count == len(in_silver))
         check(f"{REASON} in Silver: {len(silver)}", not silver)
         check(f"{REASON} in staging: {staged.total()}", not staged)
         return failures
 
     bronze = layer_rows("bronze")
     check(f"Bronze rows: {len(bronze)}", set(bronze) == {row[:3] for row in landed})
+    expected = set(landed)
+    if phase == "superseded":
+        expected = {(e, *row) for e, rows in planted.items() for row in rows}
+        check("a replaced version has planted rows", len(expected) > len(landed))
     check(
         f"staged findings: {staged.total()} on {len(staged)} rows",
-        staged == Counter(landed),
+        staged == Counter(expected),
     )
     check(f"Silver rows: {len(silver)}", set(silver) == {row[:3] for row in in_silver})
     check("each is quarantined", set(silver.values()) == {"true"})
