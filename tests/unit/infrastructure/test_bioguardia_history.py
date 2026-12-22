@@ -25,6 +25,8 @@ from fake_s3 import FakeS3  # noqa: E402
 
 NOW = datetime(2026, 12, 23, tzinfo=UTC)
 END = date(2026, 12, 20)
+# An end that is not the earliest one, so a step that ignores state.json fails.
+LATER = date(2027, 1, 3)
 LANDING = "odp-landing"
 RAW = "odp-raw"
 
@@ -139,10 +141,12 @@ def test_a_resumed_load_keeps_its_end(history, tmp_path) -> None:
 
 
 def test_load_uses_the_fixed_end_throughout(history, tmp_path, monkeypatch) -> None:
-    """A load resumed two weeks later generates and builds the first range."""
+    """A resumed load generates and builds the saved range, whatever the clock."""
     state = history.State(tmp_path)
-    state.data = {"chunks": []}
-    state.fix_end(NOW)
+    state.data = {"chunks": [], "end": LATER.isoformat()}
+    monkeypatch.setattr(
+        history, "last_released_sunday", lambda now: pytest.fail("recomputed")
+    )
     env = {
         "ODP_HISTORY_ROOT": str(tmp_path),
         **{f"ODP_{n}_BUCKET": n for n in ("LANDING", "EVALUATION", "RAW", "WAREHOUSE")},
@@ -157,17 +161,32 @@ def test_load_uses_the_fixed_end_throughout(history, tmp_path, monkeypatch) -> N
     monkeypatch.setattr(
         "open_data_platform.object_storage.ensure_bucket", lambda *a: None
     )
-    monkeypatch.setattr(item, "client", FakeS3)
+    s3 = FakeS3()
+    _put_manifest(s3, LATER)  # inside the saved range, so not refused
+    monkeypatch.setattr(item, "client", lambda: s3)
     monkeypatch.setattr(item, "warm_ivy", lambda: None)
     monkeypatch.setattr(item, "run", lambda n, c: commands.append(list(c)) or 0.0)
     monkeypatch.setattr(item, "medallion", lambda s, label: builds.append((s, label)))
     history.load(item)
     generate = next(c for c in commands if "generate" in c)
-    assert generate[-1] == "2026-12-20"
-    assert landed[-1] == END
-    assert len(landed) == 7
-    assert builds[-1] == ("dbt-build", "bioguardia-history-20261220")
+    assert generate[-1] == "2027-01-03"
+    assert landed[-1] == LATER
+    assert len(landed) == 9
+    assert builds[-1] == ("dbt-build", "bioguardia-history-20270103")
     assert history.State(tmp_path).sealed
+
+
+def test_status_shows_the_saved_range_and_its_gaps(history, tmp_path, capsys) -> None:
+    item = history.History({"ODP_HISTORY_ROOT": str(tmp_path)}, history.State(tmp_path))
+    history.status(item)
+    assert "before it fixed the end date" in capsys.readouterr().out
+    item.state.data = {"chunks": ["one"], "end": LATER.isoformat()}
+    history.status(item)
+    out = capsys.readouterr().out
+    assert "range 2026-11-01 to 2027-01-03" in out
+    assert "chunks loaded: 1 of 9" in out
+    assert "gap: bioguardia_ops 2026-12-22 (truncated planting_lots)" in out
+    assert "2027-01-09" not in out
 
 
 # --- Another seed or scale is refused --------------------------------------------
@@ -371,7 +390,7 @@ class Trino:
     def __init__(self, history) -> None:
         self.answers = {
             history.ACTIVITY: "38,5",
-            history.R1_EXECUTIONS: ",".join(history.planned_executions(END)),
+            history.R1_EXECUTIONS: ",".join(history.planned_executions(LATER)),
             history.R1_CONTROL: "900,0",
             history.R1_LINEAGE: "800,0",
         }
@@ -395,13 +414,16 @@ class Trino:
 def loaded(history, tmp_path, monkeypatch):
     """A history whose stack answers every check well."""
     s3 = FakeS3()
-    _put_run_json(s3, history.run_label(END))
+    _put_run_json(s3, history.run_label(LATER))
     trino = Trino(history)
     monkeypatch.setattr(history, "trino_as", lambda env, user: trino)
-    monkeypatch.setattr(history, "check_manifests", lambda *a: 101)
-    monkeypatch.setattr(history, "missing_drops", lambda *a: [])
+    manifests, missing = {LATER: 129}, {LATER: []}
+    monkeypatch.setattr(history, "check_manifests", lambda c, b, end: manifests[end])
+    monkeypatch.setattr(history, "missing_drops", lambda c, b, end: missing[end])
     monkeypatch.setattr(history, "gold_models", lambda: ["bioguardia_shared.a"])
-    history.State(tmp_path).fix_end(NOW)
+    saved = history.State(tmp_path)
+    saved.data["end"] = LATER.isoformat()
+    saved.save()
     item = history.History(
         {
             "ODP_HISTORY_ROOT": str(tmp_path),
@@ -431,7 +453,7 @@ def _put_run_json(s3: FakeS3, label: str) -> None:
 def test_verify_records_the_published_build(history, loaded) -> None:
     history.verify(loaded.history)
     result = loaded.history.state.data["result"]
-    assert result["run_label"] == "bioguardia-history-20261220"
+    assert result["run_label"] == "bioguardia-history-20270103"
     assert (result["reserves_with_activity"], result["states_with_activity"]) == (38, 5)
 
 
@@ -460,7 +482,7 @@ def test_verify_fails_on_each_broken_fact(history, loaded, monkeypatch) -> None:
     trino.readable = "bioguardia_shared.a"
     _put_run_json(loaded.s3, "make-20261224T000000Z")
     fails("published build")
-    _put_run_json(loaded.s3, history.run_label(END))
+    _put_run_json(loaded.s3, history.run_label(LATER))
     # A telemetry model with no Silver input: dbt-build skips it silently.
     models = ["bioguardia_shared.a", "bioguardia_telemetry.b"]
     with monkeypatch.context() as patch:

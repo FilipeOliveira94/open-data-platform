@@ -88,7 +88,10 @@ The last chunk's `dbt-build` is the published build. Nothing builds after it; `v
 
 The load waits for ODP-158, ODP-142 and ODP-102 (Filipe, 2026-12-22), so that the published manifest holds the telemetry models too. `dbt-build` selects only the models downstream of a pending Silver table, so a telemetry model whose Silver input never ran would be skipped without an error. `verify` compares the checkout's `bioguardia_*` models with the tables in Gold and fails, naming the ones that were not built. Run it from the commit that loaded the history: a later checkout may hold newer models.
 
-Open, for Filipe to decide before the load: whether the telemetry marts hold data for this range. The producer emits live events and replays at most its 12-hour device buffer, so it cannot generate November.
+Two things must be settled before the load, once ODP-142 and ODP-102 have merged:
+
+- Whether the telemetry marts hold data for this range (Filipe decides). The producer emits live events and replays at most its 12-hour device buffer, so it cannot generate November.
+- How the telemetry models get built. The load has no telemetry Silver step yet, so a model that reads only telemetry Silver would stay unbuilt and `verify` would fail after the whole load. The loader does not check that the three issues have merged.
 
 | Pipeline question | Answer |
 | --- | --- |

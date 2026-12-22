@@ -767,8 +767,12 @@ def verify(history: History) -> None:
 
 
 def status(history: History) -> None:
-    data, end = history.state.data, history.state.end
+    data = history.state.data
     print(f"project {PROJECT}, volumes {history.root / 'volumes'}")
+    if "end" not in data:
+        print("not loaded: a load stopped before it fixed the end date")
+        return
+    end = history.state.end
     print(f"range {FIRST} to {end}, seed {SEED}, scale {SCALE}")
     print(f"chunks loaded: {len(data.get('chunks', []))} of {len(chunks(end))}")
     print(f"sealed: {data.get('sealed_at', 'no')}")
