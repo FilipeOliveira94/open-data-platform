@@ -115,12 +115,40 @@ def held(planted: set[Row]) -> int:
     return count
 
 
-def finding_rows(sql: str) -> Counter[Row]:
-    """Findings as (table, key, field), the key as the planted list writes it."""
+def source_key(business_key: str) -> str:
+    """A staged JSON key as the planted list writes it."""
+    return "/".join(str(v) for v in json.loads(business_key).values())
+
+
+def staged_rows() -> list[tuple[str, Row]]:
+    """Each staged finding: sidecar#row#field and its (table, key, field)."""
+    return [
+        (f"{sidecar}#{field}", (dataset, source_key(key), field))
+        for sidecar, dataset, key, field in trino(
+            "SELECT quarantine_object_key || '#' || cast(record_index AS varchar),"
+            " dataset, business_key, field_name"
+            " FROM iceberg.gold_staging.quarantine_findings"
+            " WHERE source_id = 'bioguardia_ops' AND reason = 'out_of_range'"
+        )
+    ]
+
+
+def gold_rows(table: str, staged: dict[str, Row]) -> Counter[Row]:
+    """The out_of_range contract violations of one findings model.
+
+    The operations model keys them by sidecar and row, to keep patrol ids out
+    of Gold; ``staged`` gives the source key of those.
+    """
     found: Counter[Row] = Counter()
-    for dataset, business_key, field in trino(sql):
-        key = "/".join(str(v) for v in json.loads(business_key).values())
-        found[(dataset.removeprefix("bioguardia_ops."), key, field)] += 1
+    for dataset, key, field in trino(
+        f"SELECT source_dataset, business_key, field FROM {table}"
+        " WHERE issue_class = 'contract_violation' AND reason = 'out_of_range'"
+    ):
+        if key.startswith("quarantine/"):
+            found[staged.get(f"{key}#{field}", ("not staged", "", field))] += 1
+        else:
+            name = dataset.removeprefix("bioguardia_ops.")
+            found[(name, source_key(key), field)] += 1
     return found
 
 
@@ -149,12 +177,9 @@ def main(phase: str) -> int:
     check("something was planted", len(in_gold) > 0)
 
     silver = layer_rows("silver")
-    staged_sql = (
-        "SELECT source_dataset, business_key, field_name"
-        " FROM iceberg.gold_staging.quarantine_findings"
-        " WHERE source_id = 'bioguardia_ops' AND reason = 'out_of_range'"
-    )
-    staged = finding_rows(staged_sql)
+    findings = staged_rows()
+    by_sidecar = dict(findings)
+    staged = Counter(row for _, row in findings)
     if phase == "before":
         by_key = {(t, k, c) for _, t, k, c in in_silver}
         check(f"planted rows in Silver: {held(by_key)}", held(by_key) == len(in_silver))
@@ -175,10 +200,7 @@ def main(phase: str) -> int:
     for area in AREAS:
         table = f"bioguardia_{area}.fct_bioguardia_{area}_quality_findings"
         now, was = f"iceberg.{table}", f"{SAVED}.{table.split('.')[1]}"
-        gold += finding_rows(
-            f"SELECT source_dataset, business_key, field FROM {now}"
-            " WHERE issue_class = 'contract_violation' AND reason = 'out_of_range'"
-        )
+        gold += gold_rows(now, by_sidecar)
         lost, added, other = trino(
             f"SELECT (SELECT count(*) FROM (SELECT * FROM {was} EXCEPT ALL"
             f" SELECT * FROM {now})),"

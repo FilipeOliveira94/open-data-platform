@@ -70,8 +70,9 @@ models:
   - name: survival_pct
     description: >-
       Seedling-weighted survival (%), from the exact sums. A source value
-      outside 0 to 100 passes through and is one finding, out_of_range from
-      landing or else survival_pct_out_of_range (ODP-188).
+      outside 0 to 100 passes through and is one finding: the contract
+      violation landing staged for it (out_of_range), or
+      survival_pct_out_of_range when there is none (ODP-188).
     data_tests:
     - finite
 - name: mart_bioguardia_carbon_stock

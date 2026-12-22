@@ -63,7 +63,7 @@ A change to landing's validation rule does not reach drops that are already in r
       --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
    ```
 
-Keep `transform_lakehouse` paused from step 1 to step 3. An ordinary refresh in between stages the new sidecars but not the Bronze reasons, so Gold would report a violation for a row that Silver still holds with `_quarantined = false`. Before step 1, Gold reports a row whose event time did not parse as `event_time_unparsed`, a survival value outside 0 to 100 as `survival_pct_out_of_range`, and no other value outside its range.
+Keep `transform_lakehouse` paused from step 1 to step 3. An ordinary refresh in between stages the new sidecars but not the Bronze reasons, so Gold would report a violation for a row that Silver still holds with `_quarantined = false`. Landing one old date again by hand, or clearing its landing task, does the same until the rebuild. Before step 1, Gold reports a row whose event time did not parse as `event_time_unparsed`, a survival value outside 0 to 100 as `survival_pct_out_of_range`, and no other value outside its range.
 
 ## SCD Type 2 (ODP-96)
 
