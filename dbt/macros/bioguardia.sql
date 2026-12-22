@@ -183,9 +183,9 @@ not exists (
 
 {#
   Reconciliation reference of event_time_unparsed: the rows without an event
-  day minus those with a staged finding on their event field, joined on the
-  object path shared by both keys. Silver holds rows in force only, so the
-  join needs no in-force filter. ``tables`` lists (dataset, event field).
+  day minus those with a staged finding in force on their event field, joined
+  on the object path shared by both keys. ``tables`` lists (dataset, event
+  field).
 #}
 {% macro bioguardia_unreported_event_times(tables) -%}
 select
@@ -193,7 +193,7 @@ select
   {% if not loop.first %}+ {% endif %}(
     select count(*)
     from {{ source('silver', 'bioguardia_ops__' ~ dataset) }} as s
-    left join {{ source('gold_staging', 'quarantine_findings') }} as q
+    left join {{ bioguardia_quarantine_in_force(source('gold_staging', 'quarantine_findings')) }} as q
       on q.source_id = 'bioguardia_ops'
       and q.dataset = '{{ dataset }}'
       and q.field_name = '{{ field }}'

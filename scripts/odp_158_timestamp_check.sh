@@ -88,13 +88,16 @@ for name in ("LANDING", "EVALUATION", "RAW", "WAREHOUSE"):
   for s in bronze bronze-checks silver silver-scd2 silver-checks stage-quarantine dbt-build; do step before "${s}"; done
   q "CREATE SCHEMA IF NOT EXISTS ${C}" > /dev/null
   for t in $(gold_tables); do q "CREATE OR REPLACE TABLE ${C}.${t#*.} AS SELECT * FROM iceberg.${t}" > /dev/null; done
-  check "before: every Gold table is saved" test "$(gold_tables | wc -l)" = "$(q "SHOW TABLES FROM ${C}" | wc -l)"
+  s="$(gold_tables | wc -l)"
+  check "before: every Gold table is saved (${s})" test "${s}" -gt 0 -a "${s}" = "$(q "SHOW TABLES FROM ${C}" | wc -l)"
   planted before "every planted malformed row is unparsed and unflagged"
 }
 
 same_marts() {  # same_marts <label>: every saved Gold table but the findings
-  local t row
-  for t in $(gold_tables | grep -v quality_findings); do
+  local t row tables
+  tables="$(gold_tables | grep -v quality_findings)"
+  check "$1: there are marts to compare" test -n "${tables}"
+  for t in ${tables}; do
     row="$(q "SELECT (SELECT count(*) FROM (SELECT * FROM iceberg.${t} EXCEPT ALL SELECT * FROM ${C}.${t#*.})) + (SELECT count(*) FROM (SELECT * FROM ${C}.${t#*.} EXCEPT ALL SELECT * FROM iceberg.${t})), (SELECT count(*) FROM ${C}.${t#*.})")"
     check "$1: ${t} is unchanged (${row#*$'\t'} rows, ${row%$'\t'*} differ)" test "${row%$'\t'*}" = 0
   done
@@ -127,6 +130,7 @@ noop() {
   catalog_versions > "${OUT}/noop-before.txt"
   for s in bronze bronze-checks silver silver-scd2 silver-checks stage-quarantine dbt-build; do step noop "${s}"; done
   catalog_versions > "${OUT}/noop-after.txt"
+  check "noop: the catalog lists tables" test -s "${OUT}/noop-after.txt"
   check "noop: no table gets a new version ($(wc -l < "${OUT}/noop-after.txt") tables)" \
     cmp -s "${OUT}/noop-before.txt" "${OUT}/noop-after.txt"
 }

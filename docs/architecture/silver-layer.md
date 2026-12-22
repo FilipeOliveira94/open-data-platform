@@ -44,10 +44,18 @@ A change to landing's validation rule does not reach drops that are already in r
      --source bioguardia_ops --export-date 2026-10-01 --lookback-days 0
    ```
 
-2. Run `make live-rebuild`. It fails on a source without raw data, so that it never empties a table.
-3. Run `dbt build --full-refresh --select path:models/bioguardia_reconciliation`, because the append rows of those tables are computed once per execution.
+2. Run `make live-rebuild`. It fails on a source without raw data, so that it never empties a table. On a stack that holds only the BioGuardia sources, run the steps one by one instead: `bronze`, `bronze-checks`, `silver`, `silver-scd2`, `silver-checks`, `stage-quarantine`, with the two checks and then a plain `dbt-build` through `medallion_build`, and the other four through `scripts/odp_158_bioguardia_rebuild.py` with `--full-rebuild`.
+3. Rebuild the reconciliation tables, because their append rows are computed once per execution:
 
-Until then Gold keeps reporting those rows as `event_time_unparsed`. `scripts/odp_158_timestamp_check.sh after` runs these steps on a stack with the BioGuardia sources alone.
+   ```bash
+   docker compose --profile lakehouse run --rm -T --entrypoint bash spark -c \
+     "python -m open_data_platform.lakehouse.dbt_exec build --full-refresh \
+      --select path:models/bioguardia_reconciliation --exclude tag:reconciliation test_type:unit \
+      --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt \
+      --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
+   ```
+
+Keep `transform_lakehouse` paused from step 1 to step 3. An ordinary refresh in between stages the new sidecars but not the Bronze reasons, so Gold would report a `type_mismatch` for a row that Silver still holds with `_quarantined = false`. Before step 1, Gold reports those rows as `event_time_unparsed`.
 
 ## SCD Type 2 (ODP-96)
 
