@@ -43,10 +43,20 @@ After the shape is readable, each record is classified. The raw bytes are still 
 | --- | --- |
 | none | Null in a nullable field, including a nullable key that is omitted |
 | `null_violation` | Null in a non-nullable field, or a null primary-key value. An empty CSV cell is null |
-| `type_mismatch` | Value has the wrong type. CSV integers are base-10 without a leading zero. CSV numbers are plain decimals. A `decimal` is a JSON number or a plain CSV decimal with at most `scale` digits after the point, as written, and at most `precision - scale` before it; a value that would need rounding, or one already read as a binary float, is a mismatch. CSV booleans are `true`, `false`, `True`, or `False`. `timestamp` and `date` are non-empty text, with no calendar check. `json` is an object or an array |
+| `type_mismatch` | Value has the wrong type. CSV integers are base-10 without a leading zero. CSV numbers are plain decimals. A `decimal` is a JSON number or a plain CSV decimal with at most `scale` digits after the point, as written, and at most `precision - scale` before it; a value that would need rounding, or one already read as a binary float, is a mismatch. CSV booleans are `true`, `false`, `True`, or `False`. `timestamp` and `date` are text that parses, calendar day included (below). `json` is an object or an array |
 | `duplicate_primary_key` | The primary key repeats inside that object. Every row in the group is reported. A null primary key is not grouped. An empty `primary_key` skips this check |
 
 Olist geolocation is the empty-key case: the ZIP prefix repeats and is not a duplicate finding.
+
+Timestamps and dates follow one rule in landing, Silver and the Silver checks (ODP-158, `contracts/temporal.py`), so a value that landing accepts always parses in Silver and a value it rejects is NULL there:
+
+| Field | Accepted text |
+| --- | --- |
+| `date`, every source | `YYYY-MM-DD` |
+| `timestamp` of `olist_brazilian_ecommerce` and `olist_marketing_funnel` | `YYYY-MM-DD HH:MM:SS` |
+| `timestamp` of every other source | `YYYY-MM-DDTHH:MM:SS`, up to six fraction digits, then `Z` or an offset up to `±14:00` |
+
+The day must exist in the calendar, the year is 0001 or later, hour 24 and second 60 are not accepted, and nothing may come before or after the text. Offsets stop at `±14:00` because Trino fails the whole statement past it. `tests/integration/lakehouse/test_temporal_parity.py` runs the edge values through Spark and Trino. A source with a new timestamp format needs a style in that module. Only the shape is checked: a well-formed date far in the past or the future is accepted.
 
 `on_invalid: quarantine_exclude` and `quarantine_flag` write the original payload under `raw/` and the findings under:
 

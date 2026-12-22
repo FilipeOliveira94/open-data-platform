@@ -425,3 +425,52 @@ unit_tests:
     - {issue_class: contract_violation, reason: null_violation, source_dataset: bioguardia_ops.devices, business_key: '{"device_id":"dev1"}', field: zone_id, silver_action: flagged}
     - {issue_class: business_anomaly, reason: device_unknown, source_dataset: bioguardia_ops.acoustic_detections, business_key: '2026-09-28|sp2', field: device_id, silver_action: null}
     - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.acoustic_detections, business_key: 'bioguardia_ops/acoustic_detections/dt=2026-10-01/part-0.jsonl.gz#3', field: detected_at, silver_action: null}
+
+- name: fct_bioguardia_biodiversity_quality_findings_event_time_reported_once
+  description: >-
+    Rows without an event day, with the keys landing writes (ODP-158). Row 1
+    and the image have a staged finding on their event time: the contract
+    violation only. Row 2 has no finding: event_time_unparsed. Row 3 is
+    flagged for another field and as a duplicate key, which says nothing of
+    its event time: both. Row 1 of the next day's file has no finding of its
+    own: event_time_unparsed.
+  model: fct_bioguardia_biodiversity_quality_findings
+  given:
+  - input: source('gold_staging', 'quarantine_findings')
+    rows:
+    - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: type_mismatch, field_name: detected_at, business_key: '{"detection_id":"d1"}', record_index: 1, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v1/acoustic_detections.jsonl.gz.jsonl', detail: 'type_mismatch at record_index=1', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: type_mismatch, field_name: confidence, business_key: '{"detection_id":"d3"}', record_index: 3, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v1/acoustic_detections.jsonl.gz.jsonl', detail: 'type_mismatch at record_index=3', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: acoustic_detections, source_dataset: bioguardia_ops.acoustic_detections, reason: duplicate_primary_key, field_name: null, business_key: '{"detection_id":"d3"}', record_index: 3, quarantine_object_key: 'quarantine/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v1/acoustic_detections.jsonl.gz.jsonl', detail: 'duplicate_primary_key at record_index=3', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: camera_trap_images, source_dataset: bioguardia_ops.camera_trap_images, reason: null_violation, field_name: captured_at, business_key: '{"image_id":"i1"}', record_index: 5, quarantine_object_key: 'quarantine/bioguardia_ops/camera_trap_images/dt=2026-10-01/execution_id=2026-10-01-v1/camera_trap_images.jsonl.gz.jsonl', detail: 'null_violation at record_index=5', silver_action: flagged}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: acoustic_detections, change_type: append, export_date: "2026-10-01", export_version: 1}
+    - {table: camera_trap_images, change_type: append, export_date: "2026-10-01", export_version: 1}
+    - {table: acoustic_detections, change_type: append, export_date: "2026-10-02", export_version: 1}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {table: fine_payments, change_type: append, export_date: "2026-10-01", export_version: 1}
+  - input: ref('mart_bioguardia_species_activity')
+    rows:
+    - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: sp1}
+  - input: source('silver', 'bioguardia_ops__acoustic_detections')
+    rows:
+    - {raw_object_key: "raw/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v1/acoustic_detections.jsonl.gz", record_index: 1, _event_day: null}
+    - {raw_object_key: "raw/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v1/acoustic_detections.jsonl.gz", record_index: 2, _event_day: null}
+    - {raw_object_key: "raw/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v1/acoustic_detections.jsonl.gz", record_index: 3, _event_day: null}
+    - {raw_object_key: "raw/bioguardia_ops/acoustic_detections/dt=2026-10-02/execution_id=2026-10-02-v1/acoustic_detections.jsonl.gz", record_index: 1, _event_day: null}
+  - input: source('silver', 'bioguardia_ops__camera_trap_images')
+    rows:
+    - {raw_object_key: "raw/bioguardia_ops/camera_trap_images/dt=2026-10-01/execution_id=2026-10-01-v1/camera_trap_images.jsonl.gz", record_index: 5, _event_day: null}
+  - input: source('silver', 'bioguardia_ops__devices')
+    format: sql
+    rows: select 1 as unused where false
+  expect:
+    rows:
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.acoustic_detections, business_key: '{"detection_id":"d1"}', field: detected_at}
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.acoustic_detections, business_key: '{"detection_id":"d3"}', field: confidence}
+    - {issue_class: contract_violation, reason: duplicate_primary_key, source_dataset: bioguardia_ops.acoustic_detections, business_key: '{"detection_id":"d3"}', field: null}
+    - {issue_class: contract_violation, reason: null_violation, source_dataset: bioguardia_ops.camera_trap_images, business_key: '{"image_id":"i1"}', field: captured_at}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.acoustic_detections, business_key: 'raw/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v1/acoustic_detections.jsonl.gz#2', field: detected_at}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.acoustic_detections, business_key: 'raw/bioguardia_ops/acoustic_detections/dt=2026-10-01/execution_id=2026-10-01-v1/acoustic_detections.jsonl.gz#3', field: detected_at}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.acoustic_detections, business_key: 'raw/bioguardia_ops/acoustic_detections/dt=2026-10-02/execution_id=2026-10-02-v1/acoustic_detections.jsonl.gz#1', field: detected_at}

@@ -20,5 +20,5 @@ union all
 {{ scalars_differ(
   'biodiversity_event_time_unparsed',
   "select count(*) from " ~ ref('fct_bioguardia_biodiversity_quality_findings') ~ " where reason = 'event_time_unparsed'",
-  "select (select count(*) from " ~ source('silver', 'bioguardia_ops__acoustic_detections') ~ " where _event_day is null) + (select count(*) from " ~ source('silver', 'bioguardia_ops__camera_trap_images') ~ " where _event_day is null)"
+  bioguardia_unreported_event_times([('acoustic_detections', 'detected_at'), ('camera_trap_images', 'captured_at')])
 ) }}

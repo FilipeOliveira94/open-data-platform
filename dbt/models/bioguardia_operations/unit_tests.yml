@@ -289,3 +289,57 @@ unit_tests:
     - {reserve_id: r1, issued_month: "2026-10-01", infraction_type: illegal_logging, offender_type: individual, status: issued, notices: 2, fine_amount_brl: 0.30}
     - {reserve_id: r2, issued_month: "2026-10-01", infraction_type: poaching, offender_type: company, status: paid, notices: 1, fine_amount_brl: 1000.00}
     - {reserve_id: unknown, issued_month: "2026-10-01", infraction_type: poaching, offender_type: individual, status: issued, notices: 1, fine_amount_brl: -500.00}
+
+- name: fct_bioguardia_operations_quality_findings_event_time_reported_once
+  description: >-
+    Rows without an event day, with the keys landing writes (ODP-158). Track
+    point 1, the incident and the notice have a staged finding on their event
+    time: the contract violation only. Track point 2 has no finding:
+    event_time_unparsed. Track point 3 is flagged for another field and as a
+    duplicate key: both. No key names a patrol.
+  model: fct_bioguardia_operations_quality_findings
+  given:
+  - input: source('gold_staging', 'quarantine_findings')
+    rows:
+    - {source_id: bioguardia_ops, dataset: patrol_track_points, source_dataset: bioguardia_ops.patrol_track_points, reason: type_mismatch, field_name: recorded_at, business_key: '{"patrol_id":"p1","seq":1}', record_index: 1, quarantine_object_key: 'quarantine/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz.jsonl', detail: 'type_mismatch at record_index=1', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: patrol_track_points, source_dataset: bioguardia_ops.patrol_track_points, reason: type_mismatch, field_name: speed_kmh, business_key: '{"patrol_id":"p1","seq":3}', record_index: 3, quarantine_object_key: 'quarantine/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz.jsonl', detail: 'type_mismatch at record_index=3', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: patrol_track_points, source_dataset: bioguardia_ops.patrol_track_points, reason: duplicate_primary_key, field_name: null, business_key: '{"patrol_id":"p1","seq":3}', record_index: 3, quarantine_object_key: 'quarantine/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz.jsonl', detail: 'duplicate_primary_key at record_index=3', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: incidents, source_dataset: bioguardia_ops.incidents, reason: type_mismatch, field_name: reported_at, business_key: '{"incident_id":"I1"}', record_index: 4, quarantine_object_key: 'quarantine/bioguardia_ops/incidents/dt=2026-10-01/execution_id=2026-10-01-v1/incidents.csv.gz.jsonl', detail: 'type_mismatch at record_index=4', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: infraction_notices, source_dataset: bioguardia_ops.infraction_notices, reason: type_mismatch, field_name: issued_on, business_key: '{"notice_id":"N1"}', record_index: 2, quarantine_object_key: 'quarantine/bioguardia_ops/infraction_notices/dt=2026-10-01/execution_id=2026-10-01-v1/infraction_notices.csv.gz.jsonl', detail: 'type_mismatch at record_index=2', silver_action: flagged}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: patrol_track_points, change_type: append, export_date: "2026-10-01", export_version: 1}
+    - {table: incidents, change_type: change, export_date: "2026-10-01", export_version: 1}
+    - {table: infraction_notices, change_type: change, export_date: "2026-10-01", export_version: 1}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {table: fine_payments, change_type: append, export_date: "2026-10-01", export_version: 1}
+  - input: ref('mart_bioguardia_patrol_coverage')
+    rows:
+    - {zone_id: z1, hour_start: "2026-10-01 10:00:00"}
+  - input: source('silver', 'bioguardia_ops__patrol_track_points')
+    rows:
+    - {raw_object_key: "raw/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz", record_index: 1, _event_day: null}
+    - {raw_object_key: "raw/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz", record_index: 2, _event_day: null}
+    - {raw_object_key: "raw/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz", record_index: 3, _event_day: null}
+  - input: source('silver', 'bioguardia_ops__incidents')
+    rows:
+    - {incident_id: I1, raw_object_key: "raw/bioguardia_ops/incidents/dt=2026-10-01/execution_id=2026-10-01-v1/incidents.csv.gz", record_index: 4, _event_day: null}
+  - input: source('silver', 'bioguardia_ops__infraction_notices')
+    rows:
+    - {notice_id: N1, incident_id: I1, raw_object_key: "raw/bioguardia_ops/infraction_notices/dt=2026-10-01/execution_id=2026-10-01-v1/infraction_notices.csv.gz", record_index: 2, _event_day: null}
+  - input: source('silver', 'bioguardia_ops__deforestation_alerts')
+    format: sql
+    rows: select cast(null as varchar) as alert_id, cast(null as varchar) as linked_incident_id where false
+  - input: ref('mart_bioguardia_alert_response')
+    format: sql
+    rows: select cast(null as varchar) as alert_id, cast(null as bigint) as days_to_validation, cast(null as double) as hours_validation_to_incident, cast(null as bigint) as days_incident_to_notice, cast(null as bigint) as days_to_notice where false
+  expect:
+    rows:
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.patrol_track_points, business_key: 'quarantine/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz.jsonl#1', field: recorded_at}
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.patrol_track_points, business_key: 'quarantine/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz.jsonl#3', field: speed_kmh}
+    - {issue_class: contract_violation, reason: duplicate_primary_key, source_dataset: bioguardia_ops.patrol_track_points, business_key: 'quarantine/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz.jsonl#3', field: null}
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.incidents, business_key: 'quarantine/bioguardia_ops/incidents/dt=2026-10-01/execution_id=2026-10-01-v1/incidents.csv.gz.jsonl#4', field: reported_at}
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.infraction_notices, business_key: 'quarantine/bioguardia_ops/infraction_notices/dt=2026-10-01/execution_id=2026-10-01-v1/infraction_notices.csv.gz.jsonl#2', field: issued_on}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.patrol_track_points, business_key: 'raw/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz#2', field: recorded_at}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.patrol_track_points, business_key: 'raw/bioguardia_ops/patrol_track_points/dt=2026-10-01/execution_id=2026-10-01-v1/patrol_track_points.csv.gz#3', field: recorded_at}

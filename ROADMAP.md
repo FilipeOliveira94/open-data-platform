@@ -72,6 +72,8 @@ Unscheduled work, no milestone, by type.
 | [ODP-134](https://github.com/FilipeOliveira94/open-data-platform/issues/134) | Gold marts over the CDC stream tables | cdc-streaming | planned | - | Hi/- | Md/- | Planned |
 | [ODP-160](https://github.com/FilipeOliveira94/open-data-platform/issues/160) | BioGuardia Gold: person-grain tables on ODP-97 pseudonyms | bioguardia-gold | planned | - | Hi/- | Lg/- | Planned |
 | [ODP-175](https://github.com/FilipeOliveira94/open-data-platform/issues/175) | Gold device weeks use the as-of zone | bioguardia-gold | planned | - | Hi/- | Md/- | Planned |
+| [ODP-188](https://github.com/FilipeOliveira94/open-data-platform/issues/188) | Contracts: flag BioGuardia values outside their valid range | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
+| [ODP-189](https://github.com/FilipeOliveira94/open-data-platform/issues/189) | Silver: flag BioGuardia references to species or zones that do not exist | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
 
 ### Optimizations
 

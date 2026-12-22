@@ -161,6 +161,50 @@ cast(date_trunc('week', {{ day_column }}) as date)
 {%- endmacro %}
 
 {#
+  A condition: no staged finding names the event field of this row (ODP-158).
+  A row without an event day whose event time is a contract violation is
+  already a finding. One without that violation is not: the row was flagged
+  for something else, landing and Silver read the value differently, or the
+  drop landed before landing checked event times. That row stays an
+  event_time_unparsed finding. ``row`` has source_dataset, field,
+  raw_object_key and record_index; ``staged`` is a relation of staged findings
+  in force. A sidecar's key is its object's, under quarantine/ instead of raw/.
+#}
+{% macro bioguardia_event_time_unreported(row, staged) -%}
+not exists (
+  select 1
+  from {{ staged }} as q
+  where q.source_dataset = {{ row }}.source_dataset
+    and q.field_name = {{ row }}.field
+    and cast(q.record_index as varchar) = cast({{ row }}.record_index as varchar)
+    and q.quarantine_object_key = regexp_replace({{ row }}.raw_object_key, '^raw/', 'quarantine/') || '.jsonl'
+)
+{%- endmacro %}
+
+{#
+  Reconciliation reference of event_time_unparsed: the rows without an event
+  day minus those with a staged finding on their event field, joined on the
+  object path shared by both keys. Silver holds rows in force only, so the
+  join needs no in-force filter. ``tables`` lists (dataset, event field).
+#}
+{% macro bioguardia_unreported_event_times(tables) -%}
+select
+{%- for dataset, field in tables %}
+  {% if not loop.first %}+ {% endif %}(
+    select count(*)
+    from {{ source('silver', 'bioguardia_ops__' ~ dataset) }} as s
+    left join {{ source('gold_staging', 'quarantine_findings') }} as q
+      on q.source_id = 'bioguardia_ops'
+      and q.dataset = '{{ dataset }}'
+      and q.field_name = '{{ field }}'
+      and cast(q.record_index as varchar) = cast(s.record_index as varchar)
+      and regexp_extract(q.quarantine_object_key, '^quarantine/(.*)[.]jsonl$', 1) = regexp_extract(s.raw_object_key, '^raw/(.*)$', 1)
+    where s._event_day is null and q.source_id is null
+  )
+{%- endfor %}
+{%- endmacro %}
+
+{#
   Soil samples for carbon (ODP-157): each sample at its greatest
   result_version (a correction replaces the first result), with
   organic_carbon (%) and bulk_density (g/cm3) read from the analytes JSON
