@@ -15,7 +15,8 @@ devices Type 2 table at the snapshots of the last recorded run (or
 The reference shares names and the documented rules with the job, not its
 code: SQL written here from the rules (payload validity, the 5-minute and
 25-hour window, the as-of join, ODP-175's end-of-day zone). Each check
-prints the number of differing rows, which must be 0. The ``skew`` check
+prints the number of differing rows, which must be 0; it runs one query per
+``--slice-hours`` of data, which together cover every hour. The ``skew`` check
 compares the quarantined clock reasons with the planted list the export
 wrote for each day (``planted.json`` in the evaluation bucket): every
 device with a skew quarantine is planted, and every planted device whose
@@ -35,7 +36,8 @@ import os
 import subprocess
 import sys
 from collections import defaultdict
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from open_data_platform.lakehouse.promotion_registry import SCHEMA, state_transaction
 from open_data_platform.streaming import telemetry_silver_rules as r
@@ -85,19 +87,54 @@ def _types(stream: str) -> str:
     return ", ".join(f"'{t}'" for t in r.DEVICE_TYPES[stream])
 
 
-def _hours(column: str, since: str | None) -> str:
-    """Hours to compare: all, or from ``since`` (plus the year-2000 hours of
-    devices whose clock went back, which a ``since`` would hide)."""
-    if since is None:
+@dataclass(frozen=True)
+class Slice:
+    """Whole UTC hours compared by one query: ``low <= hour < high``, open
+    where None. The first slice also takes the year-2000 hours of devices
+    whose clock went back and the rows without an hour."""
+
+    low: str | None
+    high: str | None
+    first: bool
+
+
+def slices(since: str | None, low: datetime, high: datetime, hours: int) -> list[Slice]:
+    """Slices of ``hours`` that together cover every hour (from ``since``):
+    ``low`` and ``high`` only place the cuts, the ends stay open."""
+    start = datetime.fromisoformat(since) if since else low
+    cuts = []
+    cut = start + timedelta(hours=hours)
+    while cut <= high:
+        cuts.append(cut.isoformat())
+        cut += timedelta(hours=hours)
+    edges = [since, *cuts, None]
+    return [
+        Slice(a, b, i == 0)
+        for i, (a, b) in enumerate(zip(edges[:-1], edges[1:], strict=True))
+    ]
+
+
+def _hours(column: str, part: Slice) -> str:
+    bounds = [
+        f"{column} {op} from_iso8601_timestamp('{edge}')"
+        for op, edge in ((">=", part.low), ("<", part.high))
+        if edge is not None
+    ]
+    if not bounds:
         return "true"
+    inside = " AND ".join(bounds)
+    if not part.first:
+        return f"({inside})"
     return (
-        f"({column} >= from_iso8601_timestamp('{since}')"
-        f" OR {column} < TIMESTAMP '2001-01-01 00:00:00 UTC' OR {column} IS NULL)"
+        f"(({inside}) OR {column} < TIMESTAMP '2001-01-01 00:00:00 UTC'"
+        f" OR {column} IS NULL)"
     )
 
 
-def events(stream: str, snapshot: int) -> str:
-    """Every Bronze row with event time: parsed, judged, ranked."""
+def events(stream: str, snapshot: int, part: Slice) -> str:
+    """Every Bronze row with event time: parsed, judged, ranked. A slice reads
+    all copies of each event with a copy in its hours, whatever hour the other
+    copies claim, so the survivor and the copies are those of the whole table."""
     metrics = ""
     if stream == "readings":
         metrics = "".join(
@@ -113,6 +150,8 @@ def events(stream: str, snapshot: int) -> str:
       SELECT topic, kafka_partition, kafka_offset, kafka_ts, event_id, event_time,
              try(json_parse(from_utf8(payload))) AS j
       FROM {_bronze(stream, snapshot)} WHERE event_time IS NOT NULL
+        AND {key} IN (SELECT {key} FROM {_bronze(stream, snapshot)}
+          WHERE event_time IS NOT NULL AND {_hours("event_time", part)})
     ), p AS (
       SELECT b.*, json_extract_scalar(j, '$.device_id') AS device_id,
              json_extract_scalar(j, '$.device_type') AS device_type,
@@ -146,19 +185,19 @@ def _primary(source: str) -> str:
     return f"CASE device_type {whens} END"
 
 
-def readings_ref(snapshots: dict, since: str | None) -> str:
+def readings_ref(snapshots: dict, part: Slice) -> str:
     """The reference readings: accepted survivors, calibrated as of
     ``event_time``; every metric's value as Silver must hold it."""
     values = ", ".join(
         f"CASE WHEN primary_metric = '{m}' THEN primary_value ELSE m_{m} END AS v_{m}"
         for m in r.ALL_METRICS
     )
-    return f"""WITH {events("readings", snapshots["readings"])},
+    return f"""WITH {events("readings", snapshots["readings"], part)},
     a AS (
       SELECT s.*, {_primary("m_")} AS primary_raw,
         CASE device_type {" ".join(f"WHEN '{k}' THEN '{m}'" for k, m in r.PRIMARY.items())}
         END AS primary_metric
-      FROM s WHERE reason IS NULL AND {_hours("event_hour", since)}
+      FROM s WHERE reason IS NULL AND {_hours("event_hour", part)}
     ), c AS (
       SELECT a.*, a.primary_raw * CAST(d.calibration_gain AS double)
                + CAST(d.calibration_offset AS double) AS primary_value
@@ -175,33 +214,33 @@ def _both_ways(left: str, right: str) -> str:
     )
 
 
-def checks(snapshots: dict, since: str | None) -> list[tuple[str, str]]:
+def checks(snapshots: dict, part: Slice) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     silver_value = _primary("")  # Silver holds the calibrated value in place
     out.append(
         (
             "readings",
-            readings_ref(snapshots, since)
+            readings_ref(snapshots, part)
             + " "
             + _both_ways(
                 "SELECT event_hour, event_id, device_id, kafka_partition, kafka_offset,"
                 " CAST(copies AS integer), round(primary_value, 6) FROM ref",
                 "SELECT event_hour, event_id, device_id, kafka_partition, kafka_offset,"
                 f" _copies, round({silver_value}, 6) FROM {_silver('readings')}"
-                f" WHERE {_hours('event_hour', since)}",
+                f" WHERE {_hours('event_hour', part)}",
             ),
         )
     )
     out.append(
         (
             "health",
-            f"WITH {events('health', snapshots['health'])} "
+            f"WITH {events('health', snapshots['health'], part)} "
             + _both_ways(
                 "SELECT event_hour, event_id, device_id, kafka_partition, kafka_offset,"
                 " CAST(copies AS integer) FROM s WHERE reason IS NULL"
-                f" AND {_hours('event_hour', since)}",
+                f" AND {_hours('event_hour', part)}",
                 "SELECT event_hour, event_id, device_id, kafka_partition, kafka_offset,"
-                f" _copies FROM {_silver('health')} WHERE {_hours('event_hour', since)}",
+                f" _copies FROM {_silver('health')} WHERE {_hours('event_hour', part)}",
             ),
         )
     )
@@ -210,18 +249,19 @@ def checks(snapshots: dict, since: str | None) -> list[tuple[str, str]]:
             f"SELECT CAST(NULL AS timestamp(6) with time zone), '{r.EVENT_TIME_INVALID}',"
             " event_id, kafka_partition, kafka_offset, 1"
             f" FROM {_bronze(stream, snapshots[stream])} WHERE event_time IS NULL"
+            f" AND {'true' if part.first else 'false'}"
         )
         out.append(
             (
                 f"{stream}_quarantine",
-                f"WITH {events(stream, snapshots[stream])} "
+                f"WITH {events(stream, snapshots[stream], part)} "
                 + _both_ways(
                     "SELECT event_hour, reason, event_id, kafka_partition, kafka_offset,"
                     " CAST(copies AS integer) FROM s WHERE reason IS NOT NULL"
-                    f" AND {_hours('event_hour', since)} UNION ALL {untimed}",
+                    f" AND {_hours('event_hour', part)} UNION ALL {untimed}",
                     "SELECT event_hour, reason, event_id, kafka_partition, kafka_offset,"
                     f" _copies FROM {_silver(f'{stream}_quarantine')}"
-                    f" WHERE {_hours('event_hour', since)}",
+                    f" WHERE {_hours('event_hour', part)}",
                 ),
             )
         )
@@ -242,12 +282,12 @@ def checks(snapshots: dict, since: str | None) -> list[tuple[str, str]]:
     out.append(
         (
             "readings_device_hour",
-            readings_ref(snapshots, since)
+            readings_ref(snapshots, part)
             + f", {device_hours}"
             + _mismatch(
                 "dh",
                 f"(SELECT * FROM {_silver('readings_device_hour')}"
-                f" WHERE {_hours('event_hour', since)})",
+                f" WHERE {_hours('event_hour', part)})",
                 ("event_hour", "device_id", "device_type", "metric"),
                 ("reading_count", "value_count"),
             ),
@@ -260,7 +300,7 @@ def checks(snapshots: dict, since: str | None) -> list[tuple[str, str]]:
     out.append(
         (
             "readings_zone_hour",
-            readings_ref(snapshots, since) + f", {device_hours}, zh AS ("
+            readings_ref(snapshots, part) + f", {device_hours}, zh AS ("
             " SELECT h.event_hour, coalesce(d.zone_id, 'unknown') AS zone_id,"
             " h.device_type, h.metric, count(*) AS device_count,"
             " sum(h.reading_count) AS reading_count, sum(h.value_count) AS value_count,"
@@ -272,7 +312,7 @@ def checks(snapshots: dict, since: str | None) -> list[tuple[str, str]]:
             + _mismatch(
                 "zh",
                 f"(SELECT * FROM {_silver('readings_zone_hour')}"
-                f" WHERE {_hours('event_hour', since)})",
+                f" WHERE {_hours('event_hour', part)})",
                 ("event_hour", "zone_id", "device_type", "metric"),
                 ("device_count", "reading_count", "value_count"),
             ),
@@ -358,6 +398,17 @@ def fingerprints() -> list[str]:
     return out
 
 
+def held_hours() -> tuple[datetime, datetime]:
+    """First and last hour Silver readings hold, without the year-2000 ones."""
+    row = trino(
+        "SELECT to_unixtime(min(event_hour)), to_unixtime(max(event_hour))"
+        f" FROM {_silver('readings')}"
+        " WHERE event_hour >= TIMESTAMP '2001-01-01 00:00:00 UTC'"
+    )[0]
+    low, high = (datetime.fromtimestamp(float(x), UTC) for x in row)
+    return low, high
+
+
 def last_run(env: dict[str, str], label: str | None) -> tuple[str, dict]:
     with state_transaction(env, "odp-99 reference") as conn:
         where = "WHERE run_label = %s" if label else ""
@@ -376,6 +427,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--label", default=None)
     parser.add_argument("--from", dest="since", default=None, help="ISO hour, UTC")
+    parser.add_argument(
+        "--slice-hours",
+        type=int,
+        default=8,
+        help="hours per query; one query over a day passes Trino's memory limit",
+    )
     parser.add_argument("--no-skew", action="store_true")
     parser.add_argument("--fingerprint", action="store_true")
     args = parser.parse_args(argv)
@@ -384,6 +441,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.since is not None:
         r.parse_hour(args.since)
+    if args.slice_hours < 1:
+        parser.error("--slice-hours must be at least 1")
     env = dict(os.environ)
     label, snapshots = last_run(env, args.label)
     print(
@@ -393,13 +452,21 @@ def main(argv: list[str] | None = None) -> int:
         flush=True,
     )
     failed = 0
-    for name, sql in checks(snapshots, args.since):
-        started = datetime.now(UTC)
-        value = trino(sql)[0][0]
-        seconds = (datetime.now(UTC) - started).total_seconds()
-        status = "ok" if value == "0" else "DIFFERS"
-        failed += value != "0"
-        print(f"reference {name}: {value} differing rows ({seconds:.0f} s) {status}")
+    parts = slices(args.since, *held_hours(), args.slice_hours)
+    differing: dict[str, int] = defaultdict(int)
+    seconds: dict[str, float] = defaultdict(float)
+    for part in parts:
+        for name, sql in checks(snapshots, part):
+            started = datetime.now(UTC)
+            differing[name] += int(trino(sql)[0][0])
+            seconds[name] += (datetime.now(UTC) - started).total_seconds()
+    for name, value in differing.items():
+        status = "ok" if value == 0 else "DIFFERS"
+        failed += value != 0
+        print(
+            f"reference {name}: {value} differing rows in {len(parts)} slices"
+            f" ({seconds[name]:.0f} s) {status}"
+        )
     if not args.no_skew:
         counts = skew(env)
         print("skew: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
