@@ -25,6 +25,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from open_data_platform.contracts.temporal import (
+    DATE_PATTERN,
+    TIMESTAMP_PATTERNS,
+    TimestampStyle,
+)
 from open_data_platform.lakehouse.bronze import bronze_table_name
 from open_data_platform.lakehouse.reconciliation import (
     ReconciliationError,
@@ -55,10 +60,8 @@ if TYPE_CHECKING:
     from open_data_platform.contracts.model import DataContract
     from open_data_platform.lakehouse.silver.common import DedupPolicy
 
-# ISO-8601 with an explicit offset, as Spark's OFFSET_REQUIRED parse takes it.
-_OFFSET_TIMESTAMP = (
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$"
-)
+# The text landing and Silver accept, so a check reads a value as Silver does.
+_OFFSET_TIMESTAMP = TIMESTAMP_PATTERNS[TimestampStyle.OFFSET_REQUIRED]
 
 
 def drop_batch_checks(
@@ -184,7 +187,10 @@ def _event_day(contract: DataContract, column: str) -> str:
     quoted = _ident(column)
     if _field_by_name(contract, column).field_type == "timestamp":
         return f"CAST(at_timezone({_timestamp(quoted)}, '{LOCAL_OFFSET}') AS date)"
-    return f"try(CAST({quoted} AS date))"
+    return (
+        f"CASE WHEN regexp_like({quoted}, '{DATE_PATTERN}') "
+        f"THEN try(CAST({quoted} AS date)) END"
+    )
 
 
 def _append_sql(

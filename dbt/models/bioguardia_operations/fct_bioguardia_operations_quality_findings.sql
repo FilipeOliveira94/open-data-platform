@@ -8,7 +8,14 @@
 -- keyed by its quarantine sidecar and row index instead, and the finding id
 -- hashes that key, never the patrol id. Alerts, incidents and infraction
 -- notices use the same key.
-with contract_violations as (
+with staged as (
+  select *
+  from {{ bioguardia_quarantine_in_force(source('gold_staging', 'quarantine_findings')) }} as in_force
+  where source_id = 'bioguardia_ops'
+    and dataset in ('patrol_track_points', 'patrols', 'deforestation_alerts', 'incidents', 'infraction_notices')
+),
+
+contract_violations as (
   select
     {{ finding_id("array[source_dataset, reason, coalesce(field_name, ''), quarantine_object_key, cast(record_index as varchar), 'contract_violation']") }} as finding_id,
     'contract_violation' as issue_class,
@@ -18,9 +25,7 @@ with contract_violations as (
     field_name as field,
     detail,
     silver_action
-  from {{ bioguardia_quarantine_in_force(source('gold_staging', 'quarantine_findings')) }} as staged
-  where source_id = 'bioguardia_ops'
-    and dataset in ('patrol_track_points', 'patrols', 'deforestation_alerts', 'incidents', 'infraction_notices')
+  from staged
 ),
 
 business as (
@@ -108,8 +113,9 @@ duration_negative as (
 ),
 
 -- A row whose event time did not parse has no day, so no period mart counts
--- it. The key is the Bronze file and row, never patrol_id or seq (Gold
--- boundary).
+-- it. It is a contract violation above; here only when no staged finding says
+-- so (ODP-158). The key is the Bronze file and row, never patrol_id or seq
+-- (Gold boundary).
 unparsed_rows as (
   select 'bioguardia_ops.patrol_track_points' as source_dataset, 'recorded_at' as field, raw_object_key, record_index
   from {{ source('silver', 'bioguardia_ops__patrol_track_points') }}
@@ -134,7 +140,8 @@ unparsed as (
     field,
     'Row whose event time did not parse, left out of the operations period marts' as detail,
     cast(null as varchar) as silver_action
-  from unparsed_rows
+  from unparsed_rows as u
+  where {{ bioguardia_event_time_unreported('u', 'staged') }}
 )
 
 select * from contract_violations

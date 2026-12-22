@@ -7,7 +7,14 @@
 -- Quality findings of the BioGuardia biodiversity marts (ODP-103): contract
 -- violations staged from the quarantine sidecars (flagged rows stay in Silver
 -- and in Gold) and business anomalies read from the marts.
-with contract_violations as (
+with staged as (
+  select *
+  from {{ bioguardia_quarantine_in_force(source('gold_staging', 'quarantine_findings')) }} as in_force
+  where source_id = 'bioguardia_ops'
+    and dataset in ('acoustic_detections', 'camera_trap_images', 'devices')
+),
+
+contract_violations as (
   select
     {{ finding_id("array[source_dataset, reason, coalesce(field_name, ''), business_key, quarantine_object_key, cast(record_index as varchar), 'contract_violation']") }} as finding_id,
     'contract_violation' as issue_class,
@@ -17,9 +24,7 @@ with contract_violations as (
     field_name as field,
     detail,
     silver_action
-  from {{ bioguardia_quarantine_in_force(source('gold_staging', 'quarantine_findings')) }} as staged
-  where source_id = 'bioguardia_ops'
-    and dataset in ('acoustic_detections', 'camera_trap_images', 'devices')
+  from staged
 ),
 
 business as (
@@ -40,7 +45,8 @@ business as (
 ),
 
 -- A detection or image whose event time did not parse has no day, so no
--- mart counts it. The key is the Bronze file and row.
+-- mart counts it. It is a contract violation above; here only when no staged
+-- finding says so (ODP-158). The key is the Bronze file and row.
 unparsed_rows as (
   select 'bioguardia_ops.acoustic_detections' as source_dataset, 'detected_at' as field, raw_object_key, record_index
   from {{ source('silver', 'bioguardia_ops__acoustic_detections') }}
@@ -61,7 +67,8 @@ unparsed as (
     field,
     'Row whose event time did not parse, left out of the biodiversity marts' as detail,
     cast(null as varchar) as silver_action
-  from unparsed_rows
+  from unparsed_rows as u
+  where {{ bioguardia_event_time_unreported('u', 'staged') }}
 )
 
 select * from contract_violations

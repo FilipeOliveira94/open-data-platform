@@ -38,5 +38,5 @@ union all
 {{ scalars_differ(
   'operations_event_time_unparsed',
   "select count(*) from " ~ findings ~ " where reason = 'event_time_unparsed'",
-  "select (select count(*) from " ~ source('silver', 'bioguardia_ops__patrol_track_points') ~ " where _event_day is null) + (select count(*) from " ~ incidents ~ " where _event_day is null) + (select count(*) from " ~ notices ~ " where _event_day is null)"
+  bioguardia_unreported_event_times([('patrol_track_points', 'recorded_at'), ('incidents', 'reported_at'), ('infraction_notices', 'issued_on')])
 ) }}

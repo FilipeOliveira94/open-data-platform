@@ -138,3 +138,50 @@ unit_tests:
     - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.planting_lots, business_key: 'bioguardia_ops/planting_lots/dt=2026-10-01/part-0.csv.gz#2', field: planted_on, silver_action: null}
     - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.canopy_surveys, business_key: 'bioguardia_ops/canopy_surveys/dt=2026-10-01/part-0.csv.gz#3', field: flown_on, silver_action: null}
     - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.soil_lab_results, business_key: 'bioguardia_ops/soil_lab_results/dt=2026-10-20/part-0.jsonl.gz#2', field: collected_on, silver_action: null}
+
+- name: fct_bioguardia_restoration_quality_findings_event_date_reported_once
+  description: >-
+    Rows without an event day, with the keys landing writes (ODP-158). Lot L1,
+    the survey and the soil result have a staged finding on their event date:
+    the contract violation only. L2 has no finding: event_time_unparsed. L3 is
+    flagged for another field and as a duplicate key: both.
+  model: fct_bioguardia_restoration_quality_findings
+  given:
+  - input: source('gold_staging', 'quarantine_findings')
+    rows:
+    - {source_id: bioguardia_ops, dataset: planting_lots, source_dataset: bioguardia_ops.planting_lots, reason: type_mismatch, field_name: planted_on, business_key: '{"lot_id":"L1"}', record_index: 1, quarantine_object_key: 'quarantine/bioguardia_ops/planting_lots/dt=2026-10-01/execution_id=2026-10-01-v1/planting_lots.csv.gz.jsonl', detail: 'type_mismatch at record_index=1', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: planting_lots, source_dataset: bioguardia_ops.planting_lots, reason: type_mismatch, field_name: area_ha, business_key: '{"lot_id":"L3"}', record_index: 3, quarantine_object_key: 'quarantine/bioguardia_ops/planting_lots/dt=2026-10-01/execution_id=2026-10-01-v1/planting_lots.csv.gz.jsonl', detail: 'type_mismatch at record_index=3', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: planting_lots, source_dataset: bioguardia_ops.planting_lots, reason: duplicate_primary_key, field_name: null, business_key: '{"lot_id":"L3"}', record_index: 3, quarantine_object_key: 'quarantine/bioguardia_ops/planting_lots/dt=2026-10-01/execution_id=2026-10-01-v1/planting_lots.csv.gz.jsonl', detail: 'duplicate_primary_key at record_index=3', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: canopy_surveys, source_dataset: bioguardia_ops.canopy_surveys, reason: type_mismatch, field_name: flown_on, business_key: '{"survey_id":"C1"}', record_index: 0, quarantine_object_key: 'quarantine/bioguardia_ops/canopy_surveys/dt=2026-10-01/execution_id=2026-10-01-v1/canopy_surveys.csv.gz.jsonl', detail: 'type_mismatch at record_index=0', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: soil_lab_results, source_dataset: bioguardia_ops.soil_lab_results, reason: type_mismatch, field_name: collected_on, business_key: '{"sample_id":"S1","result_version":1}', record_index: 6, quarantine_object_key: 'quarantine/bioguardia_ops/soil_lab_results/dt=2026-10-01/execution_id=2026-10-01-v1/soil_lab_results.jsonl.gz.jsonl', detail: 'type_mismatch at record_index=6', silver_action: flagged}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: planting_lots, change_type: change, export_date: "2026-10-01", export_version: 1}
+    - {table: canopy_surveys, change_type: append, export_date: "2026-10-01", export_version: 1}
+    - {table: soil_lab_results, change_type: change, export_date: "2026-10-01", export_version: 1}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {table: fine_payments, change_type: append, export_date: "2026-10-01", export_version: 1}
+  - input: ref('mart_bioguardia_carbon_stock')
+    rows:
+    - {zone_id: z1, month_start: "2026-09-01", zone_area_ha: 10.00}
+  - input: source('silver', 'bioguardia_ops__soil_lab_results')
+    rows:
+    - {sample_id: S1, result_version: 1, zone_id: z1, _event_day: null, raw_object_key: "raw/bioguardia_ops/soil_lab_results/dt=2026-10-01/execution_id=2026-10-01-v1/soil_lab_results.jsonl.gz", record_index: 6, analytes: '[{"analyte":"organic_carbon","value":"1.0"},{"analyte":"bulk_density","value":"1.0"}]'}
+  - input: source('silver', 'bioguardia_ops__planting_lots')
+    rows:
+    - {lot_id: L1, _event_day: null, raw_object_key: "raw/bioguardia_ops/planting_lots/dt=2026-10-01/execution_id=2026-10-01-v1/planting_lots.csv.gz", record_index: 1, survival_pct_30d: null, survival_pct_90d: null, survival_pct_365d: null}
+    - {lot_id: L2, _event_day: null, raw_object_key: "raw/bioguardia_ops/planting_lots/dt=2026-10-01/execution_id=2026-10-01-v1/planting_lots.csv.gz", record_index: 2, survival_pct_30d: null, survival_pct_90d: null, survival_pct_365d: null}
+    - {lot_id: L3, _event_day: null, raw_object_key: "raw/bioguardia_ops/planting_lots/dt=2026-10-01/execution_id=2026-10-01-v1/planting_lots.csv.gz", record_index: 3, survival_pct_30d: null, survival_pct_90d: null, survival_pct_365d: null}
+  - input: source('silver', 'bioguardia_ops__canopy_surveys')
+    rows:
+    - {survey_id: C1, _event_day: null, raw_object_key: "raw/bioguardia_ops/canopy_surveys/dt=2026-10-01/execution_id=2026-10-01-v1/canopy_surveys.csv.gz", record_index: 0}
+  expect:
+    rows:
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.planting_lots, business_key: '{"lot_id":"L1"}', field: planted_on}
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.planting_lots, business_key: '{"lot_id":"L3"}', field: area_ha}
+    - {issue_class: contract_violation, reason: duplicate_primary_key, source_dataset: bioguardia_ops.planting_lots, business_key: '{"lot_id":"L3"}', field: null}
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.canopy_surveys, business_key: '{"survey_id":"C1"}', field: flown_on}
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.soil_lab_results, business_key: '{"sample_id":"S1","result_version":1}', field: collected_on}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.planting_lots, business_key: 'raw/bioguardia_ops/planting_lots/dt=2026-10-01/execution_id=2026-10-01-v1/planting_lots.csv.gz#2', field: planted_on}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.planting_lots, business_key: 'raw/bioguardia_ops/planting_lots/dt=2026-10-01/execution_id=2026-10-01-v1/planting_lots.csv.gz#3', field: planted_on}
