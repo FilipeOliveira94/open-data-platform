@@ -189,7 +189,7 @@ not exists (
 #}
 {% macro bioguardia_unreported_event_times(tables) -%}
 {%- set checks = [] -%}
-{%- for dataset, field in tables %}{% do checks.append((dataset, field, 's._event_day is null')) %}{% endfor -%}
+{%- for dataset, field in tables %}{% set _ = checks.append((dataset, field, 's._event_day is null')) %}{% endfor -%}
 {{ bioguardia_unreported_values(checks) }}
 {%- endmacro %}
 
