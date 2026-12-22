@@ -118,6 +118,17 @@ def versions(source: str, day: date) -> tuple[int, ...]:
     return (1, 2) if (source, day) in REDELIVERED else (1,)
 
 
+def planned_executions() -> list[str]:
+    """``<source> <execution id>`` of every drop that lands, sorted."""
+    return sorted(
+        f"{source} {landing.execution_id_of(day, version)}"
+        for day in days()
+        for source in SOURCES
+        if (source, day) not in REJECTED
+        for version in versions(source, day)
+    )
+
+
 def run_label(last: date) -> str:
     return f"bioguardia-history-{last:%Y%m%d}"
 
@@ -162,6 +173,8 @@ def settings(environ: Mapping[str, str], repo: Path = REPO) -> dict[str, str]:
         "COMPOSE_PROFILES": "",
         "ODP_HISTORY_ROOT": str(root),
         "ODP_BIOGUARDIA_WORK_DIR": str(root / "scratch"),
+        # An exported 0 would skip the planted R3 check and still pass.
+        "ODP_101_R3_PLANTED": "1",
     }
 
 
@@ -227,7 +240,8 @@ def prepare_root(root: Path, names: Sequence[str]) -> State:
     for folder in (root / "scratch", root / "logs", *(volumes / n for n in names)):
         if not folder.exists():
             folder.mkdir(parents=True)
-            # Group root in the containers: uid 50000 writes its work volume.
+            # Rootless Docker shows this user's group as gid 0, and the Spark
+            # container runs as 50000:0, so group write lets it in.
             folder.chmod(0o775)
     if not state.data:
         state.data = {"seed": SEED, "scale": SCALE, "chunks": []}
@@ -401,6 +415,11 @@ FROM (
   UNION SELECT zone_id FROM iceberg.bioguardia_operations.mart_bioguardia_patrol_coverage
 ) a JOIN iceberg.bioguardia_shared.dim_bioguardia_zones z ON z.zone_id = a.zone_id
 """
+_EXECUTION = "source_id || ' ' || execution_id"
+R1_EXECUTIONS = (
+    f"SELECT array_join(array_sort(array_agg(DISTINCT {_EXECUTION})), ',')"
+    " FROM iceberg.bioguardia_reconciliation.mart_bioguardia_export_control"
+)
 R1_CONTROL = (
     "SELECT cast(count(*) AS varchar) || ',' || cast(count_if(NOT matches) AS varchar)"
     " FROM iceberg.bioguardia_reconciliation.mart_bioguardia_export_control"
@@ -495,10 +514,13 @@ class History:
             text=True,
             check=False,
         )
-        if out.returncode != 0:
+        # The services are live, so du can meet a file that is gone and exit 1;
+        # its totals still stand. Only a missing total is an error.
+        lines = [line.split("\t") for line in out.stdout.splitlines()]
+        sizes = {path.rsplit("/", 1)[-1]: int(size) for size, path in lines}
+        if set(sizes) != set(names):
             raise HistoryError("could not measure the volumes")
-        sizes = (line.split("\t") for line in out.stdout.splitlines())
-        return {path.rsplit("/", 1)[-1]: int(size) for size, path in sizes}
+        return sizes
 
     def medallion(self, step: str, label: str) -> None:
         seconds = self.spark(
@@ -554,6 +576,8 @@ def load(history: History) -> None:
                 history.compose("up-trino", "up", "-d", "--wait", "trino")
         state.data["chunks"].append(label)
         state.save()
+    # Up already, unless this run only had the checks left to do.
+    history.compose("up-trino", "up", "-d", "--wait", "trino")
     verify(history)
     state.data["sealed_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     state.save()
@@ -583,6 +607,13 @@ def verify(history: History) -> None:
         "activity in several reserves and states",
         reserves > 1 and states > 1,
         f"{reserves} reserves, {states} states",
+    )
+    # Raw markers say what landed; this says what reached Gold.
+    differ = set(odp(R1_EXECUTIONS).split(",")) ^ set(planned_executions())
+    check(
+        "R1 holds every landed drop",
+        not differ,
+        ", ".join(sorted(differ)) or f"{len(planned_executions())} drops",
     )
     for name, statement in (("control", R1_CONTROL), ("lineage", R1_LINEAGE)):
         rows, bad = (int(n) for n in odp(statement).split(","))

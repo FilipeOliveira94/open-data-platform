@@ -30,7 +30,15 @@ RAW = "odp-raw"
 
 @pytest.fixture(scope="module")
 def history():
-    name = "bioguardia_history"
+    yield from _script("bioguardia_history")
+
+
+@pytest.fixture(scope="module")
+def compare():
+    yield from _script("odp_101_planted_compare")
+
+
+def _script(name: str):
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -245,6 +253,128 @@ def test_a_sealed_history_starts_no_command(history, tmp_path, monkeypatch) -> N
     monkeypatch.setattr(history.subprocess, "run", lambda *a, **k: pytest.fail("ran"))
     with pytest.raises(history.HistoryError, match="sealed"):
         history.load(history.History({"ODP_HISTORY_ROOT": str(tmp_path)}, state))
+
+
+# --- verify ----------------------------------------------------------------------
+
+
+def test_the_planted_compare_accepts_exactly_the_planned_gaps(history, compare) -> None:
+    executions = [e.split(" ") for e in history.planned_executions()]
+    assert len(executions) == 96
+    landed = {(source, e.rpartition("-v")[0]) for source, e in executions}
+    rejected = {(source, day.isoformat()) for source, day in history.REJECTED}
+    last = {s: max(d for x, d in landed if x == s) for s in history.SOURCES}
+    # What mart_bioguardia_export_days shows: gaps up to each last landed date.
+    shown = {(s, d) for s, d in rejected if d < last[s]}
+    assert rejected - shown == {(OPS_SOURCE, "2026-12-20")}
+    assert not any(compare.is_missing_gap(s, d, landed, shown) for s, d in rejected)
+    # Without the gap rows, every one inside the range is reported.
+    missing = {
+        (s, d) for s, d in rejected if compare.is_missing_gap(s, d, landed, set())
+    }
+    assert missing == shown
+
+
+class Trino:
+    """Answers verify's queries for a complete, published history."""
+
+    def __init__(self, history) -> None:
+        self.answers = {
+            history.ACTIVITY: "38,5",
+            history.R1_EXECUTIONS: ",".join(history.planned_executions()),
+            history.R1_CONTROL: "900,0",
+            history.R1_LINEAGE: "800,0",
+        }
+        self.commit = "2026-12-23T11:59:00Z"
+        self.readable = "bioguardia_shared.a"
+
+    def __call__(self, statement: str) -> str:
+        if statement in self.answers:
+            return self.answers[statement]
+        if "$snapshots" in statement:
+            return self.commit
+        if "iceberg_readonly.information_schema" in statement:
+            return self.readable
+        if "information_schema" in statement:
+            return "bioguardia_shared.a"
+        assert statement.startswith("SELECT count(*) FROM iceberg_readonly.")
+        return "1"
+
+
+@pytest.fixture
+def loaded(history, tmp_path, monkeypatch):
+    """A history whose stack answers every check well."""
+    s3 = FakeS3()
+    _put_run_json(s3, history.run_label(history.LAST))
+    trino = Trino(history)
+    monkeypatch.setattr(history, "trino_as", lambda env, user: trino)
+    monkeypatch.setattr(history, "check_manifests", lambda *a: 101)
+    monkeypatch.setattr(history, "missing_drops", lambda *a: [])
+    item = history.History(
+        {
+            "ODP_HISTORY_ROOT": str(tmp_path),
+            "ODP_LANDING_BUCKET": LANDING,
+            "ODP_RAW_BUCKET": RAW,
+            "ODP_DBT_ARTIFACTS_BUCKET": "artifacts",
+        },
+        history.State(tmp_path),
+    )
+    monkeypatch.setattr(item, "client", lambda: s3)
+    monkeypatch.setattr(item, "run", lambda *a: 0.0)
+    monkeypatch.setattr(item, "disk_use", lambda names: {})
+    return SimpleNamespace(history=item, trino=trino, s3=s3)
+
+
+def _put_run_json(s3: FakeS3, label: str) -> None:
+    body = {
+        "run_label": label,
+        "invocation_id": "abc",
+        "published_at": "2026-12-23T12:00:00Z",
+    }
+    s3.put_object(
+        Bucket="artifacts", Key="latest/run.json", Body=json.dumps(body).encode()
+    )
+
+
+def test_verify_records_the_published_build(history, loaded) -> None:
+    history.verify(loaded.history)
+    result = loaded.history.state.data["result"]
+    assert result["run_label"] == "bioguardia-history-20261220"
+    assert (result["reserves_with_activity"], result["states_with_activity"]) == (38, 5)
+
+
+def test_verify_fails_on_each_broken_fact(history, loaded, monkeypatch) -> None:
+    def fails(name: str) -> None:
+        with pytest.raises(history.HistoryError, match=name):
+            history.verify(loaded.history)
+        assert "result" not in loaded.history.state.data
+
+    trino = loaded.trino
+    good = dict(trino.answers)
+    for statement, answer, name in (
+        (history.ACTIVITY, "1,1", "activity"),
+        (history.R1_EXECUTIONS, good[history.R1_EXECUTIONS][:-60], "every landed drop"),
+        (history.R1_CONTROL, "900,1", "R1 control"),
+        (history.R1_LINEAGE, "0,0", "R1 lineage"),
+    ):
+        trino.answers = {**good, statement: answer}
+        fails(name)
+    trino.answers = good
+    trino.commit = "2026-12-23T12:02:00Z"
+    fails("published build")
+    trino.commit = "2026-12-23T11:59:00Z"
+    trino.readable = ""
+    fails("governed-metrics-mcp")
+    trino.readable = "bioguardia_shared.a"
+    _put_run_json(loaded.s3, "make-20261224T000000Z")
+    fails("published build")
+    _put_run_json(loaded.s3, history.run_label(history.LAST))
+
+    def failing_run(name: str, command: object) -> float:
+        raise history.HistoryError(f"{name} failed")
+
+    monkeypatch.setattr(loaded.history, "run", failing_run)
+    fails("dbt-reconciliation, dbt-unit, planted-compare")
 
 
 # --- The published build ---------------------------------------------------------

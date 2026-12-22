@@ -411,6 +411,18 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
     return not missed and not unexplained and bool(cases)
 
 
+def is_missing_gap(
+    source: str, day: str, landed: set[tuple[str, str]], gaps: set[tuple[str, str]]
+) -> bool:
+    """Whether a date with a planted file defect should show as a gap and does not.
+
+    ``mart_bioguardia_export_days`` ends at each source's last landed date, so
+    a rejected date after it is no gap yet (ODP-187: ops 2026-12-20).
+    """
+    last = max((d for s, d in landed if s == source), default="")
+    return day <= last and (source, day) not in landed | gaps
+
+
 def main() -> int:
     env = os.environ
     client = client_from_env(env)
@@ -472,10 +484,8 @@ def main() -> int:
             document = planted(client, bucket, source, f"{day}-v1")
             for _ in (document or {}).get("file_defects", []):
                 file_defects += 1
-                if (source, day) in landed:
-                    repaired += 1
-                elif (source, day) not in gaps:
-                    gap_missing += 1
+                repaired += (source, day) in landed
+                gap_missing += is_missing_gap(source, day, landed, gaps)
     print(f"executions reconciled: {len(executions)}; planted lists read: {lists}")
     print(
         f"planted duplicate keys: {len(wanted)}; duplicate findings: {len(found)}; "
