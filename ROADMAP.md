@@ -49,6 +49,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-158](https://github.com/FilipeOliveira94/open-data-platform/issues/158) | Silver: flag timestamps and dates that do not parse | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
 | [ODP-162](https://github.com/FilipeOliveira94/open-data-platform/issues/162) | Contracts: state that lots, soil results and notices have no hard deletes | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-176](https://github.com/FilipeOliveira94/open-data-platform/issues/176) | Generator reserves updated_at never goes backwards | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
+| [ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191) | Telemetry Silver accepts a clock 2 hours ahead during a gateway replay | bioguardia-ingest | fix | - | Med/- | Sm/- | Planned |
 
 ### Planned Features
 

@@ -41,11 +41,12 @@ The message key is `device_id`, so one device's events keep their order inside a
 The producer checkpoints, every 5 seconds, the last second whose messages Kafka acknowledged (`/var/lib/bioguardia/telemetry-checkpoint.json` on the volume `odp_telemetry_state`). On start:
 
 - If it is less than two minutes behind, it continues from the checkpoint (some messages are re-sent).
-- Otherwise the gateway was down. It replays the messages scheduled since the checkpoint whose event time is inside the device buffer, at up to 20,000 per second, and skips the older ones the way a device loses them. It writes a `restart` record with the counts and windows, and `skipped_detail` records with the skipped counts per device and UTC day (chunks of 5,000 devices).
+- Otherwise the gateway was down. It replays the messages scheduled since the checkpoint whose event time is inside the device buffer, at up to 20,000 per second, and skips the older ones the way a device loses them. It writes a `restart` record with the counts and windows, and `skipped_detail` records with the skipped counts per device and UTC day (chunks of 5,000 devices). The counts are events, not messages: a skipped retransmission adds nothing (ODP-142).
+- After a stop longer than the device buffer, what the producer sent in the last seconds before the stop and after its last checkpoint has landed and is counted as skipped too. Reconciliation R2 reports that excess as `explained_above_missing`.
 
 If the checkpoint file exists but cannot be read, the producer starts from the current time and writes a `checkpoint_unreadable` record, so the gap shows up as unexplained loss with a cause on record.
 
-Reconciliation (P11-12) classifies each missing event: dropped on the device (counters), skipped by the gateway (this topic), or unexplained.
+Reconciliation R2 ([gold layer](../architecture/gold-layer.md#stream-completeness-odp-142)) classifies the missing events of each device and UTC day: dropped on the device (counters), skipped by the gateway (this topic), or unexplained.
 
 ## Message fields
 
