@@ -97,6 +97,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-75](https://github.com/FilipeOliveira94/open-data-platform/issues/75) | Superset in local Compose | exploration-bi | infrastructure | - | Med/- | Md/- | Planned |
 | [ODP-127](https://github.com/FilipeOliveira94/open-data-platform/issues/127) | Separate PostgreSQL server for OLTP sources | security-privacy | infrastructure | - | Hi/- | Md/- | Planned |
 | [ODP-168](https://github.com/FilipeOliveira94/open-data-platform/issues/168) | Per-worktree Compose stack: container names and host ports | ci-testing | infrastructure | - | Med/- | Md/- | Planned |
+| [ODP-187](https://github.com/FilipeOliveira94/open-data-platform/issues/187) | BioGuardia Gold history at one scale | bioguardia-gold | infrastructure | - | Med/- | Md/- | Planned |
 
 ### Security
 

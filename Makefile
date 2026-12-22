@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild telemetry-bronze-up telemetry-bronze-stop telemetry-bronze telemetry-bronze-drill telemetry-silver telemetry-silver-check runtime-build up airflow-up down ps logs clean
+.PHONY: bioguardia-history help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild telemetry-bronze-up telemetry-bronze-stop telemetry-bronze telemetry-bronze-drill telemetry-silver telemetry-silver-check runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -240,6 +240,12 @@ sources-up: stack-names ## Start the BioGuardia export service (profile sources)
 bioguardia-export: ## Publish BioGuardia drops: START=YYYY-MM-DD END=YYYY-MM-DD [WORKERS=4] [ARGS=--allow-future]
 	@test -n "$(START)" && test -n "$(END)" || (echo "START and END are required" >&2; exit 2)
 	docker compose --profile sources run --rm bioguardia-ops-export export generate --start $(START) --end $(END) --workers $(or $(WORKERS),4) $(ARGS)
+
+# ODP-187: the BioGuardia Gold history, in its own Compose project with volumes
+# on /home (docs/architecture/bioguardia-history.md). Never add a live check to it.
+bioguardia-history: ## The BioGuardia Gold history: STEP=up|stop|status|verify|load
+	@test -n "$(STEP)" || (echo "STEP is required: up, stop, status, verify or load" >&2; exit 2)
+	$(UV) run python scripts/bioguardia_history.py $(STEP)
 
 stream-up: stack-names ## Start Kafka, create the telemetry topics, and start the BioGuardia producer (profile streaming)
 	docker compose --profile streaming up -d kafka kafka-init bioguardia-telemetry

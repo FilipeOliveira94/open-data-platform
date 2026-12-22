@@ -18,7 +18,16 @@
 # - --full-rebuild needs every source's raw data on this checkout's stack.
 # - Quarantine findings need the staged Olist CSVs (data/raw/olist_*, ignored
 #   by git): copy them from the main checkout or fetch them from Kaggle.
+# - Never on the BioGuardia Gold history (ODP-187): sourcing this file stops
+#   the script while that stack runs. docs/architecture/bioguardia-history.md
 # shellcheck shell=bash
+
+if [[ "${COMPOSE_PROJECT_NAME:-}" == odp-bioguardia-history ]] \
+  || [[ "$(docker container inspect -f '{{index .Config.Labels "com.docker.compose.project"}} {{.State.Running}}' odp-postgres 2>/dev/null)" == "odp-bioguardia-history true" ]]; then
+  echo "live check: the BioGuardia history is running; no check may write to it." >&2
+  echo "Stop it first: make bioguardia-history STEP=stop" >&2
+  exit 1
+fi
 
 set -a
 # shellcheck disable=SC1091
