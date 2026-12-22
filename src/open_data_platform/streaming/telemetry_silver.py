@@ -585,6 +585,28 @@ def _locked_check(
     return 1 if failed else 0
 
 
+def checks_passed(env: Mapping[str, str]) -> bool:
+    """Whether every run so far passed its checks and none left work undone.
+
+    True on a stack that never ran telemetry Silver. ``dbt-build`` asks this
+    before the stream reconciliation reads the tables (ODP-142).
+    """
+    with state_transaction(env, "telemetry silver") as conn:
+        found = conn.execute(
+            f"SELECT to_regclass('{SCHEMA}.telemetry_silver_runs'),"
+            f" to_regclass('{SCHEMA}.telemetry_silver_pending')"
+        ).fetchone()
+        if found is None or None in found:
+            return True
+        row = conn.execute(
+            f"SELECT (SELECT count(*) FROM {SCHEMA}.telemetry_silver_runs"
+            " WHERE check_status <> %s)"
+            f" + (SELECT count(*) FROM {SCHEMA}.telemetry_silver_pending)",
+            (CHECK_PASSED,),
+        ).fetchone()
+    return row is not None and row[0] == 0
+
+
 def status(env: Mapping[str, str], limit: int = 10) -> int:
     with state_transaction(env, "telemetry silver") as conn:
         for statement in DDL:

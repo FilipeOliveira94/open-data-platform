@@ -15,6 +15,10 @@ clean-targets: ["target", "dbt_packages"]
 vars:
   warehouse_bucket: "odp-warehouse"
   gold_location_prefix: "gold"
+  # Hours a device keeps its messages while offline (the producer's
+  # ODP_TELEMETRY_BUFFER_HOURS). R2 compares a day once the stream is past it
+  # (ODP-142); a stack that changes the producer's value changes this one.
+  bioguardia_stream_buffer_hours: 12
   # BioGuardia Gold boundary (ODP-103, docs/BIOGUARDIA.md): columns no
   # BioGuardia Gold table may have. `names` holds every `classification: pii`
   # field of the BioGuardia contracts (tests/unit/lakehouse/

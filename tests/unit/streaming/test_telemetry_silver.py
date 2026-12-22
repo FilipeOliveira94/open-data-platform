@@ -321,3 +321,28 @@ def test_check_records_the_outcome(monkeypatch) -> None:
     state.locked = True
     with pytest.raises(r.TelemetrySilverError, match="holds the lock"):
         ts.check({}, scalar=scalar, now=lambda: NOW)
+
+
+@pytest.mark.parametrize(
+    ("tables", "unfinished", "passed"),
+    [
+        ((None, None), 0, True),  # a batch-only stack never ran it
+        (("runs", None), 9, True),
+        (("runs", "pending"), 0, True),
+        (("runs", "pending"), 1, False),
+    ],
+)
+def test_checks_passed_needs_every_run_checked(
+    monkeypatch, tables, unfinished, passed
+) -> None:
+    class Asked(FakeState):
+        def execute(self, statement, params=()):
+            text = " ".join(statement.split())
+            if text.startswith("SELECT to_regclass"):
+                return _Cursor([tables])
+            assert "check_status <> %s" in text and params == (ts.CHECK_PASSED,)
+            assert "telemetry_silver_pending" in text
+            return _Cursor([(unfinished,)])
+
+    monkeypatch.setattr(ts, "state_transaction", Asked().transaction)
+    assert ts.checks_passed({}) is passed
