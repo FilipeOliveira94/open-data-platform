@@ -161,7 +161,8 @@ models:
     Quality findings of the restoration marts: contract violations of
     planting_lots, canopy_surveys and soil_lab_results in force (flagged rows
     stay in Silver and Gold), and zone_unknown, soil_analyte_missing,
-    survival_pct_out_of_range and event_time_unparsed.
+    survival_pct_out_of_range and event_time_unparsed (no event day and no
+    contract violation that says why, ODP-158).
   data_tests:
   - column_types:
       arguments:

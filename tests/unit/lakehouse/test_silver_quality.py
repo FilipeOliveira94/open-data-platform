@@ -15,6 +15,7 @@ from fake_s3 import FakeS3
 
 from open_data_platform.contracts.load import load_contracts
 from open_data_platform.contracts.model import DataContract
+from open_data_platform.contracts.temporal import TIMESTAMP_PATTERNS, TimestampStyle
 from open_data_platform.lakehouse import medallion_build, refresh
 from open_data_platform.lakehouse.bronze import (
     BronzeParseError,
@@ -83,8 +84,9 @@ def test_every_typed_column_has_a_cast_null_count() -> None:
     assert f"LATERAL VIEW stack({len(metrics)}, " in sql
     # A present value the cast turned into NULL is what is counted.
     assert (
-        "(`order_approved_at` IS NOT NULL AND COALESCE(TRY_TO_TIMESTAMP("
-        "`order_approved_at`, 'yyyy-MM-dd HH:mm:ss')"
+        "(`order_approved_at` IS NOT NULL AND CASE WHEN `order_approved_at` RLIKE "
+        f"'{TIMESTAMP_PATTERNS[TimestampStyle.OLIST_CSV]}' THEN COALESCE("
+        "TRY_TO_TIMESTAMP(`order_approved_at`, 'yyyy-MM-dd HH:mm:ss')"
     ) in sql
 
 

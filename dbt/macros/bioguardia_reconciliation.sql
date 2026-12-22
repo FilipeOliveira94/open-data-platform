@@ -42,13 +42,13 @@ end
 {%- endmacro %}
 
 {#
-  A Bronze timestamp as Silver parses it (TimestampStyle.OFFSET_REQUIRED:
-  yyyy-MM-ddTHH:mm:ss, up to six fraction digits, a required offset or Z);
-  NULL otherwise, as Spark's TRY_TO_TIMESTAMP gives.
+  A Bronze timestamp as Silver parses it, NULL otherwise. The pattern is the
+  one of TimestampStyle.OFFSET_REQUIRED in contracts/temporal.py (a unit test
+  compares them): an offset past 14:00 would fail the whole statement here.
 #}
 {% macro bioguardia_offset_timestamp(expr) -%}
 case
-  when regexp_like({{ expr }}, '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$')
+  when regexp_like({{ expr }}, '^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?(Z|[+-](0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00)(?![0-9]|[^0-9])')
   then try(cast(from_iso8601_timestamp_nanos({{ expr }}) as timestamp(6) with time zone))
 end
 {%- endmacro %}

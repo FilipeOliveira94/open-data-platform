@@ -9,7 +9,7 @@
 -- <= 0 (a flagged contract violation) stays in lots_planted and
 -- seedlings_planted but leaves the weights (Filipe, 2026-12-12). A survival
 -- value outside 0 to 100 passes through (findings list it). A lot whose
--- planted_on did not parse belongs to no month (event_time_unparsed).
+-- planted_on is null or did not parse belongs to no month (a finding).
 with lots as (
   select
     coalesce(zone_id, 'unknown') as zone_id,

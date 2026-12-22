@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from open_data_platform.contracts import decimals
+from open_data_platform.contracts import decimals, temporal
 from open_data_platform.contracts.model import ContractField, DataContract
 
 NULL_VIOLATION = "null_violation"
@@ -44,10 +44,11 @@ def classify_records(
     A null primary-key value is a null violation and is not grouped as a
     duplicate. When a key repeats, every row in that group is reported.
     An empty ``primary_key`` skips the duplicate check. Nullable nulls are
-    valid. ``timestamp`` and ``date`` are non-empty strings, with no
-    calendar check. A ``decimal`` is an ``int`` or a ``Decimal`` that fits the
-    field's precision and scale; a ``float`` is a type mismatch, because it
-    has already been through binary rounding.
+    valid. ``timestamp`` and ``date`` are strings that parse under the rule
+    Silver uses (``contracts.temporal``), calendar day included. A ``decimal``
+    is an ``int`` or a ``Decimal`` that fits the field's precision and scale; a
+    ``float`` is a type mismatch, because it has already been through binary
+    rounding.
     """
     findings: list[InvalidRecord] = []
     snapshots: list[dict[str, object]] = []
@@ -103,7 +104,7 @@ def check_record(
             continue
         if missing:
             continue
-        if not _matches(field, value):
+        if not _matches(contract.source_id, field, value):
             findings.append(
                 _finding(index, TYPE_MISMATCH, field.name, contract, snapshot)
             )
@@ -206,7 +207,7 @@ def _finding(
     )
 
 
-def _matches(field: ContractField, value: object) -> bool:
+def _matches(source_id: str, field: ContractField, value: object) -> bool:
     if field.field_type == "string":
         return isinstance(value, str)
     if field.field_type == "integer":
@@ -223,8 +224,10 @@ def _matches(field: ContractField, value: object) -> bool:
         return _decimal_matches(field, value)
     if field.field_type == "boolean":
         return isinstance(value, bool)
-    if field.field_type in _TEXT_TYPES:
-        return isinstance(value, str) and value != ""
+    if field.field_type in {"timestamp", "date"}:
+        return isinstance(value, str) and temporal.parses(
+            source_id, field.field_type, value
+        )
     if field.field_type == "json":
         return isinstance(value, dict | list)
     return False

@@ -142,18 +142,13 @@ def test_empty_primary_key_does_not_quarantine_repeated_values() -> None:
 
 def test_csv_empty_cell_is_null_and_bad_tokens_keep_their_text() -> None:
     contract = _contract()
+    row = {"label": "ok", "event_time": "2026-10-26T00:00:00Z"}
     empty = parsed_csv_record(
         contract,
         {"id": "", "label": "", "event_time": "", "active": ""},
     )
-    bad_integer = parsed_csv_record(
-        contract,
-        {"id": "01", "label": "ok", "event_time": "t", "active": "TRUE"},
-    )
-    parsed_flag = parsed_csv_record(
-        contract,
-        {"id": "4", "label": "ok", "event_time": "t", "active": "false"},
-    )
+    bad_integer = parsed_csv_record(contract, row | {"id": "01", "active": "TRUE"})
+    parsed_flag = parsed_csv_record(contract, row | {"id": "4", "active": "false"})
 
     assert empty["id"] is None
     assert empty["label"] is None
@@ -164,10 +159,7 @@ def test_csv_empty_cell_is_null_and_bad_tokens_keep_their_text() -> None:
     assert bad_integer["active"] == "TRUE"
     assert parsed_flag["active"] is False
     assert classify_records(contract, [parsed_flag]) == ()
-    published = parsed_csv_record(
-        contract,
-        {"id": "5", "label": "ok", "event_time": "t", "active": "True"},
-    )
+    published = parsed_csv_record(contract, row | {"id": "5", "active": "True"})
     assert published["active"] is True
     assert classify_records(contract, [published]) == ()
 

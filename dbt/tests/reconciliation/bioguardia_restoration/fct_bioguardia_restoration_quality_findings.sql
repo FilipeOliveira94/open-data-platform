@@ -31,5 +31,5 @@ union all
 {{ scalars_differ(
   'restoration_event_time_unparsed',
   "select count(*) from " ~ findings ~ " where reason = 'event_time_unparsed'",
-  "select (select count(*) from " ~ lots ~ " where _event_day is null) + (select count(*) from " ~ source('silver', 'bioguardia_ops__canopy_surveys') ~ " where _event_day is null) + (select count(*) from " ~ source('silver', 'bioguardia_ops__soil_lab_results') ~ " where _event_day is null)"
+  bioguardia_unreported_event_times([('planting_lots', 'planted_on'), ('canopy_surveys', 'flown_on'), ('soil_lab_results', 'collected_on')])
 ) }}
