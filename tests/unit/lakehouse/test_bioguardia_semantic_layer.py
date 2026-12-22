@@ -27,6 +27,7 @@ from open_data_platform.lakehouse.semantic_layer import (
     load_layer,
     metric_marts,
     parse_documents,
+    semantic_files,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -103,12 +104,20 @@ TIME_GRAINS = {
     "mart_bioguardia_carbon_stock": ("month_start", "month"),
 }
 
+CARBON_STOCK_METRICS = frozenset(
+    {
+        "bioguardia_agb_carbon_stock_mg",
+        "bioguardia_soil_carbon_stock_mg",
+        "bioguardia_total_carbon_stock_mg",
+    }
+)
+
 # Metrics a consumer could misread; their text must say how they aggregate.
 REQUIRED_PHRASES = {
     "bioguardia_mean_weekly_shannon_index": "mean of weekly per-zone-method values",
-    "bioguardia_agb_carbon_stock_mg": "latest month per zone",
-    "bioguardia_soil_carbon_stock_mg": "latest month per zone",
-    "bioguardia_total_carbon_stock_mg": "latest month per zone",
+    "bioguardia_agb_carbon_stock_mg": "latest measured month per zone",
+    "bioguardia_soil_carbon_stock_mg": "latest measured month per zone",
+    "bioguardia_total_carbon_stock_mg": "latest measured month per zone",
     "bioguardia_seedlings_checked": "check_day",
     "bioguardia_surviving_seedlings": "check_day",
     "bioguardia_occupancy_camera_days_active": "species",
@@ -158,6 +167,51 @@ def test_metrics_that_could_be_misread_say_how_they_aggregate() -> None:
     for name, phrase in REQUIRED_PHRASES.items():
         text = f"{metrics[name].description} {metrics[name].grain}"
         assert phrase in text, name
+
+
+def test_every_semi_additive_metric_skips_unmeasured_periods() -> None:
+    # non_additive_dimension picks each zone's latest row, NULL or not (ODP-190):
+    # the metric must filter on "<its measure's column> is not null".
+    models: list[dict] = []
+    metrics: list[dict] = []
+    for path in semantic_files(MODELS):
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        models += document.get("semantic_models") or []
+        metrics += document.get("metrics") or []
+    wanted: dict[str, str] = {}  # semi-additive measure -> filter it needs
+    for model in models:
+        names = {d.get("expr"): d["name"] for d in model.get("dimensions") or ()}
+        for measure in model.get("measures") or ():
+            if "non_additive_dimension" in measure:
+                assert measure["non_additive_dimension"] == {
+                    "name": "month_start",
+                    "window_choice": "max",
+                    "window_groupings": ["zone"],
+                }, measure["name"]
+                flag = names.get(f"{measure['expr']} is not null")
+                reference = f"{model['primary_entity']}__{flag}"
+                wanted[measure["name"]] = f"{{{{ Dimension('{reference}') }}}} = true"
+    checked = set()
+    for metric in metrics:
+        measure = metric["type_params"].get("measure")
+        if measure in wanted:
+            found = (metric.get("filter") or "").strip()
+            assert found == wanted[measure], metric["name"]
+            checked.add(metric["name"])
+    assert checked == CARBON_STOCK_METRICS
+
+
+@pytest.mark.parametrize("name", sorted(CARBON_STOCK_METRICS))
+def test_carbon_stock_metrics_state_the_measured_month_rule(name: str) -> None:
+    metric = load_layer(MODELS).metrics[name]
+    for phrase in (
+        "latest measured month per zone",
+        "no age limit",
+    ):
+        assert phrase in metric.description, phrase
+        assert phrase in metric.grain, phrase
+    assert "no measured month in the period adds nothing" in metric.description
+    assert "need not add up to the total" in metric.grain
 
 
 def test_reconciliation_marts_need_no_semantic_model() -> None:

@@ -41,11 +41,20 @@ The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `t
 | `bioguardia_mean_weekly_shannon_index` | average | The mean of weekly per-zone-method values, not the index of pooled detections (Filipe, 2026-12-15) |
 | `bioguardia_naive_occupancy` and its two inputs | ratio of sums | Group by species; the denominator repeats per species row. The mart has no row with 0 camera-days, so no group divides by 0 ([ODP-166](https://github.com/FilipeOliveira94/open-data-platform/issues/166)) |
 | `bioguardia_seedling_survival_30d`, `_90d`, `_365d` | ratio of sums, filtered to one check_day | Fraction 0 to 1; `bioguardia_seedlings_checked` and `bioguardia_surviving_seedlings` need a check_day grouping or filter |
-| `bioguardia_agb_carbon_stock_mg`, `_soil_`, `_total_` | semi-additive | Latest month per zone in the period, summed across zones (Filipe, 2026-12-15); a zone whose latest month lacks the value adds nothing |
+| `bioguardia_agb_carbon_stock_mg`, `_soil_`, `_total_` | semi-additive, filtered to measured months | Latest measured month per zone in the period, summed across zones, with no age limit (Filipe, 2026-12-22). See [Carbon stock at the latest measured month](#carbon-stock-at-the-latest-measured-month) |
 | `bioguardia_patrolled_zone_hours` | count of zone-hours | Not a count of patrols: Gold keeps no patrol id |
 | `bioguardia_fines_brl` | exact decimal sum | Fines issued after reduction, not fines paid |
 
 Left out because they do not add up: `cameras_active`, `device_count`, `active_days`, `patrol_count`, `days_landed`, the planting counts (repeated on each check_day row) and the carbon densities.
+
+### Carbon stock at the latest measured month
+
+`non_additive_dimension` with `window_choice: max` picks each zone's latest row, even when its value is NULL. Each carbon stock metric therefore filters on a dimension of its own column (`agb_measured`, `soil_measured`, `total_measured`: the column `is not null`). MetricFlow 0.213.0 applies the period and the metric filter before it picks the month, so the pick skips unmeasured months ([ODP-190](https://github.com/FilipeOliveira94/open-data-platform/issues/190)). A unit test requires that filter on every metric whose measure is semi-additive.
+
+- A month counts as measured for the total only when it has both parts. The three metrics can take a zone's value from different months, so the above-ground and soil metrics need not add up to the total.
+- A zone last measured at the start of a long period counts in full.
+- Grouped by month, each month returns its own values. A month where no zone was measured has no row.
+- A zone with no measured month in the period adds nothing. To find it, group by `zone` and add `bioguardia_canopy_surveys` or `bioguardia_soil_samples` to the query: such a zone has its count beside a NULL stock. Grouped by zone alone, it has no row. A zone with no survey and no sample in the period is in neither result, because the mart has no row for it.
 
 ## Time spines
 
@@ -65,7 +74,7 @@ Left out because they do not add up: `cameras_active`, `device_count`, `active_d
 
 - Unit, no stack: `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` (the metric list, boundary and column checks with planted positive controls, time grains, descriptions and grains) and `test_dbt_exec.py`.
 - Parse: `make dbt-parse` writes `semantic_manifest.json` with every semantic model and metric.
-- Live: build the spines once (`docker compose --profile lakehouse run --rm -T spark python -m open_data_platform.lakehouse.dbt_exec build --select bioguardia_time_spine_day bioguardia_time_spine_hour --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /opt/odp/work/dbt-target --log-path /opt/odp/work/dbt-logs`), then `uv run pytest -m integration -s tests/integration/lakehouse/test_bioguardia_metrics_live.py`. It runs `mf validate-configs`, compares one metric per mart (plus richness, a ratio by zone, slices by reserve and taxon group, and the latest-month carbon total) against hand-written aggregates as the read-only user, runs one `mf query` end to end, and checks that every mart time column sits on its grain inside the spines. Only differing-row counts and totals leave Trino.
+- Live: build the spines once (`docker compose --profile lakehouse run --rm -T spark python -m open_data_platform.lakehouse.dbt_exec build --select bioguardia_time_spine_day bioguardia_time_spine_hour --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /opt/odp/work/dbt-target --log-path /opt/odp/work/dbt-logs`), then `uv run pytest -m integration -s tests/integration/lakehouse/test_bioguardia_metrics_live.py`. It runs `mf validate-configs`, compares one metric per mart (plus richness, a ratio by zone, slices by reserve and taxon group, and the carbon stocks at the latest measured month, also over a period that ends in an unmeasured one) against hand-written aggregates as the read-only user, runs the carbon stock SQL over planted zone-months, runs one `mf query` end to end, and checks that every mart time column sits on its grain inside the spines. Only counts, totals, one period's dates and the planted values leave Trino.
 
 ## Adding a metric
 
