@@ -44,7 +44,15 @@ A change to landing's validation rule does not reach drops that are already in r
      --source bioguardia_ops --export-date 2026-10-01 --lookback-days 0
    ```
 
-2. Run `make live-rebuild`. It fails on a source without raw data, so that it never empties a table. On a stack that holds only the BioGuardia sources, run the steps one by one instead: `bronze`, `bronze-checks`, `silver`, `silver-scd2`, `silver-checks`, `stage-quarantine`, with the two checks and then a plain `dbt-build` through `medallion_build`, and the other four through `scripts/odp_158_bioguardia_rebuild.py` with `--full-rebuild`.
+2. Run `make live-rebuild`. It fails on a source without raw data, so that it never empties a table. On a stack that holds only the BioGuardia sources, run the steps one by one instead: `bronze`, `bronze-checks`, `silver`, `silver-scd2`, `silver-checks`, `stage-quarantine`, with the two checks and then a plain `dbt-build` through `medallion_build`, and the other four through `scripts/odp_158_bioguardia_rebuild.py` with `--full-rebuild`:
+
+   ```bash
+   docker compose --profile lakehouse run --rm -T spark python - bronze --run-label reland \
+     --full-rebuild < scripts/odp_158_bioguardia_rebuild.py
+   docker compose --profile lakehouse run --rm -T spark \
+     python -m open_data_platform.lakehouse.medallion_build bronze-checks --run-label reland
+   ```
+
 3. Rebuild the reconciliation tables, because their append rows are computed once per execution:
 
    ```bash
