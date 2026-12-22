@@ -35,6 +35,7 @@ from open_data_platform.contracts.records import (
     duplicate_finding,
     parsed_csv_record,
     record_snapshot,
+    reference_ids,
 )
 
 _BATCH = 50_000
@@ -81,13 +82,16 @@ def classify_stream(
     contract: DataContract,
     open_records: Callable[[], Iterable[Mapping[str, object]]],
     *,
+    parents: Mapping[str, frozenset[object]] | None = None,
     work_dir: Path | None = None,
 ) -> StreamClassification:
     """Classify the records ``open_records()`` yields, like ``classify_records``.
 
     ``open_records`` is called once, and a second time only when a key hash
-    repeats; both calls must yield the same records.
+    repeats; both calls must yield the same records. ``parents`` stays in
+    memory: the tables that others refer to are small snapshots.
     """
+    ids = reference_ids(contract, parents)
     findings: list[InvalidRecord] = []
     count = 0
     with tempfile.TemporaryDirectory(dir=work_dir) as scratch:
@@ -98,7 +102,7 @@ def classify_stream(
             for index, record in enumerate(open_records()):
                 count = index + 1
                 snapshot = record_snapshot(index, record)
-                token = check_record(contract, index, snapshot, findings)
+                token = check_record(contract, index, snapshot, findings, ids)
                 if token is None:
                     continue
                 batch.append((_key_hash(token),))
@@ -112,7 +116,7 @@ def classify_stream(
                 for row in db.execute("SELECT h FROM k GROUP BY h HAVING COUNT(*) > 1")
             }
         if candidates:
-            findings.extend(_duplicates(contract, open_records, candidates))
+            findings.extend(_duplicates(contract, open_records, candidates, ids))
     return StreamClassification(record_count=count, findings=tuple(findings))
 
 
@@ -120,13 +124,14 @@ def _duplicates(
     contract: DataContract,
     open_records: Callable[[], Iterable[Mapping[str, object]]],
     candidates: set[int],
+    ids: Mapping[str, frozenset[object]],
 ) -> list[InvalidRecord]:
     """Second pass: exact key groups among the candidate hashes."""
     groups: dict[tuple[object, ...], list[tuple[int, dict[str, object]]]] = {}
     ignored: list[InvalidRecord] = []
     for index, record in enumerate(open_records()):
         snapshot = record_snapshot(index, record)
-        token = check_record(contract, index, snapshot, ignored)
+        token = check_record(contract, index, snapshot, ignored, ids)
         ignored.clear()
         if token is None or _key_hash(token) not in candidates:
             continue

@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
 from open_data_platform.contracts import decimals, temporal
-from open_data_platform.contracts.model import ContractField, DataContract
+from open_data_platform.contracts.model import (
+    ContractError,
+    ContractField,
+    DataContract,
+)
 
 NULL_VIOLATION = "null_violation"
 TYPE_MISMATCH = "type_mismatch"
 OUT_OF_RANGE = "out_of_range"
+MISSING_REFERENCE = "missing_reference"
 DUPLICATE_PRIMARY_KEY = "duplicate_primary_key"
 
 _INTEGER_RE = re.compile(r"-?(0|[1-9][0-9]*)\Z")
@@ -39,8 +44,12 @@ class InvalidRecord:
 def classify_records(
     contract: DataContract,
     records: Sequence[Mapping[str, object]],
+    *,
+    parents: Mapping[str, frozenset[object]] | None = None,
 ) -> tuple[InvalidRecord, ...]:
-    """Return null, type, range, and duplicate findings. Records stay unchanged.
+    """Return null, type, range, reference, and duplicate findings.
+
+    Records stay unchanged.
 
     A null primary-key value is a null violation and is not grouped as a
     duplicate. When a key repeats, every row in that group is reported.
@@ -52,14 +61,20 @@ def classify_records(
     rounding. A value of the right type below the field's ``minimum`` or above
     its ``maximum`` is out of range; a null or mistyped value has only its
     null or type finding.
+
+    ``parents`` holds the ids of each table the contract's fields refer to
+    (``key_values``). An id absent from its table is a missing reference. A
+    contract with references raises ``ContractError`` without those ids, so
+    the check is never skipped silently.
     """
+    ids = reference_ids(contract, parents)
     findings: list[InvalidRecord] = []
     snapshots: list[dict[str, object]] = []
     groups: dict[tuple[object, ...], list[int]] = {}
     for index, record in enumerate(records):
         snapshot = record_snapshot(index, record)
         snapshots.append(snapshot)
-        token = check_record(contract, index, snapshot, findings)
+        token = check_record(contract, index, snapshot, findings, ids)
         if token is not None:
             groups.setdefault(token, []).append(index)
     duplicated = {
@@ -72,6 +87,41 @@ def classify_records(
             _finding(index, DUPLICATE_PRIMARY_KEY, None, contract, snapshot)
         )
     return tuple(findings)
+
+
+def reference_ids(
+    contract: DataContract, parents: Mapping[str, frozenset[object]] | None
+) -> Mapping[str, frozenset[object]]:
+    """``parents``, once it is known to hold every table the contract refers to."""
+    ids = parents or {}
+    absent = [name for name in contract.referenced_datasets if name not in ids]
+    if absent:
+        msg = (
+            f"{contract.source_id}/{contract.dataset}: the reference check "
+            f"needs the ids of {', '.join(absent)}"
+        )
+        raise ContractError(msg)
+    return ids
+
+
+def key_values(
+    contract: DataContract, records: Iterable[Mapping[str, object]]
+) -> frozenset[object]:
+    """The ids of a table that other tables refer to.
+
+    A row counts even when another of its fields is invalid: its id exists. A
+    null or mistyped key does not.
+    """
+    if len(contract.primary_key) != 1:
+        msg = f"{contract.source_id}/{contract.dataset}: not one primary key field"
+        raise ContractError(msg)
+    key = next(f for f in contract.fields if f.name == contract.primary_key[0])
+    values = (record.get(key.name) for record in records)
+    return frozenset(
+        value
+        for value in values
+        if value is not None and _matches(contract.source_id, key, value)
+    )
 
 
 def record_snapshot(index: int, record: object) -> dict[str, object]:
@@ -87,12 +137,14 @@ def check_record(
     index: int,
     snapshot: dict[str, object],
     findings: list[InvalidRecord],
+    ids: Mapping[str, frozenset[object]],
 ) -> tuple[object, ...] | None:
-    """Append the null, type, and range findings of one record.
+    """Append the null, type, range, and reference findings of one record.
 
-    Returns the primary-key token that the duplicate check groups, or
-    ``None`` when the key is absent, null, mistyped, or unhashable. A key
-    outside its range still identifies its row, so it keeps its token.
+    ``ids`` comes from ``reference_ids``. Returns the primary-key token that
+    the duplicate check groups, or ``None`` when the key is absent, null,
+    mistyped, or unhashable. A key outside its range still identifies its
+    row, so it keeps its token.
     """
     pk_names = contract.primary_key
     pk_ok = True
@@ -117,6 +169,10 @@ def check_record(
         elif _outside_range(field, value):
             findings.append(
                 _finding(index, OUT_OF_RANGE, field.name, contract, snapshot)
+            )
+        elif field.references and value not in ids[field.references.dataset]:
+            findings.append(
+                _finding(index, MISSING_REFERENCE, field.name, contract, snapshot)
             )
     if not contract.primary_key or not pk_ok:
         return None

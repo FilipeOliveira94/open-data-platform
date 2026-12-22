@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 2
+contract_version: 3
 source_id: bioguardia_ops
 dataset: deforestation_alerts
 description: "Optical and radar deforestation alerts and their field validation. A confirmed alert opens an incident. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -66,6 +66,9 @@ fields:
     description: "Reserve, when inside one."
   - name: zone_id
     type: string
+    references:
+      dataset: zones
+      field: zone_id
     nullable: true
     classification: internal
     description: "Zone, when inside one."
@@ -103,3 +106,5 @@ changelog:
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
   - version: 2
     note: "Valid ranges (minimum, maximum, inclusive) on lat, lon, area_ha, confidence: a value outside is an out_of_range finding (ODP-188)."
+  - version: 3
+    note: "References on zone_id (in zones): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import gzip
 import hashlib
+import io
 import json
 import logging
 import sys
@@ -375,7 +377,7 @@ def test_a_schema_version_2_manifest_without_power_source_fails_the_drop(
     _devices(manifest)["schema_version"] = 2
     _put_manifest(store, manifest)
     _assert_rejected(
-        store, Ledger(), "devices", "schema version 2", "contract version 3"
+        store, Ledger(), "devices", "schema version 2", "contract version 4"
     )
 
 
@@ -386,15 +388,15 @@ def test_a_schema_version_1_manifest_with_power_source_fails_the_drop(
     _devices(manifest)["columns"].append({"name": "power_source", "type": "string"})
     _put_manifest(store, manifest)
     _assert_rejected(
-        store, Ledger(), "devices", "schema version 1", "contract version 3"
+        store, Ledger(), "devices", "schema version 1", "contract version 4"
     )
 
 
 @pytest.mark.parametrize(
     ("version", "phrase"),
     [
-        (3, "schema version 3 is not one contract version 3 accepts"),
-        (0, "schema version 0 is not one contract version 3 accepts"),
+        (3, "schema version 3 is not one contract version 4 accepts"),
+        (0, "schema version 0 is not one contract version 4 accepts"),
         ("2", "schema version is not an integer"),
         (True, "schema version is not an integer"),
         (None, "schema version is not an integer"),
@@ -782,3 +784,120 @@ def test_logs_carry_no_record_value(
         k for k in _raw(store) if k.startswith("quarantine/") and "incidents" in k
     )
     assert canary.encode() in store.objects[(RAW, sidecar)]["Body"]
+
+
+# --- References to species and zones of the same drop (ODP-189) -------------------
+
+
+def _rewrite(s3: FakeS3, table: str, edit, version: int = 1) -> None:
+    """Replace a CSV table of the landed drop with ``edit(header, rows)``."""
+    manifest = _manifest(s3, version)
+    entry = next(t for t in manifest["tables"] if t["table"] == table)
+    key = _prefix(version) + entry["file"]
+    text = gzip.decompress(s3.objects[(LANDING, key)]["Body"]).decode()
+    header, *rows = csv.reader(io.StringIO(text))
+    rows = edit(header, rows)
+    out = io.StringIO()
+    csv.writer(out, lineterminator="\n").writerows([header, *rows])
+    body = gzip.compress(out.getvalue().encode(), mtime=0)
+    s3.objects[(LANDING, key)]["Body"] = body
+    entry["rows"], entry["bytes"] = len(rows), len(body)
+    entry["sha256"] = hashlib.sha256(body).hexdigest()
+    _put_manifest(s3, manifest, version)
+
+
+def _set_zone(zone: str, row: int = 0):
+    def edit(header: list[str], rows: list[list[str]]) -> list[list[str]]:
+        rows[row][header.index("zone_id")] = zone
+        return rows
+
+    return edit
+
+
+def _missing(s3: FakeS3, version: int = 1) -> list[tuple[str, int, str]]:
+    """(table, record index, field) of each staged ``missing_reference``."""
+    found = []
+    for key, body in _raw(s3).items():
+        if not key.startswith("quarantine/") or f"-v{version}/" not in key:
+            continue
+        for line in body.decode().splitlines():
+            finding = json.loads(line)
+            if finding["reason"] == "missing_reference":
+                found.append(
+                    (key.split("/")[2], finding["record_index"], finding["field"])
+                )
+    return sorted(found)
+
+
+def _planted(generated: Path, version: int) -> list[str]:
+    path = generated / "evaluation" / drop_prefix(OPS, DAY, version) / "planted.json"
+    return [
+        d["table"]
+        for d in json.loads(path.read_text())["record_defects"]
+        if d["defect"] == "orphan_fk" and d["table"] != "zones"
+    ]
+
+
+def test_a_missing_zone_is_flagged_and_its_id_stays_in_the_sidecar(
+    store: FakeS3, generated: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert _planted(generated, 1) == []
+    planted = "ZON-PLANTED-189"
+    _rewrite(store, "devices", _set_zone(planted, row=3))
+    logger = logging.getLogger("open_data_platform.ingestion")
+    caplog.set_level("INFO", logger=logger.name)
+    logger.addHandler(caplog.handler)
+    try:
+        _land(store, lookback_days=0)
+    finally:
+        logger.removeHandler(caplog.handler)
+    assert _missing(store) == [("devices", 3, "zone_id")]
+    assert "stage=drop_landed" in caplog.text
+    assert planted not in caplog.text
+
+
+def test_the_order_of_the_manifest_does_not_change_the_findings(
+    store: FakeS3,
+) -> None:
+    _rewrite(store, "devices", _set_zone("ZON-X"))
+    results = []
+    for parents_last in (False, True):
+        manifest = _manifest(store)
+        manifest["tables"].sort(
+            key=lambda t: (t["table"] in {"species", "zones"}) == parents_last
+        )
+        _put_manifest(store, manifest)
+        _land(store, lookback_days=0)
+        results.append(
+            {k: v for k, v in _data(store).items() if k.startswith("quarantine/")}
+        )
+    assert results[0] == results[1]
+    assert _missing(store) == [("devices", 0, "zone_id")]
+
+
+def test_version_2_is_checked_against_its_own_zones(
+    store: FakeS3, generated: Path
+) -> None:
+    """The zone is only in version 2, and version 1 is judged without it."""
+    assert _planted(generated, 2) == []
+    _add_version_2(store, generated)
+
+    def add_zone(header: list[str], rows: list[list[str]]) -> list[list[str]]:
+        new = list(rows[0])
+        new[header.index("zone_id")] = "ZON-NEW"
+        return [*rows, new]
+
+    _rewrite(store, "zones", add_zone, version=2)
+    for version in (1, 2):
+        _rewrite(store, "devices", _set_zone("ZON-NEW"), version=version)
+        _land(store, lookback_days=0, version=version)
+    assert _missing(store, 1) == [("devices", 0, "zone_id")]
+    assert _missing(store, 2) == []
+
+
+@pytest.mark.parametrize("table", ["species", "zones"])
+def test_a_drop_whose_species_or_zones_file_has_no_ids_is_rejected(
+    store: FakeS3, table: str
+) -> None:
+    _rewrite(store, table, lambda header, rows: [])
+    _assert_rejected(store, Ledger(), f"{table}.csv.gz has no ids")

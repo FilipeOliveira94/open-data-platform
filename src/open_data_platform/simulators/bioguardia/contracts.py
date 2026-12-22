@@ -6,7 +6,8 @@ unit test fails when a committed contract drifts from the spec. A column that a
 later schema version adds (``since_version``) carries ``since_schema_version``
 and is nullable, and its table's contract accepts files of both schema versions
 (ODP-146). A numeric column in ``valid_ranges`` carries its ``minimum`` and
-``maximum`` (ODP-188).
+``maximum`` (ODP-188). A column in ``references`` names the table and key field
+that must hold its value (ODP-189).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from pathlib import Path
 from open_data_platform.simulators.bioguardia.catalog import CATALOGS
 from open_data_platform.simulators.bioguardia.spec import (
     Column,
+    Reference,
     TableSpec,
     ValidRange,
 )
@@ -79,6 +81,7 @@ def contract_document(spec: TableSpec) -> str:
             column,
             spec.since_version.get(column.name),
             spec.valid_ranges.get(column.name, ValidRange()),
+            spec.references.get(column.name),
         )
     lines.append("changelog:")
     for version, note in enumerate(notes, start=1):
@@ -105,6 +108,16 @@ def _changelog_notes(spec: TableSpec) -> list[str]:
         notes.append(
             f"Valid ranges (minimum, maximum, inclusive) on {ranged}: a value "
             "outside is an out_of_range finding (ODP-188)."
+        )
+    if spec.references:
+        named = ", ".join(
+            f"{c.name} (in {spec.references[c.name].table})"
+            for c in spec.columns
+            if c.name in spec.references
+        )
+        notes.append(
+            f"References on {named}: an id absent from that table's file in the "
+            "same drop is a missing_reference finding (ODP-189)."
         )
     return notes
 
@@ -136,7 +149,12 @@ def _description(spec: TableSpec) -> str:
     return f"{spec.description} {_CHANGE_NOTES[spec.change_type]}"
 
 
-def _field_lines(column: Column, since: str | None, valid: ValidRange) -> list[str]:
+def _field_lines(
+    column: Column,
+    since: str | None,
+    valid: ValidRange,
+    reference: Reference | None,
+) -> list[str]:
     field_type = column.type
     extra: list[str] = []
     if field_type.startswith("decimal("):
@@ -149,6 +167,12 @@ def _field_lines(column: Column, since: str | None, valid: ValidRange) -> list[s
         extra.append(f"    minimum: {valid.minimum}")
     if valid.maximum is not None:
         extra.append(f"    maximum: {valid.maximum}")
+    if reference is not None:
+        extra += [
+            "    references:",
+            f"      dataset: {reference.table}",
+            f"      field: {reference.column}",
+        ]
     # Records of an earlier schema version have no value for a later column.
     nullable = column.nullable or since is not None
     return [

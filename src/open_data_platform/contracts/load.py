@@ -16,6 +16,7 @@ import yaml
 from open_data_platform.contracts.model import (
     CLASSIFICATIONS,
     COMPRESSIONS,
+    DROP_SOURCES,
     FIELD_TYPES,
     GUARDED_UPDATE_PATTERNS,
     MAX_DECIMAL_PRECISION,
@@ -29,7 +30,9 @@ from open_data_platform.contracts.model import (
     ContractError,
     ContractField,
     DataContract,
+    Reference,
 )
+from open_data_platform.ingestion.bioguardia import FIRST_OF_MONTH_TABLES
 from open_data_platform.ingestion.paths import build_raw_object_key
 
 _TOP_LEVEL_KEYS: frozenset[str] = frozenset(
@@ -64,9 +67,13 @@ _DECIMAL_KEYS: frozenset[str] = frozenset({"precision", "scale"})
 _SINCE_KEY = "since_schema_version"
 # Optional on a numeric record field: its inclusive bounds (ODP-188).
 _RANGE_KEYS: frozenset[str] = frozenset({"minimum", "maximum"})
+# Optional on a record field of an export-drop source: the table and key field
+# that must hold its value (ODP-189).
+_REFERENCES_KEY = "references"
+_REFERENCE_KEYS: frozenset[str] = frozenset({"dataset", "field"})
 # Optional keys the record check or the schema version reads. It never reads
 # the envelope, so there they would be silently ignored.
-_RECORD_FIELD_KEYS: frozenset[str] = _RANGE_KEYS | {_SINCE_KEY}
+_RECORD_FIELD_KEYS: frozenset[str] = _RANGE_KEYS | {_SINCE_KEY, _REFERENCES_KEY}
 _GOVERNANCE_KEYS: frozenset[str] = frozenset({"source_family", "owner"})
 _PROVENANCE_KEYS: frozenset[str] = frozenset({"system"})
 _CHANGELOG_KEYS: frozenset[str] = frozenset({"version", "note"})
@@ -118,7 +125,54 @@ def load_contracts(directory: Path | None = None) -> tuple[DataContract, ...]:
     if len(identities) != len(set(identities)):
         msg = "duplicate source_id/dataset among contracts"
         raise ContractError(msg)
+    _check_references(contracts)
     return tuple(contracts)
+
+
+def _check_references(contracts: list[DataContract]) -> None:
+    """Reject a reference whose ids the drop's own files cannot give.
+
+    The target must be a snapshot in every drop of the same source. Otherwise
+    an absent id could only mean that its row was not exported that day.
+    """
+    by_identity = {(c.source_id, c.dataset): c for c in contracts}
+    for contract in contracts:
+        for field in contract.fields:
+            if field.references is None:
+                continue
+            target = by_identity.get((contract.source_id, field.references.dataset))
+            problem = _reference_problem(contract, field, field.references, target)
+            if problem is not None:
+                msg = (
+                    f"{contract.source_id}/{contract.dataset}: "
+                    f"{field.name} {_REFERENCES_KEY}: {problem}"
+                )
+                raise ContractError(msg)
+
+
+def _reference_problem(
+    contract: DataContract,
+    field: ContractField,
+    reference: Reference,
+    target: DataContract | None,
+) -> str | None:
+    name = reference.dataset
+    if contract.source_id not in DROP_SOURCES:
+        return "only a source that lands as export drops can have one"
+    if target is None:
+        return f"{name!r} is not a table of {contract.source_id}"
+    if target is contract:
+        return "it refers to its own table"
+    if target.update_pattern != "snapshot":
+        return f"{name!r} is not a snapshot"
+    if name in FIRST_OF_MONTH_TABLES:
+        return f"{name!r} is not in every drop"
+    if target.primary_key != (reference.field,):
+        return f"{reference.field!r} is not the one primary key field of {name!r}"
+    key = next(f for f in target.fields if f.name == reference.field)
+    if key.field_type != field.field_type:
+        return f"{name}.{key.name} has type {key.field_type}, not {field.field_type}"
+    return None
 
 
 def load_bronze_contracts(
@@ -371,9 +425,28 @@ def _parse_fields(
                 since_schema_version=since,
                 minimum=minimum,
                 maximum=maximum,
+                references=_reference(mapping, item_origin),
             )
         )
     return tuple(fields)
+
+
+def _reference(mapping: dict[str, Any], origin: str) -> Reference | None:
+    """``references``: exactly ``dataset`` and ``field``.
+
+    ``_check_references`` compares them with the other contracts.
+    """
+    if _REFERENCES_KEY not in mapping:
+        return None
+    value = _mapping(mapping[_REFERENCES_KEY], origin, _REFERENCES_KEY)
+    if value.keys() != _REFERENCE_KEYS:
+        names = ", ".join(sorted(_REFERENCE_KEYS))
+        msg = f"{origin}: {_REFERENCES_KEY} needs exactly {names}"
+        raise ContractError(msg)
+    return Reference(
+        dataset=_non_empty_str(value["dataset"], origin, "references.dataset"),
+        field=_non_empty_str(value["field"], origin, "references.field"),
+    )
 
 
 def _valid_range(

@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 3
+contract_version: 4
 source_id: bioguardia_ops
 dataset: devices
 description: "Field devices. The calibration applies to the type's primary metric: smoke_ppm, temp_c, water_level_cm, or vwc_pct; calibrated = raw * gain + offset. Each drop holds the full table; a row absent from a drop left it."
@@ -42,6 +42,9 @@ fields:
     description: "Reserve of the current zone."
   - name: zone_id
     type: string
+    references:
+      dataset: zones
+      field: zone_id
     nullable: false
     classification: internal
     description: "Current zone; changes when the device is relocated."
@@ -125,3 +128,5 @@ changelog:
     note: "Schema version 2 adds power_source (from ODP_BIOGUARDIA_SCHEMA_V2_FROM). One contract version accepts files of schema versions 1 and 2: a field with since_schema_version is absent from earlier files and nullable (ODP-146)."
   - version: 3
     note: "Valid ranges (minimum, maximum, inclusive) on lat, lon: a value outside is an out_of_range finding (ODP-188)."
+  - version: 4
+    note: "References on zone_id (in zones): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
