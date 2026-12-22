@@ -12,7 +12,8 @@ after   Bronze and staging have out_of_range on exactly the planted rows of the
         and Gold has one contract violation for each of those whose table a
         findings model covers. The findings models of before and after differ
         only by those rows, both ways.
-Exit 1 when one fails.
+Exit 1 when one fails. scripts/odp_189_planted_compare.py replaces the
+constants to compare another planted defect with its finding.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ from open_data_platform.simulators.bioguardia.drop import drop_prefix
 
 ROOT = Path(__file__).resolve().parents[1]
 SAVED = "iceberg.odp188_check"
+DEFECT = "invalid_value"
+REASON = "out_of_range"
 LANDED = (
     (date(2026, 10, 1), 1),
     (date(2026, 10, 1), 2),
@@ -41,9 +44,7 @@ IN_FORCE = LANDED[1:]
 AREAS = ("biodiversity", "operations", "restoration", "shared")
 # In no findings model (Filipe, 2026-12-22): flagged in Silver and staged only.
 NOT_IN_GOLD = {"acoustic_recordings", "citizen_reports", "fire_hotspots"}
-TABLES = {
-    t.name: t for t in all_tables() if any(d.kind == "invalid_value" for d in t.defects)
-}
+TABLES = {t.name: t for t in all_tables() if any(d.kind == DEFECT for d in t.defects)}
 Row = tuple[str, ...]
 
 
@@ -60,7 +61,7 @@ def trino(sql: str) -> list[list[str]]:
 
 
 def planted_rows() -> dict[str, set[Row]]:
-    """execution id: the (table, key, column) of its planted invalid values."""
+    """execution id: the (table, key, column) of its planted defects."""
     client = client_from_env(os.environ)
     rows: dict[str, set[Row]] = {}
     for day, version in LANDED:
@@ -69,7 +70,7 @@ def planted_rows() -> dict[str, set[Row]]:
         rows[f"{day}-v{version}"] = {
             (d["table"], d["key"], d["column"])
             for d in json.loads(body["Body"].read())["record_defects"]
-            if d["defect"] == "invalid_value"
+            if d["defect"] == DEFECT and d["table"] in TABLES
         }
     return rows
 
@@ -79,7 +80,7 @@ def key_sql(table: str) -> str:
 
 
 def layer_rows(layer: str) -> dict[Row, str]:
-    """(execution, table, key) of the out_of_range rows: ``_quarantined``.
+    """(execution, table, key) of the rows with the reason: ``_quarantined``.
 
     Bronze has the reasons only, so its value is ``-``.
     """
@@ -90,7 +91,7 @@ def layer_rows(layer: str) -> dict[Row, str]:
             "SELECT regexp_extract(raw_object_key, '/execution_id=([^/]+)/', 1),"
             f" {key_sql(table)}, {flag}"
             f" FROM iceberg.{layer}.bioguardia_ops__{table}"
-            " WHERE _quarantine_reasons LIKE '%out_of_range%'"
+            f" WHERE _quarantine_reasons LIKE '%{REASON}%'"
         ):
             rows[(execution, table, key)] = state
     return rows
@@ -136,13 +137,13 @@ def staged_rows() -> list[tuple[str, Row]]:
             "SELECT quarantine_object_key || '#' || cast(record_index AS varchar),"
             " dataset, business_key, field_name"
             " FROM iceberg.gold_staging.quarantine_findings"
-            " WHERE source_id = 'bioguardia_ops' AND reason = 'out_of_range'"
+            f" WHERE source_id = 'bioguardia_ops' AND reason = '{REASON}'"
         )
     ]
 
 
 def gold_rows(table: str, staged: dict[str, Row]) -> Counter[Row]:
-    """The out_of_range contract violations of one findings model.
+    """The contract violations with the reason in one findings model.
 
     The operations model keys them by sidecar and row, to keep patrol ids out
     of Gold; ``staged`` gives the source key of those.
@@ -150,7 +151,7 @@ def gold_rows(table: str, staged: dict[str, Row]) -> Counter[Row]:
     found: Counter[Row] = Counter()
     for dataset, key, field in trino(
         f"SELECT source_dataset, business_key, field FROM {table}"
-        " WHERE issue_class = 'contract_violation' AND reason = 'out_of_range'"
+        f" WHERE issue_class = 'contract_violation' AND reason = '{REASON}'"
     ):
         name = dataset.removeprefix("bioguardia_ops.")
         if key.startswith("quarantine/"):
@@ -195,8 +196,8 @@ def main(phase: str) -> int:
     if phase == "before":
         by_key = {(t, k, c) for _, t, k, c in in_silver}
         check(f"planted rows in Silver: {held(by_key)}", held(by_key) == len(in_silver))
-        check(f"out_of_range in Silver: {len(silver)}", not silver)
-        check(f"out_of_range in staging: {staged.total()}", not staged)
+        check(f"{REASON} in Silver: {len(silver)}", not silver)
+        check(f"{REASON} in staging: {staged.total()}", not staged)
         return failures
 
     bronze = layer_rows("bronze")
@@ -219,12 +220,12 @@ def main(phase: str) -> int:
             f" (SELECT count(*) FROM (SELECT * FROM {now} EXCEPT ALL"
             f" SELECT * FROM {was})),"
             f" (SELECT count(*) FROM (SELECT * FROM {now} EXCEPT ALL"
-            f" SELECT * FROM {was}) WHERE NOT (reason = 'out_of_range'"
+            f" SELECT * FROM {was}) WHERE NOT (reason = '{REASON}'"
             " AND issue_class = 'contract_violation'))"
         )[0]
         check(
             f"{area} findings: {added} added, {lost} lost, {other} added that are"
-            " not out_of_range violations",
+            f" not {REASON} violations",
             lost == "0" and other == "0",
         )
     check(
