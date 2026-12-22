@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 import pytest
 
 from open_data_platform.contracts.load import (
@@ -99,18 +101,32 @@ def test_pii_is_every_identity_number_name_contact_and_free_text() -> None:
                 )
 
 
-def test_devices_contract_version_2_accepts_schema_versions_1_and_2() -> None:
+def test_each_contract_change_is_one_version_with_its_note() -> None:
+    contracts = {c.dataset: c for c in _bioguardia()}
+    for spec in all_tables():
+        contract = contracts[spec.name]
+        changes = ["(ODP-146)"] * bool(spec.since_version)
+        changes += ["(ODP-188)"] * bool(spec.valid_ranges)
+        assert contract.contract_version == 1 + len(changes), spec.name
+        assert [entry.version for entry in contract.changelog] == list(
+            range(1, contract.contract_version + 1)
+        )
+        for entry, change in zip(contract.changelog[1:], changes, strict=True):
+            assert change in entry.note, spec.name
+    versions = Counter(c.contract_version for c in contracts.values())
+    assert versions == {1: 9, 2: 13, 3: 1}
+    assert contracts["devices"].contract_version == 3
+
+
+def test_devices_contract_accepts_schema_versions_1_and_2() -> None:
     contracts = {c.dataset: c for c in _bioguardia()}
     devices = contracts.pop("devices")
-    assert devices.contract_version == 2
-    assert [entry.version for entry in devices.changelog] == [1, 2]
-    assert "power_source" in devices.changelog[-1].note
+    assert "power_source" in devices.changelog[1].note
     power = next(f for f in devices.fields if f.name == "power_source")
     assert (power.since_schema_version, power.nullable) == (2, True)
     assert devices.schema_versions == (1, 2)
     assert "power_source" not in {f.name for f in devices.for_schema_version(1).fields}
     for contract in contracts.values():
-        assert contract.contract_version == 1, contract.dataset
         assert contract.schema_versions == (1,), contract.dataset
 
 

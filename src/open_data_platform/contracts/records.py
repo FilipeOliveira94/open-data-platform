@@ -13,6 +13,7 @@ from open_data_platform.contracts.model import ContractField, DataContract
 
 NULL_VIOLATION = "null_violation"
 TYPE_MISMATCH = "type_mismatch"
+OUT_OF_RANGE = "out_of_range"
 DUPLICATE_PRIMARY_KEY = "duplicate_primary_key"
 
 _INTEGER_RE = re.compile(r"-?(0|[1-9][0-9]*)\Z")
@@ -39,7 +40,7 @@ def classify_records(
     contract: DataContract,
     records: Sequence[Mapping[str, object]],
 ) -> tuple[InvalidRecord, ...]:
-    """Return null, type, and duplicate findings. The input records stay unchanged.
+    """Return null, type, range, and duplicate findings. Records stay unchanged.
 
     A null primary-key value is a null violation and is not grouped as a
     duplicate. When a key repeats, every row in that group is reported.
@@ -48,7 +49,9 @@ def classify_records(
     Silver uses (``contracts.temporal``), calendar day included. A ``decimal``
     is an ``int`` or a ``Decimal`` that fits the field's precision and scale; a
     ``float`` is a type mismatch, because it has already been through binary
-    rounding.
+    rounding. A value of the right type below the field's ``minimum`` or above
+    its ``maximum`` is out of range; a null or mistyped value has only its
+    null or type finding.
     """
     findings: list[InvalidRecord] = []
     snapshots: list[dict[str, object]] = []
@@ -85,10 +88,11 @@ def check_record(
     snapshot: dict[str, object],
     findings: list[InvalidRecord],
 ) -> tuple[object, ...] | None:
-    """Append the null and type findings of one record.
+    """Append the null, type, and range findings of one record.
 
     Returns the primary-key token that the duplicate check groups, or
-    ``None`` when the key is absent, null, mistyped, or unhashable.
+    ``None`` when the key is absent, null, mistyped, or unhashable. A key
+    outside its range still identifies its row, so it keeps its token.
     """
     pk_names = contract.primary_key
     pk_ok = True
@@ -110,6 +114,10 @@ def check_record(
             )
             if field.name in pk_names:
                 pk_ok = False
+        elif _outside_range(field, value):
+            findings.append(
+                _finding(index, OUT_OF_RANGE, field.name, contract, snapshot)
+            )
     if not contract.primary_key or not pk_ok:
         return None
     token = tuple(snapshot[name] for name in contract.primary_key)
@@ -243,6 +251,25 @@ def _decimal_matches(field: ContractField, value: object) -> bool:
     if isinstance(value, Decimal):
         return decimals.fits(value, field.precision, field.scale)
     return False
+
+
+def _outside_range(field: ContractField, value: object) -> bool:
+    """Whether a value ``_matches`` accepted is outside the field's bounds.
+
+    A float is compared as the decimal its text shows, so 0.3 is not above a
+    maximum of 0.3.
+    """
+    if field.minimum is None and field.maximum is None:
+        return False
+    if isinstance(value, float):
+        number = Decimal(repr(value))
+    elif isinstance(value, int | Decimal):
+        number = Decimal(value)
+    else:
+        return False
+    return (field.minimum is not None and number < field.minimum) or (
+        field.maximum is not None and number > field.maximum
+    )
 
 
 def _finite(value: float) -> bool:

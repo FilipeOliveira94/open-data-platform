@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: infraction_notices
 description: "Fines issued after an investigation. Individual offenders are identified by name and CPF; companies by name and CNPJ. Amounts are BRL. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -62,6 +62,7 @@ fields:
     type: decimal
     precision: 14
     scale: 2
+    minimum: 0
     nullable: false
     classification: internal
     description: "Fine in BRL after any reduction."
@@ -83,3 +84,5 @@ fields:
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid ranges (minimum, maximum, inclusive) on fine_amount_brl: a value outside is an out_of_range finding (ODP-188)."

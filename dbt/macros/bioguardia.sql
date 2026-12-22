@@ -161,16 +161,17 @@ cast(date_trunc('week', {{ day_column }}) as date)
 {%- endmacro %}
 
 {#
-  A condition: no staged finding names the event field of this row (ODP-158).
-  A row without an event day whose event time is a contract violation is
-  already a finding. One without that violation is not: the row was flagged
-  for something else, landing and Silver read the value differently, or the
-  drop landed before landing checked event times. That row stays an
-  event_time_unparsed finding. ``row`` has source_dataset, field,
-  raw_object_key and record_index; ``staged`` is a relation of staged findings
-  in force. A sidecar's key is its object's, under quarantine/ instead of raw/.
+  A condition: no staged finding names this field of this row (ODP-158, any
+  field since ODP-188). A value that landing already reported as a contract
+  violation is not a business anomaly too. One without that violation is: the
+  row was flagged for another field, landing and Silver read the value
+  differently, or the drop landed before landing checked it. It then stays an
+  event_time_unparsed or survival_pct_out_of_range finding. ``row`` has
+  source_dataset, field, raw_object_key and record_index; ``staged`` is a
+  relation of staged findings in force. A sidecar's key is its object's, under
+  quarantine/ instead of raw/.
 #}
-{% macro bioguardia_event_time_unreported(row, staged) -%}
+{% macro bioguardia_field_unreported(row, staged) -%}
 not exists (
   select 1
   from {{ staged }} as q
@@ -183,13 +184,24 @@ not exists (
 
 {#
   Reconciliation reference of event_time_unparsed: the rows without an event
-  day minus those with a staged finding in force on their event field, joined
-  on the object path shared by both keys. ``tables`` lists (dataset, event
-  field).
+  day that no staged finding on their event field reports. ``tables`` lists
+  (dataset, event field).
 #}
 {% macro bioguardia_unreported_event_times(tables) -%}
+{%- set checks = [] -%}
+{%- for dataset, field in tables %}{% set _ = checks.append((dataset, field, 's._event_day is null')) %}{% endfor -%}
+{{ bioguardia_unreported_values(checks) }}
+{%- endmacro %}
+
+{#
+  Reconciliation reference of the anomalies a contract violation replaces: the
+  rows that meet a condition minus those with a staged finding in force on the
+  field, joined on the object path shared by both keys. ``checks`` lists
+  (dataset, field, condition on the Silver row ``s``).
+#}
+{% macro bioguardia_unreported_values(checks) -%}
 select
-{%- for dataset, field in tables %}
+{%- for dataset, field, condition in checks %}
   {% if not loop.first %}+ {% endif %}(
     select count(*)
     from {{ source('silver', 'bioguardia_ops__' ~ dataset) }} as s
@@ -199,7 +211,7 @@ select
       and q.field_name = '{{ field }}'
       and cast(q.record_index as varchar) = cast(s.record_index as varchar)
       and regexp_extract(q.quarantine_object_key, '^quarantine/(.*)[.]jsonl$', 1) = regexp_extract(s.raw_object_key, '^raw/(.*)$', 1)
-    where s._event_day is null and q.source_id is null
+    where {{ condition }} and q.source_id is null
   )
 {%- endfor %}
 {%- endmacro %}

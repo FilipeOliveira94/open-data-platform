@@ -18,6 +18,9 @@ from open_data_platform.simulators.bioguardia.lifecycles import (
     samples_collected_on,
 )
 from open_data_platform.simulators.bioguardia.spec import (
+    AREA_HA,
+    AT_LEAST_ONE,
+    PERCENT,
     Defect,
     Row,
     TableSpec,
@@ -113,6 +116,13 @@ LOTS = TableSpec(
         col("updated_at", "timestamp", "Last change (system time)."),
     ),
     rows=lots_rows,
+    valid_ranges={
+        "seedlings_count": AT_LEAST_ONE,
+        "area_ha": AREA_HA,
+        "survival_pct_30d": PERCENT,
+        "survival_pct_90d": PERCENT,
+        "survival_pct_365d": PERCENT,
+    },
     totals=("seedlings_count", "area_ha"),
     defect_rate=0.003,
     defects=(
@@ -261,6 +271,7 @@ CANOPY = TableSpec(
         ),
     ),
     rows=canopy_rows,
+    valid_ranges={"canopy_cover_pct": PERCENT},
     totals=("agb_mg_ha",),
     defect_rate=0.002,
     defects=(Defect("invalid_value", "canopy_cover_pct", "130.00"),),

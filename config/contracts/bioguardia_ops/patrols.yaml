@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: patrols
 description: "Ranger patrols. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -72,6 +72,7 @@ fields:
     type: decimal
     precision: 7
     scale: 2
+    minimum: 0
     nullable: true
     classification: internal
     description: "Distance covered, from the track; empty until it ends."
@@ -88,3 +89,5 @@ fields:
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid ranges (minimum, maximum, inclusive) on distance_km: a value outside is an out_of_range finding (ODP-188)."

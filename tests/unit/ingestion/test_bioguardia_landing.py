@@ -344,7 +344,7 @@ def _devices(manifest: dict) -> dict:
     return next(t for t in manifest["tables"] if t["table"] == "devices")
 
 
-def test_a_schema_version_1_drop_lands_under_devices_contract_version_2(
+def test_a_schema_version_1_drop_lands_under_the_devices_contract(
     store: FakeS3,
 ) -> None:
     entry = _devices(_manifest(store))
@@ -375,7 +375,7 @@ def test_a_schema_version_2_manifest_without_power_source_fails_the_drop(
     _devices(manifest)["schema_version"] = 2
     _put_manifest(store, manifest)
     _assert_rejected(
-        store, Ledger(), "devices", "schema version 2", "contract version 2"
+        store, Ledger(), "devices", "schema version 2", "contract version 3"
     )
 
 
@@ -386,15 +386,15 @@ def test_a_schema_version_1_manifest_with_power_source_fails_the_drop(
     _devices(manifest)["columns"].append({"name": "power_source", "type": "string"})
     _put_manifest(store, manifest)
     _assert_rejected(
-        store, Ledger(), "devices", "schema version 1", "contract version 2"
+        store, Ledger(), "devices", "schema version 1", "contract version 3"
     )
 
 
 @pytest.mark.parametrize(
     ("version", "phrase"),
     [
-        (3, "schema version 3 is not one contract version 2 accepts"),
-        (0, "schema version 0 is not one contract version 2 accepts"),
+        (3, "schema version 3 is not one contract version 3 accepts"),
+        (0, "schema version 0 is not one contract version 3 accepts"),
         ("2", "schema version is not an integer"),
         (True, "schema version is not an integer"),
         (None, "schema version is not an integer"),

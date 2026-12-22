@@ -33,7 +33,7 @@ Limits: the change `MERGE` and its check read the whole Silver change table and 
 
 ### Landing a drop again (ODP-158)
 
-A change to landing's validation rule does not reach drops that are already in raw: their quarantine sidecars hold the old findings, and incremental Bronze skips an execution it has registered, so a Silver rebuild alone changes nothing. ODP-158 added `type_mismatch` for a timestamp or date that does not parse. Only BioGuardia drops landed before it need the steps below. Each drop must still be in `odp-landing`.
+A change to landing's validation rule does not reach drops that are already in raw: their quarantine sidecars hold the old findings, and incremental Bronze skips an execution it has registered, so a Silver rebuild alone changes nothing. ODP-158 added `type_mismatch` for a timestamp or date that does not parse, and ODP-188 added `out_of_range` for a value outside its contract field's range. Only BioGuardia drops landed before either one need the steps below. Each drop must still be in `odp-landing`.
 
 1. Land each export date again, for `bioguardia_ops` and for `bioguardia_finance`. Without `--export-version` this lands the newest released version of the date. The raw files keep their bytes and ETags; the sidecars are rewritten. The sidecars of a superseded version 1 stay as they were, and nothing reads them.
 
@@ -63,7 +63,7 @@ A change to landing's validation rule does not reach drops that are already in r
       --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
    ```
 
-Keep `transform_lakehouse` paused from step 1 to step 3. An ordinary refresh in between stages the new sidecars but not the Bronze reasons, so Gold would report a `type_mismatch` for a row that Silver still holds with `_quarantined = false`. Before step 1, Gold reports those rows as `event_time_unparsed`.
+Keep `transform_lakehouse` paused from step 1 to step 3. An ordinary refresh in between stages the new sidecars but not the Bronze reasons, so Gold would report a violation for a row that Silver still holds with `_quarantined = false`. Landing one old date again by hand, or clearing its landing task, does the same until the rebuild. Before step 1, Gold reports a row whose event time did not parse as `event_time_unparsed`, a survival value outside 0 to 100 as `survival_pct_out_of_range`, and no other value outside its range.
 
 ## SCD Type 2 (ODP-96)
 

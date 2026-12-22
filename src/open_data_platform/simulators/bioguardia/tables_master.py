@@ -10,6 +10,9 @@ from open_data_platform.simulators.bioguardia.clock import DAY_SECONDS, local_mi
 from open_data_platform.simulators.bioguardia.context import DayContext
 from open_data_platform.simulators.bioguardia.rng import Rng
 from open_data_platform.simulators.bioguardia.spec import (
+    AREA_HA,
+    LATITUDE,
+    LONGITUDE,
     Defect,
     Row,
     TableSpec,
@@ -186,6 +189,11 @@ RESERVES = TableSpec(
         ),
     ),
     rows=reserves_rows,
+    valid_ranges={
+        "centroid_lat": LATITUDE,
+        "centroid_lon": LONGITUDE,
+        "area_ha": AREA_HA,
+    },
     totals=("area_ha",),
     defect_rate=0.004,
     defects=(Defect("duplicate_exact"), Defect("invalid_value", "area_ha", "-1250.00")),
@@ -299,6 +307,11 @@ ZONES = TableSpec(
         ),
     ),
     rows=zones_rows,
+    valid_ranges={
+        "centroid_lat": LATITUDE,
+        "centroid_lon": LONGITUDE,
+        "area_ha": AREA_HA,
+    },
     totals=("area_ha",),
     defect_rate=0.001,
     defects=(Defect("orphan_fk", "reserve_id", "RSV-9999"), Defect("duplicate_exact")),
@@ -518,6 +531,7 @@ DEVICES = TableSpec(
         ),
     ),
     rows=devices_rows,
+    valid_ranges={"lat": LATITUDE, "lon": LONGITUDE},
     totals=("calibration_offset",),
     defect_rate=0.0005,
     defects=(
