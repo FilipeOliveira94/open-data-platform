@@ -16,6 +16,12 @@ from open_data_platform.simulators.bioguardia.lifecycles import (
 )
 from open_data_platform.simulators.bioguardia.rng import Rng, cumulative
 from open_data_platform.simulators.bioguardia.spec import (
+    AREA_HA,
+    AT_LEAST_ONE,
+    LATITUDE,
+    LONGITUDE,
+    PERCENT,
+    SHARE,
     Defect,
     Row,
     TableSpec,
@@ -156,6 +162,7 @@ RECORDINGS = TableSpec(
         col("enclosure_temp_c", "decimal(4,1)", "Temperature inside the enclosure."),
     ),
     rows=recordings_rows,
+    valid_ranges={"duration_s": AT_LEAST_ONE, "battery_pct": PERCENT},
     totals=("file_bytes",),
     time_column="started_at",
     defect_rate=0.00002,
@@ -265,6 +272,7 @@ DETECTIONS = TableSpec(
         col("classifier_version", "string", "Version of the on-device classifier."),
     ),
     rows=detections_rows,
+    valid_ranges={"duration_s": AT_LEAST_ONE, "confidence": SHARE},
     totals=("confidence",),
     time_column="detected_at",
     defect_rate=0.00002,
@@ -507,6 +515,7 @@ HOTSPOTS = TableSpec(
         col("zone_id", "string", "Zone, when the pixel is inside one.", nullable=True),
     ),
     rows=hotspots_rows,
+    valid_ranges={"lat": LATITUDE, "lon": LONGITUDE},
     totals=("frp_mw",),
     time_column="detected_at",
     defect_rate=0.002,
@@ -607,6 +616,12 @@ DEFORESTATION = TableSpec(
         col("updated_at", "timestamp", "Last change (system time)."),
     ),
     rows=deforestation_rows,
+    valid_ranges={
+        "lat": LATITUDE,
+        "lon": LONGITUDE,
+        "area_ha": AREA_HA,
+        "confidence": SHARE,
+    },
     totals=("area_ha",),
     defect_rate=0.003,
     defects=(

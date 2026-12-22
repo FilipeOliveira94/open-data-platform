@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: planting_lots
 description: "Restoration plantings with native trees and their survival checks. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -45,6 +45,7 @@ fields:
     description: "Planting date."
   - name: seedlings_count
     type: integer
+    minimum: 1
     nullable: false
     classification: internal
     description: "Seedlings planted."
@@ -52,6 +53,7 @@ fields:
     type: decimal
     precision: 8
     scale: 2
+    minimum: 0.01
     nullable: false
     classification: internal
     description: "Planted area."
@@ -64,6 +66,8 @@ fields:
     type: decimal
     precision: 5
     scale: 2
+    minimum: 0
+    maximum: 100
     nullable: true
     classification: internal
     description: "Survival at the 30-day check."
@@ -71,6 +75,8 @@ fields:
     type: decimal
     precision: 5
     scale: 2
+    minimum: 0
+    maximum: 100
     nullable: true
     classification: internal
     description: "Survival at the 90-day check."
@@ -78,6 +84,8 @@ fields:
     type: decimal
     precision: 5
     scale: 2
+    minimum: 0
+    maximum: 100
     nullable: true
     classification: internal
     description: "Survival at the 365-day check."
@@ -94,3 +102,5 @@ fields:
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid ranges (minimum, maximum, inclusive) on seedlings_count, area_ha, survival_pct_30d, survival_pct_90d, survival_pct_365d: a value outside is an out_of_range finding (ODP-188)."

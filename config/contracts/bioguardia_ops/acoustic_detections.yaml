@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: acoustic_detections
 description: "Classifier detections. Species frequency follows a Zipf law per reserve; `human_voice` marks recordings with people talking. Each drop holds only the new records of the export date."
@@ -55,6 +55,7 @@ fields:
     description: "Segment offset inside the recording."
   - name: duration_s
     type: integer
+    minimum: 1
     nullable: false
     classification: internal
     description: "Segment length (3 s)."
@@ -62,6 +63,8 @@ fields:
     type: decimal
     precision: 4
     scale: 3
+    minimum: 0
+    maximum: 1
     nullable: false
     classification: internal
     description: "Classifier confidence, 0.100 to 0.990."
@@ -73,3 +76,5 @@ fields:
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid ranges (minimum, maximum, inclusive) on duration_s, confidence: a value outside is an out_of_range finding (ODP-188)."

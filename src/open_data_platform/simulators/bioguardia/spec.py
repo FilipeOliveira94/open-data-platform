@@ -6,6 +6,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from open_data_platform.simulators.bioguardia.geography import BRAZIL_LAT, BRAZIL_LON
+
 if TYPE_CHECKING:
     from open_data_platform.simulators.bioguardia.context import DayContext
 
@@ -37,6 +39,24 @@ class Defect:
     value: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ValidRange:
+    """The inclusive bounds of a numeric column; ``None`` leaves a side open."""
+
+    minimum: float | None = None
+    maximum: float | None = None
+
+
+LATITUDE = ValidRange(*BRAZIL_LAT)
+LONGITUDE = ValidRange(*BRAZIL_LON)
+PERCENT = ValidRange(0, 100)
+SHARE = ValidRange(0, 1)
+NOT_NEGATIVE = ValidRange(0)
+AT_LEAST_ONE = ValidRange(1)
+# Above zero at the two decimals an area has.
+AREA_HA = ValidRange(0.01)
+
+
 @dataclass(frozen=True)
 class TableSpec:
     name: str
@@ -54,6 +74,9 @@ class TableSpec:
     defects: tuple[Defect, ...] = ()
     present: Callable[[DayContext], bool] = field(default=lambda ctx: True)
     since_version: dict[str, str] = field(default_factory=dict)
+    # Column -> its valid values, checked at landing (ODP-188). Every planted
+    # ``invalid_value`` is outside its column's range.
+    valid_ranges: dict[str, ValidRange] = field(default_factory=dict)
 
     @property
     def file_name(self) -> str:

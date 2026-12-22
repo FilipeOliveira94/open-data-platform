@@ -7,10 +7,12 @@ They do not validate source payloads and they do not store a lineage graph.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from decimal import Decimal
 
 FIELD_TYPES: frozenset[str] = frozenset(
     {"string", "integer", "number", "decimal", "boolean", "timestamp", "date", "json"}
 )
+NUMERIC_FIELD_TYPES: frozenset[str] = frozenset({"integer", "number", "decimal"})
 # Iceberg, Spark, and Trino all cap DECIMAL precision at 38 digits.
 MAX_DECIMAL_PRECISION = 38
 CLASSIFICATIONS: frozenset[str] = frozenset({"public", "internal", "pii"})
@@ -56,6 +58,8 @@ class ContractField:
     ``precision`` digits, ``scale`` of them after the decimal point.
     ``since_schema_version`` is set on a record field that the source added in
     that schema version: files of an earlier version do not have it (ODP-146).
+    ``minimum`` and ``maximum`` are the inclusive bounds of a numeric record
+    field's valid values, either alone or both (ODP-188).
     """
 
     name: str
@@ -66,6 +70,8 @@ class ContractField:
     precision: int | None = None
     scale: int | None = None
     since_schema_version: int | None = None
+    minimum: Decimal | None = None
+    maximum: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)

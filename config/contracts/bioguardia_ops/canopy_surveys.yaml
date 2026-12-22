@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: canopy_surveys
 description: "Canopy structure and biomass estimates from drone LiDAR. Absent from the drop on other days by design. Each drop holds only the new records of the export date."
@@ -68,6 +68,8 @@ fields:
     type: decimal
     precision: 5
     scale: 2
+    minimum: 0
+    maximum: 100
     nullable: false
     classification: internal
     description: "Canopy cover."
@@ -81,3 +83,5 @@ fields:
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid ranges (minimum, maximum, inclusive) on canopy_cover_pct: a value outside is an out_of_range finding (ODP-188)."

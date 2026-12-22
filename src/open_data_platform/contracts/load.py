@@ -7,6 +7,7 @@ declared on the contract and enforced by later ingestion issues.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from open_data_platform.contracts.model import (
     FIELD_TYPES,
     GUARDED_UPDATE_PATTERNS,
     MAX_DECIMAL_PRECISION,
+    NUMERIC_FIELD_TYPES,
     ON_INVALID_POLICIES,
     PAYLOAD_FORMATS,
     PROVENANCE_SYSTEMS,
@@ -60,6 +62,11 @@ _DECIMAL_KEYS: frozenset[str] = frozenset({"precision", "scale"})
 # Optional on a record field (not an envelope or key field): the source schema
 # version that added it; the field must be nullable (ODP-146).
 _SINCE_KEY = "since_schema_version"
+# Optional on a numeric record field: its inclusive bounds (ODP-188).
+_RANGE_KEYS: frozenset[str] = frozenset({"minimum", "maximum"})
+# Optional keys the record check or the schema version reads. It never reads
+# the envelope, so there they would be silently ignored.
+_RECORD_FIELD_KEYS: frozenset[str] = _RANGE_KEYS | {_SINCE_KEY}
 _GOVERNANCE_KEYS: frozenset[str] = frozenset({"source_family", "owner"})
 _PROVENANCE_KEYS: frozenset[str] = frozenset({"system"})
 _CHANGELOG_KEYS: frozenset[str] = frozenset({"version", "note"})
@@ -322,7 +329,7 @@ def _parse_fields(
         mapping = _mapping(item, item_origin, "field")
         allowed = _FIELD_KEYS | _DECIMAL_KEYS
         if label == "fields":
-            allowed |= {_SINCE_KEY}
+            allowed |= _RECORD_FIELD_KEYS
         _reject_unknown(mapping, allowed, item_origin, "field")
         missing = _FIELD_KEYS - mapping.keys()
         if missing:
@@ -336,6 +343,7 @@ def _parse_fields(
         seen.add(name)
         field_type = _choice(mapping["type"], FIELD_TYPES, item_origin, "type")
         precision, scale = _decimal_bounds(mapping, field_type, item_origin)
+        minimum, maximum = _valid_range(mapping, field_type, item_origin)
         nullable = _bool(mapping["nullable"], item_origin, "nullable")
         since: int | None = None
         if _SINCE_KEY in mapping:
@@ -361,9 +369,42 @@ def _parse_fields(
                 precision=precision,
                 scale=scale,
                 since_schema_version=since,
+                minimum=minimum,
+                maximum=maximum,
             )
         )
     return tuple(fields)
+
+
+def _valid_range(
+    mapping: dict[str, Any],
+    field_type: str,
+    origin: str,
+) -> tuple[Decimal | None, Decimal | None]:
+    present = _RANGE_KEYS & mapping.keys()
+    if present and field_type not in NUMERIC_FIELD_TYPES:
+        names = ", ".join(sorted(present))
+        msg = f"{origin}: {names} is only valid on a numeric field"
+        raise ContractError(msg)
+    minimum = _bound(mapping, "minimum", origin)
+    maximum = _bound(mapping, "maximum", origin)
+    if minimum is not None and maximum is not None and minimum > maximum:
+        msg = f"{origin}: minimum is above maximum"
+        raise ContractError(msg)
+    return minimum, maximum
+
+
+def _bound(mapping: dict[str, Any], key: str, origin: str) -> Decimal | None:
+    """One bound as the exact decimal the YAML shows, never a binary float."""
+    if key not in mapping:
+        return None
+    value = mapping[key]
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        bound = Decimal(str(value))
+        if bound.is_finite():
+            return bound
+    msg = f"{origin}: {key} must be a finite number"
+    raise ContractError(msg)
 
 
 def _decimal_bounds(
