@@ -209,8 +209,8 @@ def readings_ref(snapshots: dict, part: Slice) -> str:
 
 def _both_ways(left: str, right: str) -> str:
     return (
-        f"SELECT (SELECT count(*) FROM ({left} EXCEPT ALL {right}))"
-        f" + (SELECT count(*) FROM ({right} EXCEPT ALL {left}))"
+        f"SELECT (SELECT count(*) FROM (({left}) EXCEPT ALL ({right})))"
+        f" + (SELECT count(*) FROM (({right}) EXCEPT ALL ({left})))"
     )
 
 
