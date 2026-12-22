@@ -121,9 +121,17 @@ def source_key(business_key: str) -> str:
 
 
 def staged_rows() -> list[tuple[str, Row]]:
-    """Each staged finding: sidecar#row#field and its (table, key, field)."""
+    """Each finding: sidecar#row#field and its (execution, table, key, field)."""
     return [
-        (f"{sidecar}#{field}", (dataset, source_key(key), field))
+        (
+            f"{sidecar}#{field}",
+            (
+                sidecar.split("/execution_id=")[1].split("/")[0],
+                dataset,
+                source_key(key),
+                field,
+            ),
+        )
         for sidecar, dataset, key, field in trino(
             "SELECT quarantine_object_key || '#' || cast(record_index AS varchar),"
             " dataset, business_key, field_name"
@@ -144,11 +152,13 @@ def gold_rows(table: str, staged: dict[str, Row]) -> Counter[Row]:
         f"SELECT source_dataset, business_key, field FROM {table}"
         " WHERE issue_class = 'contract_violation' AND reason = 'out_of_range'"
     ):
+        name = dataset.removeprefix("bioguardia_ops.")
         if key.startswith("quarantine/"):
-            found[staged.get(f"{key}#{field}", ("not staged", "", field))] += 1
+            _, table_name, row_key, _ = staged.get(f"{key}#{field}", ("", "", "", ""))
+            source = row_key if table_name == name else "not staged"
         else:
-            name = dataset.removeprefix("bioguardia_ops.")
-            found[(name, source_key(key), field)] += 1
+            source = source_key(key)
+        found[(name, source, field)] += 1
     return found
 
 
@@ -173,6 +183,8 @@ def main(phase: str) -> int:
     in_gold = {row for row in in_silver if row[1] not in NOT_IN_GOLD}
     print(f"planted per execution: { {e: len(rows) for e, rows in planted.items()} }")
     print(f"in force: {len(landed)}, in Silver: {len(in_silver)}, Gold: {len(in_gold)}")
+    replaced = Counter(row[1] for row in landed - in_silver)
+    print(f"in replaced snapshots: {dict(sorted(replaced.items()))}")
     print(f"planted tables and fields: {len({(t, c) for _, t, _, c in landed})}")
     check("something was planted", len(in_gold) > 0)
 
@@ -191,7 +203,7 @@ def main(phase: str) -> int:
     check(f"Bronze rows: {len(bronze)}", set(bronze) == {row[:3] for row in landed})
     check(
         f"staged findings: {staged.total()} on {len(staged)} rows",
-        staged == Counter((t, k, c) for _, t, k, c in landed),
+        staged == Counter(landed),
     )
     check(f"Silver rows: {len(silver)}", set(silver) == {row[:3] for row in in_silver})
     check("each is quarantined", set(silver.values()) == {"true"})
@@ -207,11 +219,12 @@ def main(phase: str) -> int:
             f" (SELECT count(*) FROM (SELECT * FROM {now} EXCEPT ALL"
             f" SELECT * FROM {was})),"
             f" (SELECT count(*) FROM (SELECT * FROM {now} EXCEPT ALL"
-            f" SELECT * FROM {was}) WHERE reason <> 'out_of_range')"
+            f" SELECT * FROM {was}) WHERE NOT (reason = 'out_of_range'"
+            " AND issue_class = 'contract_violation'))"
         )[0]
         check(
-            f"{area} findings: {added} added, {lost} lost, {other} added for"
-            " another reason",
+            f"{area} findings: {added} added, {lost} lost, {other} added that are"
+            " not out_of_range violations",
             lost == "0" and other == "0",
         )
     check(
