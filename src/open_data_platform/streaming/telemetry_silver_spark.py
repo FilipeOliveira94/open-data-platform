@@ -294,8 +294,23 @@ def parsed(frame: Any, stream: str) -> Any:
         .when(event > gateway + F.lit(AHEAD_MICROS), F.lit(CLOCK_AHEAD))
         .when(event < gateway - F.lit(BEHIND_MICROS), F.lit(CLOCK_BEHIND))
     )
-    return out.withColumn("valid", F.coalesce(valid, F.lit(False))).withColumn(
-        "reason", reason
+    # Only what the later steps read: the raw payload would otherwise go
+    # through the dedup shuffle and the cache beside its parsed fields.
+    return (
+        out.withColumn("valid", F.coalesce(valid, F.lit(False)))
+        .withColumn("reason", reason)
+        .select(
+            "event_id",
+            "event_time",
+            "topic",
+            "kafka_partition",
+            "kafka_offset",
+            "kafka_ts",
+            "_p",
+            "gateway_time",
+            "valid",
+            "reason",
+        )
     )
 
 
@@ -651,7 +666,9 @@ def run_stream(
         return {"skipped": True}
     new = _appended(spark, table, None if plan.full_rebuild else start, end)
     if not plan.full_rebuild:
-        new = new.persist(StorageLevel.MEMORY_AND_DISK)
+        # Every cache of event rows is on disk: a backlog after a stop is many
+        # times an hourly run and must fit the same driver heap.
+        new = new.persist(StorageLevel.DISK_ONLY)
     try:
         return _run_stream(
             spark, plan, stream, writer, devices, devices_hours, say, new
@@ -730,7 +747,7 @@ def _run_stream(
         "latest_gateway": None if latest is None else latest.isoformat(),
     }
     if rows is not None:
-        best = survivors(parsed(rows, stream)).persist(StorageLevel.MEMORY_AND_DISK)
+        best = survivors(parsed(rows, stream)).persist(StorageLevel.DISK_ONLY)
         try:
             bad = best.where(F.col("reason").isNotNull())
             good = best.where(F.col("reason").isNull())
@@ -740,14 +757,14 @@ def _run_stream(
             writer.hours(quarantine_ds, quarantine, hours)
             if stream == "readings":
                 silver = readings_rows(spark, good, devices, plan.run_label).persist(
-                    StorageLevel.MEMORY_AND_DISK
+                    StorageLevel.DISK_ONLY
                 )
             else:
                 silver = health_rows(good, plan.run_label)
             writer.hours(silver_ds, silver, hours)
             if stream == "readings":
                 per_device = device_hour_rows(silver, plan.run_label).persist(
-                    StorageLevel.MEMORY_AND_DISK
+                    StorageLevel.DISK_ONLY
                 )
                 writer.hours(tables[2], per_device, hours)
                 writer.hours(
