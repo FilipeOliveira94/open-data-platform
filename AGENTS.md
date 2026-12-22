@@ -186,9 +186,9 @@ Prompts for planning, implementing and closing an issue are in `docs/agent-workf
 
 Roles (flow in force since 2026-11-24):
 
-- **Filipe** picks the issue, approves plans, reviews the PR, merges it (GitHub deletes the merged branch automatically), and makes final decisions. He confirms any switch to Fable.
-- **Claude in T3 Code** (Claude Opus 5.5) implements each issue: rating, plan, implement, run checks, tests and the review gates, commit. The agent never merges.
-- **Review subagents** (Sonnet 5.5): `po-reviewer` checks the plan of every issue rated Hi risk or Lg size, and the finished branch of every issue rated above Sm + Lo, against the acceptance criteria; `code-reviewer` checks the branch for bugs, security issues and regressions. They report; they never edit, merge or push.
+- **Filipe** picks the issue, approves plans, reviews the PR, merges it (GitHub deletes the merged branch automatically), and makes final decisions. He decides any switch of a thread's model or effort.
+- **Claude in T3 Code** (Claude Opus) implements each issue: rating, plan, implement, run checks, tests and the review gates, commit. The agent never merges.
+- **Review subagents** (Sonnet): `po-reviewer` checks the plan of every issue rated Hi risk or Lg size, and the finished branch of every issue rated above Sm + Lo, against the acceptance criteria; `code-reviewer` checks the branch for bugs, security issues and regressions. They report; they never edit, merge or push.
 
 No agent merges, deletes a branch or pushes `main`.
 
