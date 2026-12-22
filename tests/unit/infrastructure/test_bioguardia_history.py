@@ -110,8 +110,14 @@ def test_settings_refuse_another_identity(history, name: str, value: str) -> Non
 
 def test_settings_replace_the_checkouts_own(history) -> None:
     env = history.settings(
-        {"HOME": "/home/someone", "COMPOSE_PROJECT_NAME": "worktree", "MINE": "kept"}
+        {
+            "HOME": "/home/someone",
+            "COMPOSE_PROJECT_NAME": "worktree",
+            "ODP_101_R3_PLANTED": "0",
+            "MINE": "kept",
+        }
     )
+    assert env["ODP_101_R3_PLANTED"] == "1"
     # .env.example says scale 1; the pin comes after it.
     assert env["ODP_BIOGUARDIA_SCALE"] == "0.1"
     assert env["COMPOSE_PROJECT_NAME"] == "odp-bioguardia-history"
