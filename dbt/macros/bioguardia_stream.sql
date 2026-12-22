@@ -16,21 +16,45 @@
   never a row value (AGENTS.md section 8).
 #}
 
-{# False only when the build found a telemetry Silver run whose checks did not
-   pass (medallion_build.py telemetry_checked). R2 then changes nothing; a
-   first build still creates its tables, with no day compared. #}
+{# False when R2 cannot trust what it would read: the build found a telemetry
+   Silver run that did not finish or whose checks did not pass
+   (medallion_build.py telemetry_checked), or telemetry tables are missing
+   (bioguardia_stream_removed). R2 then changes nothing; a first build still
+   creates its tables, with no day compared. #}
 {% macro bioguardia_stream_checked() -%}
-  {{ return(var('bioguardia_stream_checked', true) is sameas true) }}
+  {%- if var('bioguardia_stream_checked', true) is not sameas true -%}{{ return(false) }}{%- endif -%}
+  {{ return(not bioguardia_stream_removed()) }}
+{%- endmacro %}
+
+{# Whether telemetry tables are missing in a way that says nothing about what
+   landed: some exist and others do not (Bronze streams and Silver has not run
+   yet), or none does although the landed table holds their events. The days
+   compared before stay. A --full-refresh of the three tables starts over. #}
+{% macro bioguardia_stream_removed() -%}
+  {%- if not execute or bioguardia_stream_ready() -%}{{ return(false) }}{%- endif -%}
+  {%- set tables = bioguardia_stream_tables() -%}
+  {%- if tables['found'] -%}
+    {%- do log('R2: telemetry tables are missing: ' ~ tables['missing'] | join(', '), info=true) -%}
+    {{ return(true) }}
+  {%- endif -%}
+  {%- set landed = this if model.name == 'mart_bioguardia_stream_landed' else ref('mart_bioguardia_stream_landed') -%}
+  {%- if adapter.get_relation(database=landed.database, schema=landed.schema, identifier=landed.identifier) is none -%}{{ return(false) }}{%- endif -%}
+  {{ return(run_query('select 1 from ' ~ landed ~ ' limit 1').rows | length > 0) }}
 {%- endmacro %}
 
 {#
-  Whether the telemetry tables exist. A batch-only stack (ODP-187) has none of
-  them: R2 reads that as an empty stream and every day is not_streamed. Some
-  without the others is a broken stack, and the build stops: an absent table
-  must never read as "nothing landed".
+  Whether every telemetry table exists. A batch-only stack (ODP-187) has none
+  of them: R2 reads that as an empty stream and every day is not_streamed.
+  Some without the others never reads as "nothing landed": see
+  bioguardia_stream_removed.
 #}
 {% macro bioguardia_stream_ready() -%}
   {%- if not execute -%}{{ return(true) }}{%- endif -%}
+  {{ return(bioguardia_stream_tables()['missing'] | length == 0) }}
+{%- endmacro %}
+
+{# The telemetry tables R2 reads, as {'found': [name], 'missing': [name]}. #}
+{% macro bioguardia_stream_tables() -%}
   {%- set found = [] -%}
   {%- set missing = [] -%}
   {%- for relation in [
@@ -46,10 +70,7 @@
     {%- set held = adapter.get_relation(database=relation.database, schema=relation.schema, identifier=relation.identifier) -%}
     {%- do (missing if held is none else found).append(relation.schema ~ '.' ~ relation.identifier) -%}
   {%- endfor -%}
-  {%- if found and missing -%}
-    {%- do exceptions.raise_compiler_error('R2: telemetry tables are missing: ' ~ missing | join(', ') ~ '. Run make telemetry-silver first.') -%}
-  {%- endif -%}
-  {{ return(missing | length == 0) }}
+  {{ return({'found': found, 'missing': missing}) }}
 {%- endmacro %}
 
 {#
@@ -105,7 +126,7 @@
 {% macro bioguardia_stream_changes() -%}
   {%- if not execute -%}{{ return({'dates': [], 'states': []}) }}{%- endif -%}
   {%- if is_incremental() and not bioguardia_stream_checked() -%}
-    {%- do log('R2: a telemetry Silver run has not passed its checks; stream tables unchanged', info=true) -%}
+    {%- do log('R2: telemetry Silver is unfinished or unchecked, or its tables are gone; stream tables unchanged', info=true) -%}
     {{ return({'dates': [], 'states': []}) }}
   {%- endif -%}
   {%- set query -%}

@@ -90,13 +90,14 @@ def test_only_r2_reads_the_telemetry_sources() -> None:
     assert readers == {LANDED, COMPLETENESS}
 
 
-def test_a_partly_missing_stream_stops_the_build() -> None:
-    ready = _macro(MACROS, "bioguardia_stream_ready")
+def test_a_partly_missing_stream_keeps_the_tables() -> None:
+    tables = _macro(MACROS, "bioguardia_stream_tables")
     for source in ("silver_telemetry", "bronze_telemetry"):
         for table in _sources()[source]["tables"]:
-            assert f"source('{source}', '{table['name']}')" in ready
-    assert "if found and missing" in ready
-    assert "raise_compiler_error" in ready
+            assert f"source('{source}', '{table['name']}')" in tables
+    removed = _macro(MACROS, "bioguardia_stream_removed")
+    some = removed[removed.index("if tables['found']") :]
+    assert some.index("return(true)") < some.index("endif")
 
 
 # --- the replacing MERGE ----------------------------------------------------
@@ -138,6 +139,14 @@ def test_an_unchecked_stream_runs_no_merge() -> None:
     assert "gold_replace_merge_sql" in merge
 
 
+def test_removed_telemetry_tables_count_as_unchecked() -> None:
+    # Otherwise "no table" reads as "nothing landed" and the strategy deletes
+    # every day compared before. The step `gone` of the live check runs it.
+    checked = _macro(MACROS, "bioguardia_stream_checked")
+    assert "return(not bioguardia_stream_removed())" in checked
+    assert f"depends_on: {{{{ ref('{LANDED}') }}}}" in _sql(FINDINGS)
+
+
 @pytest.mark.parametrize("model", [LANDED, COMPLETENESS, FINDINGS])
 def test_every_r2_table_uses_replace_days_with_not_null_keys(model: str) -> None:
     config = re.search(
@@ -160,7 +169,9 @@ def test_every_r2_table_uses_replace_days_with_not_null_keys(model: str) -> None
 
 def test_compile_time_values_are_dates_streams_and_file_states() -> None:
     """AGENTS.md section 8: no event id, device or payload in a statement."""
-    assert MACROS.count("run_query(") == 1
+    # The other query returns a constant: whether the landed table has a row.
+    assert MACROS.count("run_query(") == 2
+    assert "run_query('select 1 from ' ~ landed ~ ' limit 1')" in MACROS
     changes = _macro(MACROS, "bioguardia_stream_changes")
     query = changes[changes.index("set query") : changes.index("endset")]
     final = query[query.rindex("select cast(c.clock_date") :]

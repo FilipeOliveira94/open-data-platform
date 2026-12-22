@@ -12,9 +12,10 @@ Three references, none of which the pipeline reads:
   chattering devices.
 
 Checks: every per-device count, missing total and cause equals its reference;
-no unexplained loss; every planted device whose events could show it has its
-finding, and every such finding was planted (a reading burst may also be a
-sensor in a planted fire zone). Prints counts only: no device id, no event id.
+no unexplained loss; every planted device has its finding, and every such
+finding was planted (a reading burst may also be a sensor in a planted fire
+zone); extra copies and wrong clocks equal Bronze's; and no class is empty that
+day. Prints counts only: no device id, no event id.
 Exit 1 when a check fails.
 """
 
@@ -28,11 +29,16 @@ import sys
 from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, date, datetime
+from itertools import pairwise
 from pathlib import Path
 
 from open_data_platform.object_storage import client_from_env
 from open_data_platform.simulators.bioguardia import telemetry
 from open_data_platform.simulators.bioguardia.world import WorldConfig, build_world
+from open_data_platform.streaming.telemetry_silver_rules import (
+    AHEAD_LIMIT,
+    BEHIND_LIMIT,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 R = "iceberg.bioguardia_reconciliation"
@@ -129,18 +135,47 @@ def sent_after_checkpoint(stops: Iterable[tuple[int, int]]) -> set[str]:
     buffer the restart also counts it as skipped.
     """
     found: set[str] = set()
-    for checkpoint, _ in stops:
+    ordered = sorted(stops)
+    windows = [(checkpoint - 30, checkpoint + 60) for checkpoint, _ in ordered]
+    # A stop that repeats the last checkpoint: the first replay may have sent
+    # events that the second one, with a later cut, counted as skipped.
+    windows += [
+        (first[1] - 30, second[1] + 60)
+        for first, second in pairwise(ordered)
+        if first[0] == second[0]
+    ]
+    for low, high in windows:
         for stream in STREAMS:
             found.update(
                 row[0]
                 for row in trino(
                     "SELECT DISTINCT event_id FROM"
                     f" iceberg.bronze.bioguardia_telemetry__{stream} WHERE kafka_ts"
-                    f" BETWEEN from_unixtime({checkpoint - 30})"
-                    f" AND from_unixtime({checkpoint + 60})"
+                    f" BETWEEN from_unixtime({low}) AND from_unixtime({high})"
                 )
             )
     return found
+
+
+def wrong_clocks(day: date) -> dict[str, int]:
+    """Per device, the readings and health of the day whose first copy in
+    Bronze has a clock outside Silver's window around the gateway's."""
+    ahead = int(AHEAD_LIMIT.total_seconds())
+    behind = int(BEHIND_LIMIT.total_seconds())
+    out: dict[str, int] = {}
+    for stream in ("readings", "health"):
+        mark = f"-{day:%Y%m%d}-{STREAMS[stream]}"
+        for device, events in trino(
+            f"SELECT split_part(event_id, '{mark}', 1), count(*) FROM ("
+            " SELECT event_id, min_by(to_unixtime(event_time), kafka_ts) AS clock,"
+            " min_by(to_unixtime(from_iso8601_timestamp(json_extract_scalar("
+            "json_parse(from_utf8(payload)), '$.gateway_time'))), kafka_ts) AS sent"
+            f" FROM iceberg.bronze.bioguardia_telemetry__{stream}"
+            f" WHERE event_id LIKE '%{mark}%' GROUP BY event_id)"
+            f" WHERE clock > sent + {ahead} OR clock < sent - {behind} GROUP BY 1"
+        ):
+            out[device] = out.get(device, 0) + int(events)
+    return out
 
 
 def bronze(day: date) -> dict[tuple[str, str], tuple[int, int]]:
@@ -251,11 +286,17 @@ def main() -> int:
     check("unexplained is 0", total == 0, f"{total}")
 
     found: dict[str, set[str]] = {}
-    for reason, key in trino(
-        f"SELECT reason, business_key FROM {R}.fct_bioguardia_stream_findings"
+    duplicates: dict[str, int] = {}
+    for reason, key, records in trino(
+        "SELECT reason, business_key, records"
+        f" FROM {R}.fct_bioguardia_stream_findings"
         f" WHERE utc_date = DATE '{day.isoformat()}'"
     ):
-        found.setdefault(reason, set()).add(key.rsplit("/", 1)[0])
+        # business_key: device/date, or date/stream for a stream's finding.
+        head, tail = key.rsplit("/", 1)
+        found.setdefault(reason, set()).add(head)
+        if reason == "duplicate_events":
+            duplicates[tail] = int(records)
     print("findings", {k: len(v) for k, v in sorted(found.items())}, flush=True)
 
     lists = planted(day)
@@ -281,26 +322,41 @@ def main() -> int:
 
     skewed = {x["device_id"] for x in lists["clock_skew_devices"]}
     seen = found.get("clock_skew", set())
-    check("every clock_skew finding was planted", seen <= skewed, f"{len(seen)}")
-    # Rows of the planted devices only, read back for the ones without a finding.
-    quiet = skewed - seen
-    print(f"planted skew devices without a finding: {len(quiet)}")
-    for device in sorted(quiet):
-        entry = next(x for x in lists["clock_skew_devices"] if x["device_id"] == device)
-        window = f"{entry['start'][5:16]}..{entry['end'][5:16]}"
-        print(
-            f"  window {window}, offset {entry['offset_seconds']} s,"
-            f" landed {sum(landed.get(device, (0,)))}"
-        )
+    # A planted device can lack one for a reason: nothing of its window
+    # landed, or a fast clock arrived in a late replay (ODP-191). Then this
+    # fails, and the day does not prove the class.
+    check(
+        "the clock_skew findings are the planted devices",
+        seen == skewed,
+        f"planted {len(skewed)}, found {len(seen & skewed)}, other"
+        f" {len(seen - skewed)}",
+    )
+    wrong = wrong_clocks(day)
+    check(
+        "clock_skew events equal the wrong clocks in Bronze",
+        differing({d: v for d, v in column("clock_skew_events").items() if v}, wrong)
+        == 0,
+        f"{sum(wrong.values()):,} events",
+    )
+
+    copies = {
+        s: sum(records - events for (_, x), (events, records) in held.items() if x == s)
+        for s in STREAMS
+    }
+    check(
+        "duplicate_events findings equal Bronze's extra copies",
+        duplicates == {s: v for s, v in copies.items() if v},
+        ", ".join(f"{s} {v:,}" for s, v in copies.items()),
+    )
 
     chatter = {x["device_id"] for x in lists["chattering_devices"]}
     burst = found.get("reading_burst", set())
     emitted = {d for d in chatter if generated.get(d, (0,))[0]}
-    print(
-        f"chattering devices planted {len(chatter)}, emitting {len(emitted)},"
-        f" found {len(emitted & burst)}"
+    check(
+        "every chattering device that emitted is a burst",
+        emitted <= burst,
+        f"planted {len(chatter)}, emitting {len(emitted)}",
     )
-    check("every chattering device that emitted is a burst", emitted <= burst)
     other = burst - chatter
     check(
         "every other burst is a sensor in a planted fire zone",
@@ -308,6 +364,17 @@ def main() -> int:
         f"{len(other)}",
     )
     check("no unexplained_loss finding", "unexplained_loss" not in found)
+    # An equality between two empty sets proves nothing.
+    exercised = {
+        "dropped events": sum(dropped.values()),
+        "skipped events": sum(lost.values()),
+        "extra copies": sum(copies.values()),
+        "outages": len(offline),
+        "clock skew": len(skewed),
+        "chattering": len(emitted),
+    }
+    empty = [name for name, size in exercised.items() if not size]
+    check("the day holds every class", not empty, ", ".join(empty))
     print(f"{day}: {len(FAILED)} checks failed at {datetime.now(UTC):%H:%M}Z")
     return 1 if FAILED else 0
 

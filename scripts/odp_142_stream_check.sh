@@ -17,17 +17,28 @@
 #   idle       A build with nothing new: no R2 table gets a snapshot.
 #   compare    DAY=YYYY-MM-DD: the compared day against the planted lists, the
 #              simulator and Bronze (scripts/odp_142_planted_compare.py).
-#   kill       A build killed after the landed table committed and before the
-#              findings did, then the same build again: the three tables equal
-#              the ones before (DAY's rows are first removed from all three).
-#   loss       Positive control: DAY loses one device's readings of one hour
-#              in Silver. R2 reports exactly those events as unexplained, the
-#              reconciliation tests fail, and after the Silver rollback both
-#              are clean again.
+#   kill       A build killed after the landed table committed, and one killed
+#              after the completeness mart did, each before the findings; then
+#              the same build again: the three tables equal the ones before
+#              (DAY's rows are first removed from all three).
+#   loss       Positive control: DAY loses one device's readings and one's
+#              health events of one hour (Silver) and one's alerts (Bronze).
+#              R2 reports exactly those events as unexplained and the
+#              reconciliation tests fail. Then Silver loses everything up to
+#              the end of DAY, which stays compared. After the rollback all is
+#              clean again.
+#   compact    DAY's files are compacted: read again, same result.
+#   gate       A Silver run killed after its first commit closes the gate, and
+#              R2 keeps its tables until a whole run passed its checks.
+#   gone       Without the telemetry tables (renamed, then renamed back) a
+#              build passes and R2 keeps its tables.
 #   refresh    --full-refresh gives the same three tables as the increments.
 #   reconcile  The dbt reconciliation tests of the schema.
 #
-# `kill` and `loss` write to this checkout's own volumes; run them only there.
+# Every step but `gate` needs the telemetry-bronze service and the Silver DAG
+# stopped; `gate` needs Bronze to hold events that Silver has not read.
+# `kill`, `loss`, `compact`, `gate` and `gone` write to this checkout's own
+# volumes; run them only there.
 # Output is names, dates, counts and durations, never a key or a row value.
 # Logs go to .local/odp-142/.
 set -u
@@ -72,7 +83,7 @@ dbt_r2() {  # dbt_r2 <label> build|refresh|reconcile|unit [container name]
   esac
   timed "${label}-${action}" "${COMPOSE[@]}" --profile lakehouse run --rm -T \
     ${name:+--name "${name}"} --entrypoint bash spark -c \
-    "python -m open_data_platform.lakehouse.dbt_exec ${args} --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
+    "python -m open_data_platform.lakehouse.dbt_exec ${args} ${R2_VARS:+--vars '${R2_VARS}'} --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
 }
 q() { trino "$1" < /dev/null | tr -d '"'; }
 snapshot() { q "SELECT snapshot_id FROM $1 ORDER BY committed_at DESC LIMIT 1"; }
@@ -115,52 +126,135 @@ compare() {
     timed "${TAG}-compare" uv run python scripts/odp_142_planted_compare.py --day "${DAY}"
   while IFS= read -r line; do log "    ${line}"; done < "${OUT}/${TAG}-compare.out"
 }
-kill_build() {
-  need_day
-  local before after first name="odp142-kill" t
-  before="$(fingerprint)"
+killed_after() {  # killed_after <table>: a build killed once <table> committed
+  local last="$1" name="odp142-kill" job first t column landed complete
   for t in "${R2[@]}"; do
-    local column=utc_date
+    column=utc_date
     [[ "${t}" == "${LANDED}" ]] && column=clock_date
     q "DELETE FROM ${R}.${t} WHERE ${column} = DATE '${DAY}'" > /dev/null
   done
-  first="$(snapshot "${R}.\"${LANDED}\$snapshots\"")"
-  dbt_r2 "${TAG}-kill" build "${name}" &
-  local job=$!
+  first="$(snapshot "${R}.\"${last}\$snapshots\"")"
+  dbt_r2 "${TAG}-kill-${last}" build "${name}" &
+  job=$!
   while kill -0 "${job}" 2>/dev/null \
-    && [[ "$(snapshot "${R}.\"${LANDED}\$snapshots\"")" == "${first}" ]]; do sleep 0.3; done
+    && [[ "$(snapshot "${R}.\"${last}\$snapshots\"")" == "${first}" ]]; do sleep 0.3; done
   docker kill "${name}" > /dev/null
   wait "${job}"
-  check "the landed table committed and the findings of ${DAY} did not" \
-    test "$(q "SELECT (SELECT count(*) FROM ${R}.${LANDED} WHERE clock_date = DATE '${DAY}') > 0 AND (SELECT count(*) FROM ${R}.${FINDINGS} WHERE utc_date = DATE '${DAY}') = 0")" = true
-  check "the retry" dbt_r2 "${TAG}-retry" build
-  after="$(fingerprint)"
-  check "the three tables equal the ones before the kill" test -n "${before}" -a "${before}" = "${after}"
+  landed="$(q "SELECT count(*) > 0 FROM ${R}.${LANDED} WHERE clock_date = DATE '${DAY}'")"
+  complete="$(q "SELECT count(*) > 0 FROM ${R}.${COMPLETE} WHERE utc_date = DATE '${DAY}'")"
+  check "killed after ${last} (landed ${landed}, completeness ${complete}), no finding of ${DAY}" \
+    test "${landed}" = true -a "$(q "SELECT count(*) FROM ${R}.${FINDINGS} WHERE utc_date = DATE '${DAY}'")" = 0 \
+    -a "${complete}" = "$([[ "${last}" == "${COMPLETE}" ]] && echo true || echo false)"
+  check "the retry" dbt_r2 "${TAG}-retry-${last}" build
+}
+kill_build() {
+  need_day
+  local before table
+  before="$(fingerprint)"
+  for table in "${LANDED}" "${COMPLETE}"; do
+    killed_after "${table}"
+    check "the three tables equal the ones before the kill" \
+      test -n "${before}" -a "${before}" = "$(fingerprint)"
+  done
+}
+restore() {  # restore <table> <snapshot id>
+  q "ALTER TABLE $1 EXECUTE rollback_to_snapshot($2)" > /dev/null
+}
+newest() {  # newest <catalog.schema.table>: the current snapshot, also after a rollback
+  q "SELECT snapshot_id FROM ${1%.*}.\"${1##*.}\$refs\" WHERE name = 'main'"
 }
 loss() {
   need_day
-  local table="${S}.bioguardia_telemetry__readings" before after held lost pick
+  local readings="${S}.bioguardia_telemetry__readings" health="${S}.bioguardia_telemetry__health"
+  local alerts="iceberg.bronze.bioguardia_telemetry__alerts" before after lost=0 n table where
+  local hour="event_hour = TIMESTAMP '${DAY} 20:00:00 UTC'"
+  local plain="SELECT device_id FROM ${R}.${COMPLETE} WHERE utc_date = DATE '${DAY}' AND explained_above_missing = 0"
+  local marks="event_id LIKE '%-${DAY//-/}-A%'"
+  local -A held
   before="$(fingerprint)"
-  held="$(snapshot "${S}.\"bioguardia_telemetry__readings\$snapshots\"")"
-  # The lowest device id with readings at 20:00Z; chosen inside Trino.
-  pick="(SELECT min(device_id) FROM ${table} WHERE event_hour = TIMESTAMP '${DAY} 20:00:00 UTC')"
-  lost="$(q "SELECT count(*) FROM ${table} WHERE event_hour = TIMESTAMP '${DAY} 20:00:00 UTC' AND device_id = ${pick}")"
-  q "DELETE FROM ${table} WHERE event_hour = TIMESTAMP '${DAY} 20:00:00 UTC' AND device_id = ${pick}" > /dev/null
+  for table in "${readings}" "${health}" "${alerts}"; do held["${table}"]="$(newest "${table}")"; done
+  # One device per stream, the lowest id whose count holds no excess (that
+  # would hide the loss); chosen inside Trino, so no key is in the statement.
+  for table in "${readings}" "${health}" "${alerts}"; do
+    where="${hour} AND device_id = (SELECT min(device_id) FROM ${table} WHERE ${hour} AND device_id IN (${plain}))"
+    [[ "${table}" == "${alerts}" ]] \
+      && where="${marks} AND split_part(event_id, '-${DAY//-/}-', 1) = (SELECT min(split_part(event_id, '-${DAY//-/}-', 1)) FROM ${table} WHERE ${marks} AND split_part(event_id, '-${DAY//-/}-', 1) IN (${plain}))"
+    n="$(q "SELECT count(DISTINCT event_id) FROM ${table} WHERE ${where}")"
+    q "DELETE FROM ${table} WHERE ${where}" > /dev/null
+    check "deleted ${n} events of one device from ${table##*__}" test "${n:-0}" -gt 0
+    lost=$((lost + n))
+  done
   dbt_r2 "${TAG}-loss" build || log "FAIL build after the planted loss"
-  check "the ${lost} deleted events are one unexplained_loss finding" \
-    test "$(q "SELECT cast(count(*) AS varchar) || ' ' || cast(sum(records) AS varchar) FROM ${R}.${FINDINGS} WHERE reason = 'unexplained_loss'")" = "1 ${lost}"
+  check "the ${lost} deleted events are the unexplained loss" \
+    test "$(q "SELECT sum(records) FROM ${R}.${FINDINGS} WHERE reason = 'unexplained_loss'")" = "${lost}"
   if dbt_r2 "${TAG}-loss" reconcile; then
     check "the reconciliation tests fail on the loss" false
   else
     check "the reconciliation tests fail on the loss" \
       grep -q "FAIL .*fct_bioguardia_stream_findings" "${OUT}/${TAG}-loss-reconcile.out"
   fi
-  q "ALTER TABLE ${table} EXECUTE rollback_to_snapshot(${held})" > /dev/null
+  # The start of the stream lost: ${DAY} is now before the first landed event,
+  # and still compared.
+  for table in "${readings}" "${health}"; do
+    q "DELETE FROM ${table} WHERE event_hour < TIMESTAMP '${DAY} 00:00:00 UTC' + INTERVAL '1' DAY" > /dev/null
+  done
+  dbt_r2 "${TAG}-head" build || log "FAIL build after the lost start"
+  check "${DAY} stays compared when the stream loses its start, and shows the loss" \
+    test "$(q "SELECT count(DISTINCT day_status) = 1 AND min(day_status) = 'compared' AND sum(unexplained) > ${lost} FROM ${R}.${COMPLETE} WHERE utc_date = DATE '${DAY}'")" = true
+  for table in "${readings}" "${health}" "${alerts}"; do restore "${table}" "${held["${table}"]}"; done
   check "the build after the rollback" dbt_r2 "${TAG}-restored" build
   after="$(q "SELECT count(*) FROM ${R}.${FINDINGS} WHERE reason = 'unexplained_loss'")"
   check "no unexplained loss after the rollback" test "${after}" = 0
   check "completeness and findings equal the ones before" \
-    test "$(tail -n 2 <<< "${before}")" = "$(fingerprint | tail -n 2)"
+    test -n "${before}" -a "$(tail -n 2 <<< "${before}")" = "$(fingerprint | tail -n 2)"
+}
+compact() {
+  need_day
+  local before table
+  before="$(fingerprint | tail -n 2)"
+  for table in readings health; do
+    q "ALTER TABLE ${S}.bioguardia_telemetry__${table} EXECUTE optimize WHERE event_hour >= TIMESTAMP '${DAY} 00:00:00 UTC' AND event_hour < TIMESTAMP '${DAY} 00:00:00 UTC' + INTERVAL '1' DAY" > /dev/null
+  done
+  check "the build after compacting ${DAY}" dbt_r2 "${TAG}-compact" build
+  check "completeness and findings equal the ones before" \
+    test -n "${before}" -a "${before}" = "$(fingerprint | tail -n 2)"
+}
+silver() { "${RUN[@]}" python -m open_data_platform.streaming.telemetry_silver "$@"; }
+gate_state() {  # what dbt-build would ask: True or False
+  "${RUN[@]}" python -c 'import os; from open_data_platform.lakehouse.medallion_build import telemetry_checked; print("checked", telemetry_checked(os.environ))' \
+    2> /dev/null | sed -n 's/^checked //p'
+}
+gate() {
+  local before first job name="odp142-silver-kill" readings="${S}.bioguardia_telemetry__readings"
+  before="$(fingerprint)"
+  check "the gate is open before" test "$(gate_state)" = True
+  first="$(newest "${readings}")"
+  timed "${TAG}-silver-kill" "${COMPOSE[@]}" --profile lakehouse run --rm -T --name "${name}" spark \
+    python -m open_data_platform.streaming.telemetry_silver run --run-label "${TAG}-kill" &
+  job=$!
+  while kill -0 "${job}" 2>/dev/null && [[ "$(newest "${readings}")" == "${first}" ]]; do sleep 0.3; done
+  docker kill "${name}" > /dev/null
+  wait "${job}"
+  check "a Silver run killed after its readings commit closes the gate" \
+    test "$(newest "${readings}")" != "${first}" -a "$(gate_state)" = False
+  R2_VARS='{"bioguardia_stream_checked": false}' dbt_r2 "${TAG}-gated" build || log "FAIL gated build"
+  check "the three tables did not change" test -n "${before}" -a "${before}" = "$(fingerprint)"
+  check "the retry of the Silver run" timed "${TAG}-silver-retry" silver run --run-label "${TAG}-retry"
+  check "it stays closed until the checks pass" test "$(gate_state)" = False
+  check "the Silver checks" timed "${TAG}-silver-check" silver check
+  check "the gate is open again" test "$(gate_state)" = True
+}
+gone() {
+  local before table tables=()
+  before="$(fingerprint)"
+  for table in readings readings_quarantine health health_quarantine; do tables+=("${S}.bioguardia_telemetry__${table}"); done
+  for table in readings health alerts gateway; do tables+=("iceberg.bronze.bioguardia_telemetry__${table}"); done
+  for table in "${tables[@]}"; do q "ALTER TABLE ${table} RENAME TO ${table}_away" > /dev/null; done
+  check "no telemetry table is left" \
+    test "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_name LIKE 'bioguardia_telemetry__%' AND table_name NOT LIKE '%_away' AND table_name NOT LIKE '%_hour'")" = 0
+  check "a build without them" dbt_r2 "${TAG}-gone" build
+  for table in "${tables[@]}"; do q "ALTER TABLE ${table}_away RENAME TO ${table}" > /dev/null; done
+  check "the three tables did not change" test -n "${before}" -a "${before}" = "$(fingerprint)"
 }
 refresh() {
   local before after
@@ -216,7 +310,7 @@ batch() {
 for name in "$@"; do
   SCENARIO="check-${name}"
   case "${name}" in
-    drops | batch | unit | build | report | idle | compare | loss | refresh | reconcile) "${name}" ;;
+    drops | batch | unit | build | report | idle | compare | loss | compact | gate | gone | refresh | reconcile) "${name}" ;;
     kill) kill_build ;;
     *) echo "unknown step ${name}" >&2; exit 2 ;;
   esac

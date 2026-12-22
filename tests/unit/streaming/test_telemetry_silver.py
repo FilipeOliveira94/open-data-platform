@@ -22,6 +22,7 @@ class FakeState:
         self.runs = list(runs or [])
         self.locked = False
         self.pending: dict[str, tuple] = {}
+        self.started: list[str] = []
 
     @contextmanager
     def transaction(self, _env, _label):
@@ -63,6 +64,10 @@ class FakeState:
         elif text.startswith("DELETE FROM lakehouse_state.telemetry_silver_pending"):
             for kind in params[0]:
                 self.pending.pop(kind, None)
+        elif text.startswith("INSERT INTO lakehouse_state.telemetry_silver_started"):
+            self.started.append(params[0])
+        elif text == "DELETE FROM lakehouse_state.telemetry_silver_started":
+            self.started.clear()
         return _Cursor(rows)
 
 
@@ -188,6 +193,28 @@ def test_a_run_label_runs_once_and_a_held_lock_refuses(tmp_path, monkeypatch) ->
     state.locked = True
     with pytest.raises(r.TelemetrySilverError, match="holds the lock"):
         _run(state, tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("before", [[], ["r1"]])
+def test_a_killed_run_stays_started_until_a_run_is_recorded(
+    before, tmp_path, monkeypatch
+) -> None:
+    # Also the first run of a stack: nothing else says its tables are partial.
+    state = FakeState([_recorded(label, readings=5) for label in before])
+    with pytest.raises(r.TelemetrySilverError):
+        _run(state, tmp_path, monkeypatch, run_label="killed", spark_status=1)
+    assert state.started == ["killed"]
+    assert state.pending == {}
+    status, _calls = _run(state, tmp_path, monkeypatch, run_label="r2")
+    assert status == 0
+    assert state.started == []
+
+
+def test_a_skipped_run_is_not_started(tmp_path, monkeypatch) -> None:
+    state = FakeState([_recorded("r1")])
+    status, calls = _run(state, tmp_path, monkeypatch, run_label="r2")
+    assert (status, calls) == (ts.SKIP_EXIT_CODE, [])
+    assert state.started == []
 
 
 def test_a_killed_rebuild_is_redone_by_the_next_run(tmp_path, monkeypatch) -> None:
@@ -326,10 +353,12 @@ def test_check_records_the_outcome(monkeypatch) -> None:
 @pytest.mark.parametrize(
     ("tables", "unfinished", "passed"),
     [
-        ((None, None), 0, True),  # a batch-only stack never ran it
-        (("runs", None), 9, True),
-        (("runs", "pending"), 0, True),
-        (("runs", "pending"), 1, False),
+        ((None, None, None), 9, True),  # a batch-only stack never ran it
+        (("runs", "pending", "started"), 0, True),
+        (("runs", "pending", "started"), 1, False),
+        # The last Silver run was before the started table existed.
+        (("runs", "pending", None), 0, True),
+        (("runs", "pending", None), 1, False),
     ],
 )
 def test_checks_passed_needs_every_run_checked(
@@ -342,6 +371,7 @@ def test_checks_passed_needs_every_run_checked(
                 return _Cursor([tables])
             assert "check_status <> %s" in text and params == (ts.CHECK_PASSED,)
             assert "telemetry_silver_pending" in text
+            assert ("telemetry_silver_started" in text) is (tables[2] is not None)
             return _Cursor([(unfinished,)])
 
     monkeypatch.setattr(ts, "state_transaction", Asked().transaction)

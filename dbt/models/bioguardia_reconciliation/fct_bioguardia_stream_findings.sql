@@ -19,6 +19,8 @@
 --   duplicate_events         extra copies; Silver keeps one
 --   event_unidentified       events whose id does not name a device and day
 -- A day is rebuilt when its day_build_id in the completeness mart changes.
+-- For bioguardia_stream_checked, which asks whether that table holds events:
+-- depends_on: {{ ref('mart_bioguardia_stream_landed') }}
 {%- set incremental = is_incremental() %}
 with completeness as (
   select c.*

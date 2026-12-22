@@ -17,7 +17,7 @@
 --   stream_partial   the stream starts (or Kafka had expired) inside the day
 --   no_counters      the counters' drop has not landed, or was rejected
 --   compared         counters in, and every partition of readings and health
---                    is past the device buffer of the day
+--                    is past the device buffer of the day; kept from then on
 --   open             events of the day can still arrive
 -- A day is rebuilt when day_build_id, the fingerprint of its inputs, changes.
 {%- set incremental = is_incremental() %}
@@ -68,12 +68,27 @@ gateway as (
   {%- endif %}
 ),
 
+restarts as (
+  select restart_at, min(last_checkpoint) as last_checkpoint
+  from gateway
+  where record_type = 'restart'
+  group by restart_at
+),
+
+-- A producer that stops again before it saves a checkpoint reports the same
+-- stop twice, the second time with every skip of the first: the largest count
+-- per checkpoint is the stop's. Different checkpoints are different stops.
 skips as (
-  select g.utc_date, d.device_id, sum(d.skipped) as skipped
-  from gateway as g
-  cross join unnest(g.devices) as d (device_id, skipped)
-  where g.record_type = 'skipped_detail' and g.utc_date is not null
-  group by g.utc_date, d.device_id
+  select utc_date, device_id, sum(skipped) as skipped
+  from (
+    select g.utc_date, d.device_id, max(d.skipped) as skipped
+    from gateway as g
+    left join restarts as r on r.restart_at = g.restart_at
+    cross join unnest(g.devices) as d (device_id, skipped)
+    where g.record_type = 'skipped_detail' and g.utc_date is not null
+    group by g.utc_date, d.device_id, coalesce(r.last_checkpoint, g.restart_at)
+  )
+  group by utc_date, device_id
 ),
 
 -- Stops the gateway could not count per device. An unreadable checkpoint
@@ -148,10 +163,22 @@ skip_days as (
   group by utc_date
 ),
 
+{% if incremental -%}
+-- A day compared once stays compared. Otherwise a loss that takes the first or
+-- the last events of the stream would move its start or its progress, and turn
+-- the days it emptied into days that are not measured.
+compared_before as (
+  select distinct utc_date from {{ this }} where day_status = 'compared'
+),
+
+{% endif -%}
 day_inputs as (
   select
     d.utc_date,
     case
+      {%- if incremental %}
+      when b.utc_date is not null and c.utc_date is not null then 'compared'
+      {%- endif %}
       when w.floor_at is null or {{ bioguardia_utc_midnight("d.utc_date + interval '1' day") }} <= w.floor_at then 'not_streamed'
       when {{ bioguardia_utc_midnight('d.utc_date') }} < w.floor_at then 'stream_partial'
       when c.utc_date is null then 'no_counters'
@@ -176,6 +203,9 @@ day_inputs as (
   left join counter_days as c on c.utc_date = d.utc_date
   left join skip_days as s on s.utc_date = d.utc_date
   left join gaps as g on g.utc_date = d.utc_date
+  {%- if incremental %}
+  left join compared_before as b on b.utc_date = d.utc_date
+  {%- endif %}
 ),
 
 days as (
