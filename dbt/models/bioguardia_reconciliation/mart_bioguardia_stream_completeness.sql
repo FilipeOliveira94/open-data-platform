@@ -77,7 +77,8 @@ restarts as (
 
 -- A producer that stops again before it saves a checkpoint reports the same
 -- stop twice, the second time with every skip of the first: the largest count
--- per checkpoint is the stop's. Different checkpoints are different stops.
+-- per checkpoint is the stop's. Different checkpoints add up; a stop during
+-- the catch-up of another can still repeat late uploads (epic doc, limits).
 skips as (
   select utc_date, device_id, sum(skipped) as skipped
   from (

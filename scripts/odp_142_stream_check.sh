@@ -163,8 +163,14 @@ restore() {  # restore <table> <snapshot id>
 newest() {  # newest <catalog.schema.table>: the current snapshot, also after a rollback
   q "SELECT snapshot_id FROM ${1%.*}.\"${1##*.}\$refs\" WHERE name = 'main'"
 }
+quiet() {  # stops the script while a service that writes telemetry tables runs
+  local running
+  running="$("${COMPOSE[@]}" --profile '*' ps --status running --services | grep -E '^(telemetry-bronze|airflow-scheduler)$' | tr '\n' ' ')"
+  [[ -z "${running}" ]] || { log "FAIL stop ${running}first: this step would lose what it writes"; exit 2; }
+}
 loss() {
   need_day
+  quiet
   local readings="${S}.bioguardia_telemetry__readings" health="${S}.bioguardia_telemetry__health"
   local alerts="iceberg.bronze.bioguardia_telemetry__alerts" before after lost=0 n table where
   local hour="event_hour = TIMESTAMP '${DAY} 20:00:00 UTC'"
@@ -210,10 +216,13 @@ loss() {
 }
 compact() {
   need_day
-  local before table
+  quiet
+  local before table first
   before="$(fingerprint | tail -n 2)"
   for table in readings health; do
+    first="$(newest "${S}.bioguardia_telemetry__${table}")"
     q "ALTER TABLE ${S}.bioguardia_telemetry__${table} EXECUTE optimize WHERE event_hour >= TIMESTAMP '${DAY} 00:00:00 UTC' AND event_hour < TIMESTAMP '${DAY} 00:00:00 UTC' + INTERVAL '1' DAY" > /dev/null
+    check "${table} was rewritten" test "$(newest "${S}.bioguardia_telemetry__${table}")" != "${first}"
   done
   check "the build after compacting ${DAY}" dbt_r2 "${TAG}-compact" build
   check "completeness and findings equal the ones before" \
@@ -237,6 +246,8 @@ gate() {
   wait "${job}"
   check "a Silver run killed after its readings commit closes the gate" \
     test "$(newest "${readings}")" != "${first}" -a "$(gate_state)" = False
+  check "the killed run was not recorded" \
+    test "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM lakehouse_state.telemetry_silver_runs WHERE run_label = '${TAG}-kill'")" = 0
   R2_VARS='{"bioguardia_stream_checked": false}' dbt_r2 "${TAG}-gated" build || log "FAIL gated build"
   check "the three tables did not change" test -n "${before}" -a "${before}" = "$(fingerprint)"
   check "the retry of the Silver run" timed "${TAG}-silver-retry" silver run --run-label "${TAG}-retry"
@@ -245,6 +256,7 @@ gate() {
   check "the gate is open again" test "$(gate_state)" = True
 }
 gone() {
+  quiet
   local before table tables=()
   before="$(fingerprint)"
   for table in readings readings_quarantine health health_quarantine; do tables+=("${S}.bioguardia_telemetry__${table}"); done
@@ -254,6 +266,8 @@ gone() {
     test "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_name LIKE 'bioguardia_telemetry__%' AND table_name NOT LIKE '%_away' AND table_name NOT LIKE '%_hour'")" = 0
   check "a build without them" dbt_r2 "${TAG}-gone" build
   for table in "${tables[@]}"; do q "ALTER TABLE ${table}_away RENAME TO ${table}" > /dev/null; done
+  check "the eight tables are back" \
+    test "$(q "SELECT count_if(table_name LIKE '%_away') = 0 AND count(*) = 8 FROM iceberg.information_schema.tables WHERE table_name LIKE 'bioguardia_telemetry__%' AND table_name NOT LIKE '%_hour'")" = true
   check "the three tables did not change" test -n "${before}" -a "${before}" = "$(fingerprint)"
 }
 refresh() {
