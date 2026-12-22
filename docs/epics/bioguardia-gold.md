@@ -55,7 +55,7 @@ None recorded yet.
 - Silver holds the synthetic direct identifiers until ODP-97; only the Gold boundary keeps them out of Gold.
 - A device-day counts under the device's zone at the end of that local day, so on the day a device moves its earlier hours count in the new zone (ODP-175). Zone attributes (area, fire-risk class) are still the current ones. The devices Type 2 table is a lookup, so a devices drop for a date whose detections Gold already built, or a version 2 of the latest applied devices date, leaves those device-days on their old zone until a Gold rebuild (`docs/architecture/gold-layer.md`).
 - Rows whose event time is missing or did not parse are findings, not mart rows. Silver flags them since ODP-158; a stack whose drops were landed before it keeps reporting `event_time_unparsed` until they are [landed again](../architecture/silver-layer.md#landing-a-drop-again-odp-158).
-- A well-formed date far outside the business range (year 2099, say) still counts in its period, unflagged: contract ranges are for numeric fields only (ODP-188).
+- A well-formed date far outside the business range (year 2099, say) still counts in its period, unflagged: contract ranges are for numeric fields only (ODP-188). Ranges for dates are ODP-196.
 - `acoustic_recordings`, `citizen_reports` and `fire_hotspots` are in no findings model, so their contract violations are in Silver and in `gold_staging.quarantine_findings` only (Filipe, 2026-12-22, ODP-188).
 - The incident lifecycle is each incident's current state: Silver keeps one row per incident, so the times of earlier statuses (verified, under investigation) are not in Gold (ODP-157).
 - Carbon stock uses each zone's current area (ODP-157).
