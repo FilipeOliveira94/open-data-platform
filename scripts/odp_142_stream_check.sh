@@ -4,10 +4,11 @@
 #   scripts/odp_142_stream_check.sh STEP...
 #
 # On fresh volumes (its own Compose project, no telemetry; the ODP-187 shape):
-#   batch      Drops of 2026-10-01 and 10-02 at scale 0.1, landed and built
-#              through dbt-build: every R2 day is not_streamed, no loss column
-#              has a value, the dbt unit and reconciliation tests pass, and a
-#              forced second build writes nothing to the R2 tables.
+#   drops      Drops of 2026-10-01 and 10-02 at scale 0.1, landed and promoted
+#              to Silver.
+#   batch      The rest up to dbt-build: every R2 day is not_streamed, no loss
+#              column has a value, the dbt unit and reconciliation tests pass,
+#              and a forced second build writes nothing to the R2 tables.
 #
 # On a stack with telemetry (Bronze and Silver caught up, the drops landed):
 #   unit       The dbt unit tests of the R2 models.
@@ -80,9 +81,10 @@ r2_snapshots() {
   for t in "${R2[@]}"; do snapshot "${R}.\"${t}\$snapshots\""; done | tr '\n' ' '
 }
 fingerprint() {  # rows and an order-free checksum of each R2 table
-  local t
+  local t columns
   for t in "${R2[@]}"; do
-    q "SELECT '${t} ' || cast(count(*) AS varchar) || ' ' || coalesce(to_hex(checksum(cast(row(t.*) AS json))), '-') FROM ${R}.${t} t"
+    columns="$(q "SELECT array_join(array_agg(column_name ORDER BY ordinal_position), ', ') FROM iceberg.information_schema.columns WHERE table_schema = 'bioguardia_reconciliation' AND table_name = '${t}'")"
+    q "SELECT '${t} ' || cast(count(*) AS varchar) || ' ' || coalesce(to_hex(checksum(ROW(${columns}))), '-') FROM ${R}.${t}"
   done
 }
 need_day() { [[ "${DAY}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { log "FAIL set DAY=YYYY-MM-DD"; exit 2; }; }
@@ -165,9 +167,17 @@ refresh() {
   before="$(fingerprint)"
   check "full refresh" dbt_r2 "${TAG}" refresh
   after="$(fingerprint)"
+  while IFS= read -r line; do log "    ${line}"; done <<< "${after}"
   check "the full refresh equals the increments" test -n "${before}" -a "${before}" = "${after}"
 }
-batch() {
+medallion() {  # medallion <step...>; stops at the first step that fails
+  local s
+  for s in "$@"; do
+    step "batch-${TAG}" "${s}" && continue
+    log "FAIL ${s}"; FAILURES=$((FAILURES + 1)); return 1
+  done
+}
+drops() {
   export ODP_BIOGUARDIA_SEED=7 ODP_BIOGUARDIA_SCALE=0.1
   export ODP_BIOGUARDIA_SCHEMA_V2_FROM=2026-10-04 ODP_BIOGUARDIA_HISTORY_START=2026-09-24
   local d s
@@ -187,9 +197,10 @@ for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "O
         --export-date "${d}" --export-version 1 --lookback-days 0 --no-coverage
     done
   done
-  for s in ensure-catalog bronze bronze-checks silver silver-checks silver-scd2 stage-quarantine dbt-build; do
-    check "batch ${s}" step "batch-${TAG}" "${s}" || return
-  done
+  medallion ensure-catalog bronze bronze-checks silver
+}
+batch() {
+  medallion silver-scd2 silver-checks stage-quarantine dbt-build || return
   report
   check "no telemetry table exists" \
     test "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_name LIKE 'bioguardia_telemetry__%'")" = 0
@@ -205,7 +216,7 @@ for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "O
 for name in "$@"; do
   SCENARIO="check-${name}"
   case "${name}" in
-    batch | unit | build | report | idle | compare | loss | refresh | reconcile) "${name}" ;;
+    drops | batch | unit | build | report | idle | compare | loss | refresh | reconcile) "${name}" ;;
     kill) kill_build ;;
     *) echo "unknown step ${name}" >&2; exit 2 ;;
   esac
