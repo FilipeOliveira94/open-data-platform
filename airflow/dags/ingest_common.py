@@ -95,6 +95,12 @@ TELEMETRY_LANDING = "open_data_platform.streaming.telemetry_landing"
 # ``telemetry_landing report`` exit status when the stream is stale; a unit
 # test checks it equals ``telemetry_landing.STALE_EXIT_CODE``.
 STREAM_STALE_EXIT_CODE = 78
+# Telemetry Silver and hourly aggregates (ODP-99), emitted after their checks
+# pass; Gold telemetry (ODP-102) and R2 (ODP-142) will be scheduled on it.
+SILVER_TELEMETRY_ASSET = Asset(
+    name="silver_bioguardia_telemetry", uri="odp-silver://bioguardia_telemetry"
+)
+TELEMETRY_SILVER = "open_data_platform.streaming.telemetry_silver"
 
 
 # Seconds between SIGTERM and SIGKILL for the child process group.

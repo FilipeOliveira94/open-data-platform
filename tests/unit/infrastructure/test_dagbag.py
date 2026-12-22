@@ -40,6 +40,7 @@ EXPECTED_DAGS = {
     "ingest_bioguardia_ops",
     "ingest_bioguardia_finance",
     "telemetry_bronze_hourly",
+    "telemetry_silver_hourly",
 }
 BIOGUARDIA_DAGS = {"ingest_bioguardia_ops", "ingest_bioguardia_finance"}
 
@@ -51,11 +52,12 @@ POOLED_TASKS = {
     ("transform_lakehouse", "stage_quarantine"),
     ("transform_lakehouse", "dbt_build"),
     ("reconcile_gold", "dbt_reconcile"),
+    ("telemetry_silver_hourly", "telemetry_silver"),
 }
 
 MEDALLION_BUILD = "open_data_platform.lakehouse.medallion_build"
 RUN_LABEL = ["--run-label", "{{ run_id }}"]
-CHECK_TASKS = {"bronze_checks", "silver_checks"}
+CHECK_TASKS = {"bronze_checks", "silver_checks", "telemetry_silver_checks"}
 PRUNE = "prune_work"
 
 TRANSFORM_ORDER = (
@@ -612,13 +614,16 @@ def test_transform_is_scheduled_on_any_raw_asset(dagbag) -> None:
     assert {asset.uri for asset in condition.objects} == {
         f"odp-raw://{source}/" for source in emitted
     }
-    # Only the transform consumes the raw Assets.
+    # Only the transform consumes the raw Assets; telemetry Silver (ODP-99)
+    # consumes the telemetry Bronze Asset.
     consumers = {
         dag_id
         for dag_id, other in dagbag.dags.items()
         if type(other.timetable).__name__ == "AssetTriggeredTimetable"
     }
-    assert consumers == {"transform_lakehouse"}
+    assert consumers == {"transform_lakehouse", "telemetry_silver_hourly"}
+    telemetry = dagbag.dags["telemetry_silver_hourly"].timetable.asset_condition
+    assert not any(asset.uri.startswith("odp-raw://") for asset in telemetry.objects)
 
 
 def test_no_dag_triggers_another_dag_directly(dagbag) -> None:
