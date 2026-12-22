@@ -199,26 +199,35 @@ where model_name = '{{ model.name }}'
    so a NULL key never matches and each re-apply would add its row again. A
    model coalesces or filters its keys and declares not_null on each. #}
 {% macro get_incremental_replace_periods_sql(arg_dict) -%}
+  {%- set period_column = config.require('gold_period_column') -%}
+  {%- set changed = gold_changed_periods() -%}
+  {%- if not changed['all'] and changed['periods'] | length == 0 -%}
+    {# Nothing pending for this model: no statement touches the table. #}
+    select 0 as nothing_pending
+  {%- else -%}
+    {%- set target_scope = 'true' if changed['all'] else _gold_in_dates('dbt_internal_old.' ~ adapter.quote(period_column), changed['periods']) -%}
+{{ gold_replace_merge_sql(arg_dict, target_scope) }}
+  {%- endif -%}
+{%- endmacro %}
+
+{# The MERGE that replaces every target row inside `target_scope` (SQL over
+   dbt_internal_old) with the source rows: update changed rows, insert new
+   keys, delete keys the source no longer has. One Iceberg commit. Shared by
+   replace_periods and replace_days (macros/bioguardia_stream.sql). #}
+{% macro gold_replace_merge_sql(arg_dict, target_scope) -%}
   {%- set target = arg_dict['target_relation'] -%}
   {%- set source = arg_dict['temp_relation'] -%}
   {%- set unique_key = arg_dict['unique_key'] -%}
   {%- set dest_columns = arg_dict['dest_columns'] -%}
   {%- set keys = [unique_key] if unique_key is string else unique_key -%}
   {%- if not keys -%}
-    {%- do exceptions.raise_compiler_error('replace_periods needs unique_key on ' ~ model.name) -%}
+    {%- do exceptions.raise_compiler_error('a replacing MERGE needs unique_key on ' ~ model.name) -%}
   {%- endif -%}
-  {%- set period_column = config.require('gold_period_column') -%}
-  {%- set changed = gold_changed_periods() -%}
   {%- set names = dest_columns | map(attribute='name') | list -%}
   {%- set values = [] -%}
   {%- for name in names -%}
     {%- if name not in keys -%}{%- do values.append(name) -%}{%- endif -%}
   {%- endfor -%}
-  {%- if not changed['all'] and changed['periods'] | length == 0 -%}
-    {# Nothing pending for this model: no statement touches the table. #}
-    select 0 as nothing_pending
-  {%- else -%}
-    {%- set target_scope = 'true' if changed['all'] else _gold_in_dates('dbt_internal_old.' ~ adapter.quote(period_column), changed['periods']) -%}
 merge into {{ target }} as dbt_internal_dest
 using (
   select {% for c in dest_columns %}{{ adapter.quote(c.name) }}, {% endfor %}false as dbt_internal_delete
@@ -242,5 +251,4 @@ when matched and ({% for v in values %}dbt_internal_source.{{ adapter.quote(v) }
 when not matched and not dbt_internal_source.dbt_internal_delete
   then insert ({% for c in dest_columns %}{{ adapter.quote(c.name) }}{% if not loop.last %}, {% endif %}{% endfor %})
   values ({% for c in dest_columns %}dbt_internal_source.{{ adapter.quote(c.name) }}{% if not loop.last %}, {% endif %}{% endfor %})
-  {%- endif -%}
 {%- endmacro %}
