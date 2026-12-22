@@ -151,10 +151,12 @@ noop() {
     cmp -s "${OUT}/noop-before.txt" "${OUT}/noop-after.txt"
 }
 
-superseded() {
+superseded() {  # a refresh skips staging and Gold here (nothing is pending), so rebuild them
+  local a models=""
   land superseded bioguardia_ops "${DATES[0]}" --export-version 1
-  step superseded stage-quarantine
-  step superseded dbt-build
+  must timed superseded-stage-quarantine rebuild stage-quarantine
+  for a in biodiversity operations restoration shared; do models+="fct_bioguardia_${a}_quality_findings "; done
+  must dbt superseded-dbt-findings "build --select ${models} --exclude tag:reconciliation test_type:unit"
   planted superseded
 }
 

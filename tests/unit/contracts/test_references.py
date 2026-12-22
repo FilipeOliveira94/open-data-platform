@@ -113,6 +113,19 @@ def test_every_top_level_species_or_zone_id_has_a_reference() -> None:
     assert named - keys == set(REFERENCES)
 
 
+@pytest.mark.parametrize(("table", "name"), REFERENCES)
+def test_each_reference_flags_an_absent_id_and_accepts_a_present_one(
+    table: str, name: str
+) -> None:
+    parents = {"species": frozenset({"SPC-1"}), "zones": frozenset({"ZON-1"})}
+    present = "SPC-1" if name == "species_id" else "ZON-1"
+    records = [{name: present}, {name: "ABSENT"}]
+    found = classify_records(CONTRACTS[table], records, parents=parents)
+    assert [(f.record_index, f.reason) for f in found if f.field == name] == [
+        (1, "missing_reference")
+    ]
+
+
 def test_an_earlier_schema_version_keeps_the_reference() -> None:
     fields = {f.name: f for f in CONTRACTS["devices"].for_schema_version(1).fields}
     assert fields["zone_id"].references is not None
