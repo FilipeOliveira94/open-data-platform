@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "tests" / "unit" / "lakehouse"))
 from fake_s3 import FakeS3  # noqa: E402
 
 NOW = datetime(2026, 12, 23, tzinfo=UTC)
+END = date(2026, 12, 20)
 LANDING = "odp-landing"
 RAW = "odp-raw"
 
@@ -71,7 +72,7 @@ def test_planned_gaps_and_versions_are_the_generators(history) -> None:
     world = build_world(config)
     rejected = {}
     redelivered = set()
-    for day in history.days():
+    for day in history.days(history.FIRST, history.PLANNED_TO):
         for source, specs in CATALOGS.items():
             ctx = DayContext(world, day, 1)
             files = [
@@ -90,10 +91,83 @@ def test_planned_gaps_and_versions_are_the_generators(history) -> None:
     assert not set(rejected) & redelivered
 
 
-def test_chunks_cover_the_range_once_and_end_on_sundays(history) -> None:
-    covered = [d for first, last in history.chunks() for d in history.days(first, last)]
-    assert covered == history.days()
-    assert all(last.isoweekday() == 7 for _, last in history.chunks())
+@pytest.mark.parametrize("end", [END, date(2027, 1, 3), date(2027, 1, 31)])
+def test_chunks_cover_the_range_once_and_end_on_sundays(history, end: date) -> None:
+    chunks = history.chunks(end)
+    covered = [d for first, last in chunks for d in history.days(first, last)]
+    assert covered == history.days(history.FIRST, end)
+    assert all(last.isoweekday() == 7 for _, last in chunks)
+
+
+@pytest.mark.parametrize(
+    ("now", "end"),
+    [
+        # Finance is released at 06:00 BRT (09:00 UTC) on the Monday.
+        ("2026-12-21T09:00:00", date(2026, 12, 20)),
+        ("2026-12-28T08:59:59", date(2026, 12, 20)),
+        ("2026-12-28T09:00:00", date(2026, 12, 27)),
+        ("2027-01-03T23:00:00", date(2026, 12, 27)),
+        ("2027-02-07T12:00:00", date(2027, 1, 31)),
+    ],
+)
+def test_the_end_is_the_last_released_sunday(history, now: str, end: date) -> None:
+    instant = datetime.fromisoformat(now).replace(tzinfo=UTC)
+    assert history.last_released_sunday(instant) == end
+
+
+@pytest.mark.parametrize(
+    ("now", "message"),
+    [
+        ("2026-12-21T08:59:59", "not all released"),
+        ("2027-02-08T09:00:00", "extend REJECTED"),
+    ],
+)
+def test_no_end_outside_the_known_plan(history, now: str, message: str) -> None:
+    instant = datetime.fromisoformat(now).replace(tzinfo=UTC)
+    with pytest.raises(history.HistoryError, match=message):
+        history.last_released_sunday(instant)
+
+
+def test_a_resumed_load_keeps_its_end(history, tmp_path) -> None:
+    state = history.State(tmp_path)
+    with pytest.raises(history.HistoryError, match="no end date yet"):
+        _ = state.end
+    state.fix_end(NOW)
+    resumed = history.State(tmp_path)
+    resumed.fix_end(NOW + timedelta(days=14))
+    assert resumed.end == END
+
+
+def test_load_uses_the_fixed_end_throughout(history, tmp_path, monkeypatch) -> None:
+    """A load resumed two weeks later generates and builds the first range."""
+    state = history.State(tmp_path)
+    state.data = {"chunks": []}
+    state.fix_end(NOW)
+    env = {
+        "ODP_HISTORY_ROOT": str(tmp_path),
+        **{f"ODP_{n}_BUCKET": n for n in ("LANDING", "EVALUATION", "RAW", "WAREHOUSE")},
+    }
+    item = history.History(env, state)
+    commands, landed, builds = [], [], []
+    monkeypatch.setattr(history, "require_space", lambda *a: None)
+    monkeypatch.setattr(history, "verify", lambda h: None)
+    monkeypatch.setattr(
+        history, "land_chunk", lambda env, first, last: landed.append(last) or []
+    )
+    monkeypatch.setattr(
+        "open_data_platform.object_storage.ensure_bucket", lambda *a: None
+    )
+    monkeypatch.setattr(item, "client", FakeS3)
+    monkeypatch.setattr(item, "warm_ivy", lambda: None)
+    monkeypatch.setattr(item, "run", lambda n, c: commands.append(list(c)) or 0.0)
+    monkeypatch.setattr(item, "medallion", lambda s, label: builds.append((s, label)))
+    history.load(item)
+    generate = next(c for c in commands if "generate" in c)
+    assert generate[-1] == "2026-12-20"
+    assert landed[-1] == END
+    assert len(landed) == 7
+    assert builds[-1] == ("dbt-build", "bioguardia-history-20261220")
+    assert history.State(tmp_path).sealed
 
 
 # --- Another seed or scale is refused --------------------------------------------
@@ -129,17 +203,17 @@ def test_settings_replace_the_checkouts_own(history) -> None:
 def test_a_foreign_manifest_is_refused(history, changes: dict) -> None:
     s3 = FakeS3()
     _put_manifest(s3, date(2026, 11, 3))
-    assert history.check_manifests(s3, LANDING) == 1
+    assert history.check_manifests(s3, LANDING, END) == 1
     _put_manifest(s3, date(2026, 11, 4), **changes)
     with pytest.raises(history.HistoryError, match="refusing this bucket"):
-        history.check_manifests(s3, LANDING)
+        history.check_manifests(s3, LANDING, END)
 
 
 def test_a_manifest_outside_the_range_is_refused(history) -> None:
     s3 = FakeS3()
     _put_manifest(s3, date(2026, 12, 21))
     with pytest.raises(history.HistoryError, match="outside the range"):
-        history.check_manifests(s3, LANDING)
+        history.check_manifests(s3, LANDING, END)
 
 
 def test_the_compose_override_pins_the_generator_and_every_volume(history) -> None:
@@ -195,20 +269,20 @@ def env(tmp_path: Path) -> dict[str, str]:
 
 
 def _land(history, s3: FakeS3, env: dict, lander: Lander) -> list[str]:
-    return history.land_days(s3, env, history.FIRST, history.LAST, now=NOW, land=lander)
+    return history.land_days(s3, env, history.FIRST, END, now=NOW, land=lander)
 
 
 def test_landing_keeps_the_planned_gaps_and_resumes(history, env) -> None:
     s3 = FakeS3()
-    lander = Lander(s3, set(history.REJECTED))
+    lander = Lander(s3, set(history.rejected_to(END)))
     landed = _land(history, s3, env, lander)
     # 50 dates, two sources, one version 2, five rejections.
     assert len(landed) == 50 * 2 + 1 - 5
-    assert history.missing_drops(s3, RAW) == []
-    again = Lander(s3, set(history.REJECTED))
+    assert history.missing_drops(s3, RAW, END) == []
+    again = Lander(s3, set(history.rejected_to(END)))
     assert _land(history, s3, env, again) == []
     # Only the gaps are tried again; no landed drop is rewritten.
-    assert {(s, d) for s, d, _ in again.calls} == set(history.REJECTED)
+    assert {(s, d) for s, d, _ in again.calls} == set(history.rejected_to(END))
 
 
 def test_an_unplanned_rejection_stops_the_load(history, env) -> None:
@@ -264,15 +338,25 @@ def test_a_sealed_history_starts_no_command(history, tmp_path, monkeypatch) -> N
 # --- verify ----------------------------------------------------------------------
 
 
-def test_the_planted_compare_accepts_exactly_the_planned_gaps(history, compare) -> None:
-    executions = [e.split(" ") for e in history.planned_executions()]
-    assert len(executions) == 96
+@pytest.mark.parametrize(
+    ("end", "drops", "after_last_landed"),
+    [
+        (END, 96, {(OPS_SOURCE, "2026-12-20")}),
+        (date(2026, 12, 27), 109, set()),
+        (date(2027, 1, 31), 175, set()),
+    ],
+)
+def test_the_planted_compare_accepts_exactly_the_planned_gaps(
+    history, compare, end: date, drops: int, after_last_landed: set
+) -> None:
+    executions = [e.split(" ") for e in history.planned_executions(end)]
+    assert len(executions) == drops
     landed = {(source, e.rpartition("-v")[0]) for source, e in executions}
-    rejected = {(source, day.isoformat()) for source, day in history.REJECTED}
+    rejected = {(source, day.isoformat()) for source, day in history.rejected_to(end)}
     last = {s: max(d for x, d in landed if x == s) for s in history.SOURCES}
     # What mart_bioguardia_export_days shows: gaps up to each last landed date.
     shown = {(s, d) for s, d in rejected if d < last[s]}
-    assert rejected - shown == {(OPS_SOURCE, "2026-12-20")}
+    assert rejected - shown == after_last_landed
     assert not any(compare.is_missing_gap(s, d, landed, shown) for s, d in rejected)
     # Without the gap rows, every one inside the range is reported.
     missing = {
@@ -287,7 +371,7 @@ class Trino:
     def __init__(self, history) -> None:
         self.answers = {
             history.ACTIVITY: "38,5",
-            history.R1_EXECUTIONS: ",".join(history.planned_executions()),
+            history.R1_EXECUTIONS: ",".join(history.planned_executions(END)),
             history.R1_CONTROL: "900,0",
             history.R1_LINEAGE: "800,0",
         }
@@ -311,11 +395,13 @@ class Trino:
 def loaded(history, tmp_path, monkeypatch):
     """A history whose stack answers every check well."""
     s3 = FakeS3()
-    _put_run_json(s3, history.run_label(history.LAST))
+    _put_run_json(s3, history.run_label(END))
     trino = Trino(history)
     monkeypatch.setattr(history, "trino_as", lambda env, user: trino)
     monkeypatch.setattr(history, "check_manifests", lambda *a: 101)
     monkeypatch.setattr(history, "missing_drops", lambda *a: [])
+    monkeypatch.setattr(history, "gold_models", lambda: ["bioguardia_shared.a"])
+    history.State(tmp_path).fix_end(NOW)
     item = history.History(
         {
             "ODP_HISTORY_ROOT": str(tmp_path),
@@ -374,7 +460,12 @@ def test_verify_fails_on_each_broken_fact(history, loaded, monkeypatch) -> None:
     trino.readable = "bioguardia_shared.a"
     _put_run_json(loaded.s3, "make-20261224T000000Z")
     fails("published build")
-    _put_run_json(loaded.s3, history.run_label(history.LAST))
+    _put_run_json(loaded.s3, history.run_label(END))
+    # A telemetry model with no Silver input: dbt-build skips it silently.
+    models = ["bioguardia_shared.a", "bioguardia_telemetry.b"]
+    with monkeypatch.context() as patch:
+        patch.setattr(history, "gold_models", lambda: models)
+        fails("every BioGuardia model is built")
 
     def failing_run(name: str, command: object) -> float:
         raise history.HistoryError(f"{name} failed")
@@ -384,6 +475,19 @@ def test_verify_fails_on_each_broken_fact(history, loaded, monkeypatch) -> None:
 
 
 # --- The published build ---------------------------------------------------------
+
+
+def test_gold_models_are_tables_named_by_folder_and_file(history) -> None:
+    """The assumption behind the check that every model is built."""
+    models = history.gold_models()
+    assert "bioguardia_shared.dim_bioguardia_zones" in models
+    project = yaml.safe_load((ROOT / "dbt/dbt_project.yml").read_text(encoding="utf-8"))
+    config = project["models"]["open_data_platform"]
+    assert config["+materialized"] == "table"
+    for schema in {model.partition(".")[0] for model in models}:
+        assert config[schema]["+schema"] == schema
+        assert "+materialized" not in config[schema]
+        assert (ROOT / "dbt/tests/reconciliation" / schema).is_dir()
 
 
 def test_a_commit_after_the_publish_is_found(history) -> None:

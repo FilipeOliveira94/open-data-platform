@@ -41,7 +41,9 @@ Trino answers on `https://localhost:8443` and MinIO on `http://localhost:9000`, 
 
 ## Range and gaps
 
-Export dates 2026-11-01 to 2026-12-20, `bioguardia_ops` and `bioguardia_finance`, planted defects on, schema version 2 from 2026-12-15. A planted file defect makes the landing reject the whole drop. The date stays a gap, and nothing fills it.
+Export dates from 2026-11-01, `bioguardia_ops` and `bioguardia_finance`, planted defects on, schema version 2 from 2026-12-15. The range ends on the last Sunday whose drops are released when the load starts, at the earliest 2026-12-20 (Filipe, 2026-12-22). A Sunday's drops are complete on the Monday at 06:00 BRT. `load` writes the end date to `state.json` before it generates anything, and a resumed load keeps it; `STEP=status` prints it.
+
+A planted file defect makes the landing reject the whole drop. The date stays a gap, and nothing fills it. These are all the rejections up to 2027-01-31; the ones after the end date do not apply. The loader refuses an end after 2027-01-31 until the list is extended.
 
 | Source | Export date | Planted defect |
 | --- | --- | --- |
@@ -50,9 +52,26 @@ Export dates 2026-11-01 to 2026-12-20, `bioguardia_ops` and `bioguardia_finance`
 | `bioguardia_ops` | 2026-11-23 (Monday) | `deforestation_alerts` truncated |
 | `bioguardia_ops` | 2026-11-25 (Wednesday) | `incidents` truncated |
 | `bioguardia_ops` | 2026-12-20 (Sunday) | `deleted_records` truncated, `deforestation_alerts` missing |
+| `bioguardia_ops` | 2026-12-22 (Tuesday) | `planting_lots` truncated |
+| `bioguardia_ops` | 2027-01-09 (Saturday) | `staff` truncated |
+| `bioguardia_finance` | 2027-01-11 (Monday) | `fine_payments` missing |
+| `bioguardia_ops` | 2027-01-15 (Friday) | `reserves` missing |
+| `bioguardia_ops` | 2027-01-19 (Tuesday) | `fire_hotspots` missing |
 
-- The week of 14 to 20 December has no ops data for its Sunday: six days against seven in the week of 7 to 13 December.
-- `mart_bioguardia_export_days` ends at each source's last landed date, so it shows the other four gaps but not ops 2026-12-20.
+What each end date gives a comparison of the latest week with the one before:
+
+| End (Sunday) | Load can start from (Monday, 06:00 BRT) | Gaps in the latest week | Gaps in the week before |
+| --- | --- | --- | --- |
+| 2026-12-20 | 2026-12-21 | ops 12-20 | none |
+| 2026-12-27 | 2026-12-28 | ops 12-22 | ops 12-20 |
+| 2027-01-03 | 2027-01-04 | none | ops 12-22 |
+| 2027-01-10 | 2027-01-11 | ops 01-09 | none |
+| 2027-01-17 | 2027-01-18 | finance 01-11, ops 01-15 | ops 01-09 |
+| 2027-01-24 | 2027-01-25 | ops 01-19 | finance 01-11, ops 01-15 |
+| 2027-01-31 | 2027-02-01 | none | ops 01-19 |
+
+- No end date up to 2027-01-31 gives two gap-free weeks at the end of the range.
+- `mart_bioguardia_export_days` ends at each source's last landed date. With the end on 2026-12-20 it does not show that ops gap; with any later end in the table it shows every gap.
 - Ops 2026-12-15 has a version 2. Both versions land, and version 2 supersedes version 1.
 
 A unit test derives this list from the generator (`tests/unit/infrastructure/test_bioguardia_history.py`).
@@ -61,11 +80,15 @@ A unit test derives this list from the generator (`tests/unit/infrastructure/tes
 
 `make bioguardia-history STEP=load`, once, on empty volumes:
 
-1. Generate the 101 drops into `odp-landing`, and the planted lists into `odp-evaluation`.
-2. For each of seven chunks that end on a Sunday: land its drops, then run the `live-refresh` steps (`bronze` to `dbt-build`) under the run label `bioguardia-history-<last date>`.
+1. Fix the end date, then generate the drops into `odp-landing` (101 for an end on 2026-12-20, 14 more per extra week) and the planted lists into `odp-evaluation`.
+2. For each chunk that ends on a Sunday (seven for 2026-12-20, one more per extra week): land its drops, then run the `live-refresh` steps (`bronze` to `dbt-build`) under the run label `bioguardia-history-<last date>`.
 3. Run `verify`. When it passes, seal the history: `load` then refuses to run.
 
 The last chunk's `dbt-build` is the published build. Nothing builds after it; `verify` runs dbt tests only, and fails when any `bioguardia_*` table has a commit later than `latest/run.json`.
+
+The load waits for ODP-158, ODP-142 and ODP-102 (Filipe, 2026-12-22), so that the published manifest holds the telemetry models too. `dbt-build` selects only the models downstream of a pending Silver table, so a telemetry model whose Silver input never ran would be skipped without an error. `verify` compares the checkout's `bioguardia_*` models with the tables in Gold and fails, naming the ones that were not built. Run it from the commit that loaded the history: a later checkout may hold newer models.
+
+Open, for Filipe to decide before the load: whether the telemetry marts hold data for this range. The producer emits live events and replays at most its 12-hour device buffer, so it cannot generate November.
 
 | Pipeline question | Answer |
 | --- | --- |

@@ -7,8 +7,9 @@ project with its volumes under ``~/odp-data/bioguardia-history``. The script
 runs from any checkout: it names the project, the Compose files and the
 settings itself and ignores the checkout's ``.env``.
 
-load    On empty volumes: generates the drops, then lands and refreshes one
-        chunk of whole weeks at a time. A stopped load resumes at the chunk
+load    On empty volumes: fixes the end date (the last Sunday whose drops are
+        released), generates the drops, then lands and refreshes one chunk
+        of whole weeks at a time. A stopped load resumes at the chunk
         it was in. The last chunk's ``dbt-build`` is the published build;
         nothing builds after it. ``verify`` follows, and when it passes the
         history is sealed and ``load`` refuses to run again.
@@ -50,7 +51,11 @@ COMPOSE_FILES = ("docker-compose.yml", "docker-compose.bioguardia-history.yml")
 SEED = 7
 SCALE = 0.1
 FIRST = date(2026, 11, 1)
-LAST = date(2026, 12, 20)
+# The end date is not a constant: ``load`` takes the last released Sunday and
+# fixes it in state.json. It is never before EARLIEST_END, nor after the last
+# date REJECTED and REDELIVERED were derived for.
+EARLIEST_END = date(2026, 12, 20)
+PLANNED_TO = date(2027, 1, 31)
 SOURCES = (OPS_SOURCE, FINANCE_SOURCE)
 # The generator's settings, spelled as its environment variables.
 IDENTITY = {
@@ -60,7 +65,8 @@ IDENTITY = {
     "ODP_BIOGUARDIA_SCHEMA_V2_FROM": "2026-12-15",
 }
 # Drops with a planted file defect and no version 2: rejected at landing, so
-# their dates stay gaps. A unit test derives this list from the generator.
+# their dates stay gaps. A unit test derives this list from the generator, up
+# to PLANNED_TO; only the dates up to the history's end apply to it.
 REJECTED = {
     (FINANCE_SOURCE, date(2026, 11, 2)): "truncated fine_payments",
     (OPS_SOURCE, date(2026, 11, 12)): "truncated deforestation_alerts",
@@ -69,6 +75,11 @@ REJECTED = {
     (OPS_SOURCE, date(2026, 12, 20)): (
         "truncated deleted_records, missing deforestation_alerts"
     ),
+    (OPS_SOURCE, date(2026, 12, 22)): "truncated planting_lots",
+    (OPS_SOURCE, date(2027, 1, 9)): "truncated staff",
+    (FINANCE_SOURCE, date(2027, 1, 11)): "missing fine_payments",
+    (OPS_SOURCE, date(2027, 1, 15)): "missing reserves",
+    (OPS_SOURCE, date(2027, 1, 19)): "missing fire_hotspots",
 }
 REDELIVERED = frozenset({(OPS_SOURCE, date(2026, 12, 15))})
 
@@ -82,7 +93,6 @@ REFRESH = (
     "stage-quarantine",
     "dbt-build",
 )
-GOLD = ("shared", "biodiversity", "operations", "restoration", "reconciliation")
 LAND_WORKERS = 4
 GB = 1024**3
 MIN_FREE_HISTORY = 30 * GB
@@ -98,35 +108,72 @@ class HistoryError(RuntimeError):
 # --- Plan ----------------------------------------------------------------------
 
 
-def days(first: date = FIRST, last: date = LAST) -> list[date]:
+def days(first: date, last: date) -> list[date]:
     return [first + timedelta(days=n) for n in range((last - first).days + 1)]
-
-
-def chunks() -> list[tuple[date, date]]:
-    """The range in runs that end on a Sunday, so each week builds once.
-
-    The first chunk also holds Sunday 1 November.
-    """
-    out = [(FIRST, FIRST + timedelta(days=7))]
-    while out[-1][1] < LAST:
-        start = out[-1][1] + timedelta(days=1)
-        out.append((start, min(start + timedelta(days=6), LAST)))
-    return out
 
 
 def versions(source: str, day: date) -> tuple[int, ...]:
     return (1, 2) if (source, day) in REDELIVERED else (1,)
 
 
-def planned_executions() -> list[str]:
+def planned_drops(end: date) -> list[tuple[str, date, int]]:
+    """Every drop the generator writes up to ``end``, rejected ones included."""
+    return [
+        (source, day, version)
+        for day in days(FIRST, end)
+        for source in SOURCES
+        for version in versions(source, day)
+    ]
+
+
+def last_released_sunday(now: datetime) -> date:
+    """The end date of a history whose load starts at ``now``."""
+    from open_data_platform.simulators.bioguardia.drop import release_at
+
+    end = now.date()
+    end -= timedelta(days=end.isoweekday() % 7)
+    while any(release_at(*drop) > now.timestamp() for drop in planned_drops(end)):
+        end -= timedelta(days=7)
+    if end < EARLIEST_END:
+        msg = f"the drops of {EARLIEST_END} are not all released yet"
+        raise HistoryError(msg)
+    if end > PLANNED_TO:
+        msg = f"{end}: planted rejections are listed to {PLANNED_TO}; extend REJECTED"
+        raise HistoryError(msg)
+    return end
+
+
+def rejected_to(end: date) -> dict[tuple[str, date], str]:
+    """The planned gaps of a history that ends on ``end``, by date."""
+    found = [(key, why) for key, why in REJECTED.items() if key[1] <= end]
+    return dict(sorted(found, key=lambda item: item[0][1]))
+
+
+def chunks(end: date) -> list[tuple[date, date]]:
+    """The range in runs that end on a Sunday, so each week builds once.
+
+    The first chunk also holds Sunday 1 November.
+    """
+    out = [(FIRST, FIRST + timedelta(days=7))]
+    while out[-1][1] < end:
+        start = out[-1][1] + timedelta(days=1)
+        out.append((start, start + timedelta(days=6)))
+    return out
+
+
+def planned_executions(end: date) -> list[str]:
     """``<source> <execution id>`` of every drop that lands, sorted."""
     return sorted(
         f"{source} {landing.execution_id_of(day, version)}"
-        for day in days()
-        for source in SOURCES
+        for source, day, version in planned_drops(end)
         if (source, day) not in REJECTED
-        for version in versions(source, day)
     )
+
+
+def gold_models(repo: Path = REPO) -> list[str]:
+    """``<schema>.<table>`` of every BioGuardia model in this checkout."""
+    found = (repo / "dbt" / "models").glob("bioguardia_*/*.sql")
+    return sorted(f"{path.parent.name}.{path.stem}" for path in found)
 
 
 def run_label(last: date) -> str:
@@ -205,6 +252,18 @@ class State:
     def sealed(self) -> bool:
         return bool(self.data.get("sealed_at"))
 
+    @property
+    def end(self) -> date:
+        if "end" not in self.data:
+            raise HistoryError("no end date yet; the first load fixes it")
+        return date.fromisoformat(self.data["end"])
+
+    def fix_end(self, now: datetime) -> None:
+        """Set the end date once; a resumed load keeps it."""
+        if "end" not in self.data:
+            self.data["end"] = last_released_sunday(now).isoformat()
+            self.save()
+
     def timed(self, name: str, seconds: float) -> None:
         self.data.setdefault("steps", []).append(
             {"step": name, "seconds": round(seconds, 1)}
@@ -252,7 +311,7 @@ def prepare_root(root: Path, names: Sequence[str]) -> State:
 # --- Landing -------------------------------------------------------------------
 
 
-def check_manifests(client: BaseClient, bucket: str) -> int:
+def check_manifests(client: BaseClient, bucket: str, end: date) -> int:
     """Refuse a landing bucket that holds a drop of another history.
 
     Returns the number of manifests read. Every one must name this seed and
@@ -272,7 +331,7 @@ def check_manifests(client: BaseClient, bucket: str) -> int:
                 msg = f"{key}: not seed {SEED}, scale {SCALE}; refusing this bucket"
                 raise HistoryError(msg)
             day = date.fromisoformat(manifest["export_date"])
-            if manifest.get("source_id") not in SOURCES or not FIRST <= day <= LAST:
+            if manifest.get("source_id") not in SOURCES or not FIRST <= day <= end:
                 msg = f"{key}: outside the range of this history"
                 raise HistoryError(msg)
             count += 1
@@ -344,17 +403,13 @@ def land_chunk(env: dict[str, str], first: date, last: date) -> list[str]:
         return [label for future in futures for label in future.result()]
 
 
-def missing_drops(client: BaseClient, raw_bucket: str) -> list[str]:
+def missing_drops(client: BaseClient, raw_bucket: str, end: date) -> list[str]:
     """Differences between raw and the plan: absent drops and landed gaps."""
     out = []
-    for day in days():
-        for source in SOURCES:
-            for version in versions(source, day):
-                found = landing.landed_version(
-                    client, raw_bucket, source, day, [version]
-                )
-                if (found is None) != ((source, day) in REJECTED):
-                    out.append(f"{source} {day} v{version}")
+    for source, day, version in planned_drops(end):
+        found = landing.landed_version(client, raw_bucket, source, day, [version])
+        if (found is None) != ((source, day) in REJECTED):
+            out.append(f"{source} {day} v{version}")
     return out
 
 
@@ -412,7 +467,8 @@ SELECT cast(count(DISTINCT z.reserve_id) AS varchar) || ',' ||
   cast(count(DISTINCT z.uf) AS varchar)
 FROM (
   SELECT zone_id FROM iceberg.bioguardia_biodiversity.mart_bioguardia_species_activity
-  UNION SELECT zone_id FROM iceberg.bioguardia_operations.mart_bioguardia_patrol_coverage
+  UNION
+  SELECT zone_id FROM iceberg.bioguardia_operations.mart_bioguardia_patrol_coverage
 ) a JOIN iceberg.bioguardia_shared.dim_bioguardia_zones z ON z.zone_id = a.zone_id
 """
 _EXECUTION = "source_id || ' ' || execution_id"
@@ -542,30 +598,34 @@ def load(history: History) -> None:
         raise HistoryError(msg)
     require_space(history.root, MIN_FREE_HISTORY)
     history.start("postgres", "minio")
+    # After the start: a load that another stack blocked has fixed nothing.
+    state.fix_end(datetime.now(UTC))
+    end = state.end
+    print(f"range {FIRST} to {end}, {len(rejected_to(end))} planned gaps", flush=True)
     client = history.client()
     from open_data_platform.object_storage import ensure_bucket
 
     for name in ("LANDING", "EVALUATION", "RAW", "WAREHOUSE"):
         ensure_bucket(client, env[f"ODP_{name}_BUCKET"])
-    check_manifests(client, env["ODP_LANDING_BUCKET"])
+    check_manifests(client, env["ODP_LANDING_BUCKET"], end)
     if not state.data.get("generated"):
         seconds = history.run(
             "generate",
             [
                 *(sys.executable, "-m", "open_data_platform.simulators.bioguardia"),
                 *("export", "generate", "--source", "all", "--workers", "4"),
-                *("--start", FIRST.isoformat(), "--end", LAST.isoformat()),
+                *("--start", FIRST.isoformat(), "--end", end.isoformat()),
             ],
         )
         state.data["generated"] = True
         state.timed("generate", seconds)
     history.warm_ivy()
-    for first, last in chunks():
+    for first, last in chunks(end):
         label = run_label(last)
         if label in state.data["chunks"]:
             continue
         require_space(history.root, MIN_FREE_ROOT)
-        check_manifests(client, env["ODP_LANDING_BUCKET"])
+        check_manifests(client, env["ODP_LANDING_BUCKET"], end)
         began = time.monotonic()
         landed = land_chunk(env, first, last)
         state.timed(f"{label} land", time.monotonic() - began)
@@ -587,6 +647,7 @@ def load(history: History) -> None:
 def verify(history: History) -> None:
     """Read-only checks; raises after the last one when any failed."""
     env, state = history.env, history.state
+    end = state.end
     client = history.client()
     failed = []
 
@@ -595,10 +656,10 @@ def verify(history: History) -> None:
         if not ok:
             failed.append(name)
 
-    manifests = check_manifests(client, env["ODP_LANDING_BUCKET"])
-    planned = sum(len(versions(s, d)) for s in SOURCES for d in days())
+    manifests = check_manifests(client, env["ODP_LANDING_BUCKET"], end)
+    planned = len(planned_drops(end))
     check("one seed and scale", manifests == planned, f"{manifests} of {planned}")
-    wrong = missing_drops(client, env["ODP_RAW_BUCKET"])
+    wrong = missing_drops(client, env["ODP_RAW_BUCKET"], end)
     check("landed drops equal the plan", not wrong, ", ".join(wrong) or "no difference")
 
     odp = trino_as(env, "odp")
@@ -609,11 +670,12 @@ def verify(history: History) -> None:
         f"{reserves} reserves, {states} states",
     )
     # Raw markers say what landed; this says what reached Gold.
-    differ = set(odp(R1_EXECUTIONS).split(",")) ^ set(planned_executions())
+    executions = set(planned_executions(end))
+    differ = set(odp(R1_EXECUTIONS).split(",")) ^ executions
     check(
         "R1 holds every landed drop",
         not differ,
-        ", ".join(sorted(differ)) or f"{len(planned_executions())} drops",
+        ", ".join(sorted(differ)) or f"{len(executions)} drops",
     )
     for name, statement in (("control", R1_CONTROL), ("lineage", R1_LINEAGE)):
         rows, bad = (int(n) for n in odp(statement).split(","))
@@ -624,12 +686,21 @@ def verify(history: History) -> None:
     )["Body"].read()
     published = json.loads(body)
     tables = gold_tables(odp, "iceberg")
+    # dbt-build selects what is downstream of a pending Silver table, so a model
+    # whose Silver input never ran (telemetry) is not built, without an error.
+    models = gold_models()
+    unbuilt = sorted(set(models) - set(tables))
+    check(
+        "every BioGuardia model is built",
+        bool(models) and not unbuilt,
+        f"{len(models)} models, not built: {', '.join(unbuilt) or 'none'}",
+    )
     late = unpublished_tables(
         odp, tables, datetime.fromisoformat(published["published_at"])
     )
     check(
         "the published build is the last one",
-        bool(tables) and not late and published["run_label"] == run_label(LAST),
+        bool(tables) and not late and published["run_label"] == run_label(end),
         f"{published['run_label']}, {len(tables)} tables, "
         f"later commits: {', '.join(late) or 'none'}",
     )
@@ -653,6 +724,7 @@ def verify(history: History) -> None:
         *("--target-path", "/tmp/dbt-target", "--log-path", "/tmp/dbt-logs"),
         "--select",
     )
+    schemas = sorted({model.partition(".")[0] for model in models})
     suites = {
         "dbt-reconciliation": history.spark,
         "dbt-unit": history.spark,
@@ -661,13 +733,13 @@ def verify(history: History) -> None:
     arguments: dict[str, tuple[Any, ...]] = {
         "dbt-reconciliation": (
             *dbt,
-            *(f"path:tests/reconciliation/bioguardia_{g}" for g in GOLD),
+            *(f"path:tests/reconciliation/{s}" for s in schemas),
             "path:tests/reconciliation/reconciliation_internal",
             "path:tests/reconciliation/gold_audit",
         ),
         "dbt-unit": (
             *dbt,
-            *(f"test_type:unit,path:models/bioguardia_{g}" for g in GOLD),
+            *(f"test_type:unit,path:models/{s}" for s in schemas),
             "tag:test_control",
         ),
         # R1 and R3 findings against the planted lists, both ways (ODP-101).
@@ -695,12 +767,12 @@ def verify(history: History) -> None:
 
 
 def status(history: History) -> None:
-    data = history.state.data
+    data, end = history.state.data, history.state.end
     print(f"project {PROJECT}, volumes {history.root / 'volumes'}")
-    print(f"range {FIRST} to {LAST}, seed {SEED}, scale {SCALE}")
-    print(f"chunks loaded: {len(data.get('chunks', []))} of {len(chunks())}")
+    print(f"range {FIRST} to {end}, seed {SEED}, scale {SCALE}")
+    print(f"chunks loaded: {len(data.get('chunks', []))} of {len(chunks(end))}")
     print(f"sealed: {data.get('sealed_at', 'no')}")
-    for (source, day), reason in sorted(REJECTED.items(), key=lambda i: i[0][1]):
+    for (source, day), reason in rejected_to(end).items():
         print(f"gap: {source} {day} ({reason})")
     for name, value in data.get("result", {}).items():
         print(f"{name}: {value}")
