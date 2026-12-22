@@ -6,8 +6,9 @@ container), maps its catalog from ``iceberg`` to ``iceberg_readonly`` the way
 governed-metrics-mcp must (the semantic manifest names ``iceberg``), and
 compares its result with a hand-written aggregate of the mart. Both run as
 the read-only ``governed-metrics-mcp`` user over HTTPS (docs/architecture/
-trino-access.md), and the comparison runs inside Trino: only a count of
-differing rows and a total per check leave it, never a row.
+trino-access.md), and the comparison runs inside Trino: only counts, a total
+per check and one period's dates leave it, never a row. The carbon stock SQL
+also runs over planted zone-months, whose values do come back.
 
 Needs ``make trino-auth``, the lakehouse profile, BioGuardia Gold built, the
 runtime image with dbt-metricflow (``make runtime-build``) and the time
@@ -658,8 +659,7 @@ def test_carbon_stock_over_a_period_that_ends_in_an_unmeasured_month(
         "order by c.month_start desc limit 1), '')"
     )
     if not case:
-        print(f"\nNOT VERIFIED BY VALUE: {metric}: no unmeasured latest month")
-        return
+        pytest.skip(f"no zone is unmeasured the month after a value of {column}")
     start, end, zones = case.split("|")
     where = f"month_start between date '{start}' and date '{end}'"
     check = Check(

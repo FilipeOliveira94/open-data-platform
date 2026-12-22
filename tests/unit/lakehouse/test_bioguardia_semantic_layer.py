@@ -183,6 +183,11 @@ def test_every_semi_additive_metric_skips_unmeasured_periods() -> None:
         names = {d.get("expr"): d["name"] for d in model.get("dimensions") or ()}
         for measure in model.get("measures") or ():
             if "non_additive_dimension" in measure:
+                assert measure["non_additive_dimension"] == {
+                    "name": "month_start",
+                    "window_choice": "max",
+                    "window_groupings": ["zone"],
+                }, measure["name"]
                 flag = names.get(f"{measure['expr']} is not null")
                 reference = f"{model['primary_entity']}__{flag}"
                 wanted[measure["name"]] = f"{{{{ Dimension('{reference}') }}}} = true"
