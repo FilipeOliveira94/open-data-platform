@@ -20,6 +20,10 @@ Through the real job (``run_spark_kafka.sh telemetry_silver.py``):
 4. a re-run with nothing new commits nothing; a backfill recomputes its
    hours; ``full_rebuild`` replaces every table.
 
+The Silver tables start without ``write.spark.fanout.enabled``, as on a stack
+from before ODP-207, and every write of hours must still sort by ``event_hour``
+in the plan Spark ran, so that a task keeps one file open, not one per hour.
+
 After runs 1, 2, 3, the backfill and the rebuild, every table equals the
 oracle (``EXCEPT ALL`` both ways). Run with ``uv run pytest -m integration``
 and this file's path.
@@ -52,6 +56,34 @@ ROOT = Path(__file__).resolve().parents[3]
 BUCKET = os.environ.get("ODP_WAREHOUSE_BUCKET", "odp-warehouse")
 RESULT = "odp-result"
 JOB_RESULT = "odp-job-result"
+JOB_WRITES = "odp-job-writes"
+# The job's entry point, then what each table overwrite sorted its rows by just
+# before the write, read from the plans Spark ran.
+JOB_WITH_PLANS = f"""
+import json, re, sys
+from pyspark.sql import SparkSession
+from open_data_platform.streaming.telemetry_silver_spark import main
+
+status = main()
+spark = SparkSession.builder.getOrCreate()
+runs = spark._jsparkSession.sharedState().statusStore().executionsList()
+sorts = []
+for i in range(runs.size()):
+    plan = runs.apply(i).physicalPlanDescription()
+    if "\\nOverwriteByExpression (" not in plan:
+        continue
+    # The indent is the write's own plan; a cached input nests plans deeper.
+    top = re.search(
+        r"\\n   \\+- == Initial Plan ==\\n      (\\w+) \\((\\d+)\\)", plan
+    )
+    if top[1] != "Sort":
+        sorts.append("unsorted: " + top[1])
+        continue
+    node = plan.split("\\n(" + top[2] + ") Sort", 1)[1]
+    sorts.append(re.search(r"Arguments: \\[(\\w+)#", node)[1])
+print("\\n{JOB_WRITES} " + json.dumps(sorts))
+sys.exit(status)
+"""
 D = datetime(2026, 12, 10, tzinfo=UTC)
 
 
@@ -638,6 +670,7 @@ class Scratch:
         self.work = f"/opt/odp/work/test-telemetry-silver-{run}"
         self.data = f"file://{self.work}/data.jsonl"
         self.devices = f"{self.bronze_ns}.devices_scd2"
+        self.sorts: dict[str, list[str]] = {}  # per run, one per overwrite
 
     def bronze(self, stream: str) -> str:
         return r.bronze_table(stream, self.bronze_ns)
@@ -668,9 +701,13 @@ class Scratch:
 
     def job(self, plan: JobPlan) -> dict[str, Any]:
         base = f"{self.work}/{plan.run_label}"
+        spark_dir = f"{self.work}/spark"
+        entry = base64.b64encode(JOB_WITH_PLANS.encode()).decode()
         done = _compose(
-            f"mkdir -p {self.work} && cat > {base}.json && bash"
-            " /opt/odp/spark/run_spark_kafka.sh telemetry_silver.py"
+            f"mkdir -p {spark_dir} && cp /opt/odp/spark/* {spark_dir}/"
+            f" && echo {entry} | base64 -d > {spark_dir}/telemetry_silver.py"
+            f" && cat > {base}.json && bash"
+            f" {spark_dir}/run_spark_kafka.sh telemetry_silver.py"
             f" --plan {base}.json --result {base}.out; status=$?; echo;"
             f' [ -f {base}.out ] && printf "{JOB_RESULT} %s\\n" "$(cat {base}.out)";'
             f" rm -f {base}.json {base}.out; exit $status",
@@ -685,6 +722,10 @@ class Scratch:
             )
         lines = [x for x in done.stdout.splitlines() if x.startswith(JOB_RESULT)]
         assert lines, done.stdout[-2000:]
+        writes = [x for x in done.stdout.splitlines() if x.startswith(JOB_WRITES)]
+        self.sorts[plan.run_label.split("-", 1)[1]] = json.loads(
+            writes[-1].removeprefix(JOB_WRITES)
+        )
         return json.loads(lines[-1].removeprefix(JOB_RESULT).strip())
 
     # -- statements ------------------------------------------------------------
@@ -698,7 +739,16 @@ class Scratch:
             " valid_to TIMESTAMP, calibration_gain DECIMAL(6,4),"
             " calibration_offset DECIMAL(10,4), zone_id STRING) USING iceberg"
             f" LOCATION '{devices_location}';",
+            f"CREATE NAMESPACE IF NOT EXISTS {self.silver_ns};",
+            *(self.create_before_odp_207(d) + ";" for d in r.COLUMNS),
         ]
+
+    def create_before_odp_207(self, dataset: str) -> str:
+        """The table as a stack from before ODP-207 holds it."""
+        new = r.create_table_sql(BUCKET, self.silver_ns, dataset)
+        old = new.replace(", 'write.spark.fanout.enabled' = 'false'", "")
+        assert "fanout" not in old
+        return old
 
     def data_view(self) -> str:
         return (
@@ -960,6 +1010,19 @@ def test_telemetry_silver_equals_the_oracle() -> None:
         }
     finally:
         s.sql(s.cleanup(), "cleanup")
+
+    # Every write of hours sorted by event_hour: on tables without the property
+    # (runs 1 to 5) and in the rebuild. Four readings tables, two health ones.
+    both, readings_only = ["event_hour"] * 6, ["event_hour"] * 4
+    assert s.sorts == {
+        "r1": both,
+        # The killed job's label is r2 too: its retry's writes replace it here.
+        "r2": both,
+        "r3": readings_only,
+        "r4": [],
+        "r5": both,
+        "r6": both,
+    }
 
     # Every table equals the oracle after each run that wrote it.
     for prefix, phase in (
