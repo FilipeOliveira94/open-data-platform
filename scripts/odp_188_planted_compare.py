@@ -146,9 +146,10 @@ def replaced_later(rows: set[Row], executions: list[str]) -> set[Row]:
     return replaced
 
 
-def source_key(business_key: str) -> str:
-    """A staged JSON key as the planted list writes it."""
-    return "/".join(str(v) for v in json.loads(business_key).values())
+def source_key(table: str, business_key: str) -> str:
+    """A staged JSON key as the planted list writes it: in the table's order."""
+    values = json.loads(business_key)
+    return "/".join(str(values[k]) for k in TABLES[table].key)
 
 
 def staged_rows() -> list[tuple[str, Row]]:
@@ -159,7 +160,7 @@ def staged_rows() -> list[tuple[str, Row]]:
             (
                 sidecar.split("/execution_id=")[1].split("/")[0],
                 dataset,
-                source_key(key),
+                source_key(dataset, key),
                 field,
             ),
         )
@@ -189,7 +190,7 @@ def gold_rows(table: str, staged: dict[str, Row]) -> Counter[Row]:
             _, table_name, row_key, _ = staged.get(f"{key}#{field}", ("", "", "", ""))
             source = row_key if table_name == name else "not staged"
         else:
-            source = source_key(key)
+            source = source_key(name, key)
         found[(name, source, field)] += 1
     return found
 
