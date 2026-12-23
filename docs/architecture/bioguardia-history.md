@@ -43,7 +43,7 @@ Trino answers on `https://localhost:8443` and MinIO on `http://localhost:9000`, 
 
 Export dates from 2026-11-01, `bioguardia_ops` and `bioguardia_finance`, planted defects on, schema version 2 from 2026-12-15. The range ends on the last Sunday whose drops are released when the load starts, at the earliest 2026-12-20 (Filipe, 2026-12-22). A Sunday's drops are complete on the Monday at 06:00 BRT. `load` writes the end date to `state.json` before it generates anything, and a resumed load keeps it; `STEP=status` prints it.
 
-Filipe accepted 2027-01-03 as the end date (2026-12-22). The load must start from 2027-01-04 06:00 BRT and before 2027-01-11 06:00 BRT: outside that window the loader takes another Sunday, and it does not check for this one. If the blockers have not all merged by then, do not load; ask Filipe for a new end date.
+No end date is chosen in advance: the history loads as soon as every blocker has merged, and a planted rejection in the latest week is accepted as a gap like any other (Filipe, 2026-12-23).
 
 A planted file defect makes the landing reject the whole drop. The date stays a gap, and nothing fills it. These are all the rejections up to 2027-01-31; the ones after the end date do not apply. The loader refuses an end after 2027-01-31 until the list is extended.
 
@@ -88,12 +88,9 @@ A unit test derives this list from the generator (`tests/unit/infrastructure/tes
 
 The last chunk's `dbt-build` is the published build. Nothing builds after it; `verify` runs dbt tests only, and fails when any `bioguardia_*` table has a commit later than `latest/run.json`.
 
-The load waits for four issues (Filipe, 2026-12-22): ODP-158 and a new issue that flags out-of-range values (being filed from ODP-158's thread), so that bad values are flagged before the history loads, and ODP-142 and ODP-102, so that the published manifest holds the telemetry models too. `dbt-build` selects only the models downstream of a pending Silver table, so a telemetry model whose Silver input never ran would be skipped without an error. `verify` compares the checkout's `bioguardia_*` models with the tables in Gold and fails, naming the ones that were not built. Run it from the commit that loaded the history: a later checkout may hold newer models.
+The load waits for every blocker of ODP-187 to merge; the loader does not check this. On 2026-12-23 these are still open: ODP-142 and ODP-102 (the telemetry models), ODP-199 (the producer backfill) and ODP-201 (Gold names a day as loaded before the marts have it).
 
-Two things must be settled before the load, once ODP-142 and ODP-102 have merged:
-
-- Whether the telemetry marts hold data for this range (Filipe decides). The producer emits live events and replays at most its 12-hour device buffer, so it cannot generate November.
-- How the telemetry models get built. The load has no telemetry Silver step yet, so a model that reads only telemetry Silver would stay unbuilt and `verify` would fail after the whole load. The loader does not check that the four issues have merged.
+The telemetry marts hold data for the history's range (Filipe, 2026-12-23), from ODP-199's backfill. The loader has no telemetry step yet: its command comes from ODP-199, and it must be added before the load. `dbt-build` selects only the models downstream of a pending Silver table, so a telemetry model whose Silver input never ran would be skipped without an error. `verify` compares the checkout's `bioguardia_*` models with the tables in Gold and fails, naming the ones that were not built. Run it from the commit that loaded the history: a later checkout may hold newer models.
 
 | Pipeline question | Answer |
 | --- | --- |
