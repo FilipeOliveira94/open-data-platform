@@ -48,7 +48,12 @@ REFERENCES = {
     ("planting_lots", "zone_id"): ZONE,
     ("soil_lab_results", "zone_id"): ZONE,
 }
-CONTRACTS = {c.dataset: c for c in load_contracts() if c.source_id == "bioguardia_ops"}
+# Resolved for one day; the tests here read only the reference findings (ODP-196).
+CONTRACTS = {
+    c.dataset: c.for_export_date(date(2026, 12, 4))
+    for c in load_contracts()
+    if c.source_id == "bioguardia_ops"
+}
 
 
 def _child() -> DataContract:

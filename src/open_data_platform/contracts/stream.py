@@ -36,6 +36,7 @@ from open_data_platform.contracts.records import (
     parsed_csv_record,
     record_snapshot,
     reference_ids,
+    require_resolved_days,
 )
 
 _BATCH = 50_000
@@ -91,6 +92,7 @@ def classify_stream(
     repeats; both calls must yield the same records. ``parents`` stays in
     memory: the tables that others refer to are small snapshots.
     """
+    require_resolved_days(contract)
     ids = reference_ids(contract, parents)
     findings: list[InvalidRecord] = []
     count = 0

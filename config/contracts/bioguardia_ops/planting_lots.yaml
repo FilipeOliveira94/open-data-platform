@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 3
+contract_version: 4
 source_id: bioguardia_ops
 dataset: planting_lots
 description: "Restoration plantings with native trees and their survival checks. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -46,6 +46,8 @@ fields:
     description: "Native tree species planted."
   - name: planted_on
     type: date
+    minimum: "export_date-730d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Planting date."
@@ -97,11 +99,15 @@ fields:
     description: "Survival at the 365-day check."
   - name: last_check_on
     type: date
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: true
     classification: internal
     description: "Date of the latest check."
   - name: updated_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change (system time)."
@@ -112,3 +118,5 @@ changelog:
     note: "Valid ranges (minimum, maximum, inclusive) on seedlings_count, area_ha, survival_pct_30d, survival_pct_90d, survival_pct_365d: a value outside is an out_of_range finding (ODP-188)."
   - version: 3
     note: "References on zone_id (in zones), species_id (in species): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
+  - version: 4
+    note: "Valid days (minimum, maximum, inclusive) on planted_on, last_check_on, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

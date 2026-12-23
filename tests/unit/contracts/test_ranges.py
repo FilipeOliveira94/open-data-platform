@@ -15,6 +15,7 @@ import pytest
 
 from open_data_platform.contracts.load import contract_from_mapping, load_contracts
 from open_data_platform.contracts.model import (
+    NUMERIC_FIELD_TYPES,
     ContractError,
     ContractField,
     DataContract,
@@ -72,7 +73,10 @@ RANGES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("zones", "centroid_lat"): LAT,
     ("zones", "centroid_lon"): LON,
 }
-CONTRACTS = {c.dataset: c for c in load_contracts() if c.source_id == "bioguardia_ops"}
+SHIPPED = {c.dataset: c for c in load_contracts() if c.source_id == "bioguardia_ops"}
+# With one export date for their date ranges, which most tests here do not read
+# (ODP-196).
+CONTRACTS = {k: c.for_export_date(date(2026, 12, 4)) for k, c in SHIPPED.items()}
 # These tests read only the range findings, so no id has to exist (ODP-189).
 NO_IDS: dict[str, frozenset[object]] = {"species": frozenset(), "zones": frozenset()}
 
@@ -131,7 +135,8 @@ def test_the_shipped_contracts_have_exactly_the_confirmed_ranges() -> None:
         (c.dataset, f.name): (f.minimum, f.maximum)
         for c in load_contracts()
         for f in c.fields
-        if f.minimum is not None or f.maximum is not None
+        if f.field_type in NUMERIC_FIELD_TYPES
+        and (f.minimum is not None or f.maximum is not None)
     }
     expected = {k: (_bound(low), _bound(high)) for k, (low, high) in RANGES.items()}
     assert len(expected) == 32
@@ -188,7 +193,8 @@ def test_a_generated_drop_is_flagged_exactly_where_a_value_was_planted(
     for table in (t for t in CATALOGS["bioguardia_ops"] if t.present(ctx)):
         if table.name not in {name for name, _ in RANGES}:
             continue
-        contract = CONTRACTS[table.name].for_schema_version(table.schema_version(ctx))
+        contract = SHIPPED[table.name].for_export_date(day)
+        contract = contract.for_schema_version(table.schema_version(ctx))
         names = [c.name for c in table.columns_for(ctx)]
         records = [
             parsed_csv_record(
@@ -290,10 +296,9 @@ def test_either_bound_alone_or_equal_bounds_load() -> None:
 @pytest.mark.parametrize(
     ("extra", "expected"),
     [
-        ({"kind": "string", "minimum": 0}, "only valid on a numeric field"),
-        ({"kind": "timestamp", "maximum": 0}, "only valid on a numeric field"),
-        ({"kind": "boolean", "minimum": 0}, "only valid on a numeric field"),
-        ({"kind": "json", "minimum": 0}, "only valid on a numeric field"),
+        ({"kind": "string", "minimum": 0}, "only valid on a numeric, date"),
+        ({"kind": "boolean", "minimum": 0}, "only valid on a numeric, date"),
+        ({"kind": "json", "minimum": 0}, "only valid on a numeric, date"),
         ({"minimum": "0"}, "minimum must be a finite number"),
         ({"minimum": None}, "minimum must be a finite number"),
         ({"maximum": True}, "maximum must be a finite number"),

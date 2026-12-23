@@ -45,6 +45,9 @@ LANDED = (
     (date(2026, 12, 4), 1),
 )
 IN_FORCE = LANDED[1:]
+# Whether the replaced version landed with the rule already in force, so that
+# Bronze and staging hold its findings from the first round on.
+REPLACED_IN_BRONZE = False
 AREAS = ("biodiversity", "operations", "restoration", "shared")
 # In no findings model (Filipe, 2026-12-22): flagged in Silver and staged only.
 NOT_IN_GOLD = {"acoustic_recordings", "citizen_reports", "fire_hotspots"}
@@ -94,7 +97,7 @@ def layer_rows(layer: str) -> dict[Row, str]:
         for execution, key, state in trino(
             "SELECT regexp_extract(raw_object_key, '/execution_id=([^/]+)/', 1),"
             f" {key_sql(table)}, {flag}"
-            f" FROM iceberg.{layer}.bioguardia_ops__{table}"
+            f" FROM iceberg.{layer}.{TABLES[table].source}__{table}"
             f" WHERE _quarantine_reasons LIKE '%{REASON}%'"
         ):
             rows[(execution, table, key)] = state
@@ -113,7 +116,7 @@ def held(planted: set[Row]) -> int:
                     row[0]
                     for row in trino(
                         f"SELECT {key_sql(table)}"
-                        f" FROM iceberg.silver.bioguardia_ops__{table}"
+                        f" FROM iceberg.silver.{TABLES[table].source}__{table}"
                     )
                 }
             )
@@ -129,7 +132,7 @@ def replaced_later(rows: set[Row], executions: list[str]) -> set[Row]:
             "SELECT regexp_extract(raw_object_key, '/execution_id=([^/]+)/', 1),"
             f" {key_sql(table)},"
             " coalesce(to_unixtime(try(from_iso8601_timestamp(updated_at))), -1)"
-            f" FROM iceberg.bronze.bioguardia_ops__{table}"
+            f" FROM iceberg.bronze.{TABLES[table].source}__{table}"
         ):
             if execution in executions:
                 rank = (float(updated), execution)
@@ -143,9 +146,10 @@ def replaced_later(rows: set[Row], executions: list[str]) -> set[Row]:
     return replaced
 
 
-def source_key(business_key: str) -> str:
-    """A staged JSON key as the planted list writes it."""
-    return "/".join(str(v) for v in json.loads(business_key).values())
+def source_key(table: str, business_key: str) -> str:
+    """A staged JSON key as the planted list writes it: in the table's order."""
+    values = json.loads(business_key)
+    return "/".join(str(values[k]) for k in TABLES[table].key)
 
 
 def staged_rows() -> list[tuple[str, Row]]:
@@ -156,7 +160,7 @@ def staged_rows() -> list[tuple[str, Row]]:
             (
                 sidecar.split("/execution_id=")[1].split("/")[0],
                 dataset,
-                source_key(key),
+                source_key(dataset, key),
                 field,
             ),
         )
@@ -164,7 +168,8 @@ def staged_rows() -> list[tuple[str, Row]]:
             "SELECT quarantine_object_key || '#' || cast(record_index AS varchar),"
             " dataset, business_key, field_name"
             " FROM iceberg.gold_staging.quarantine_findings"
-            f" WHERE source_id = 'bioguardia_ops' AND reason = '{REASON}'"
+            " WHERE source_id IN ('bioguardia_ops', 'bioguardia_finance')"
+            f" AND reason = '{REASON}'"
         )
     ]
 
@@ -185,7 +190,7 @@ def gold_rows(table: str, staged: dict[str, Row]) -> Counter[Row]:
             _, table_name, row_key, _ = staged.get(f"{key}#{field}", ("", "", "", ""))
             source = row_key if table_name == name else "not staged"
         else:
-            source = source_key(key)
+            source = source_key(name, key)
         found[(name, source, field)] += 1
     return found
 
@@ -232,11 +237,13 @@ def main(phase: str) -> int:
         check(f"{REASON} in staging: {staged.total()}", not staged)
         return failures
 
+    every = {(e, *row) for e, rows in planted.items() for row in rows}
+    in_bronze = every if REPLACED_IN_BRONZE else landed
     bronze = layer_rows("bronze")
-    check(f"Bronze rows: {len(bronze)}", set(bronze) == {row[:3] for row in landed})
-    expected = set(landed)
-    if phase == "superseded":
-        expected = {(e, *row) for e, rows in planted.items() for row in rows}
+    check(f"Bronze rows: {len(bronze)}", set(bronze) == {row[:3] for row in in_bronze})
+    expected = set(in_bronze)
+    if phase == "superseded" or REPLACED_IN_BRONZE:
+        expected = every
         check("a replaced version has planted rows", len(expected) > len(landed))
     check(
         f"staged findings: {staged.total()} on {len(staged)} rows",

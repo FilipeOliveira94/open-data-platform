@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 2
+contract_version: 3
 source_id: bioguardia_ops
 dataset: patrol_track_points
 description: "Patrol tracks. A sequence of positions of an identifiable person is personal data. Each drop holds only the new records of the export date."
@@ -31,6 +31,8 @@ fields:
     description: "Position of the fix in the track, from 0."
   - name: recorded_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Fix time, local time with offset."
@@ -76,3 +78,5 @@ changelog:
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
   - version: 2
     note: "Valid ranges (minimum, maximum, inclusive) on lat, lon: a value outside is an out_of_range finding (ODP-188)."
+  - version: 3
+    note: "Valid days (minimum, maximum, inclusive) on recorded_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

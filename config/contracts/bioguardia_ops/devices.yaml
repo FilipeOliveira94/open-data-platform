@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 4
+contract_version: 5
 source_id: bioguardia_ops
 dataset: devices
 description: "Field devices. The calibration applies to the type's primary metric: smoke_ppm, temp_c, water_level_cm, or vwc_pct; calibrated = raw * gain + offset. Each drop holds the full table; a row absent from a drop left it."
@@ -68,6 +68,8 @@ fields:
     description: "Installed longitude."
   - name: installed_on
     type: date
+    minimum: "2015-01-01"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Installation date."
@@ -92,6 +94,8 @@ fields:
     description: "Gain of the latest recorded calibration; empty for acoustic and camera_trap."
   - name: calibrated_at
     type: timestamp
+    minimum: "2015-01-01"
+    maximum: "export_date"
     nullable: true
     classification: internal
     description: "When the latest recorded calibration was performed (business time). About 10% are entered one to five days later."
@@ -102,11 +106,15 @@ fields:
     description: "Closed set: active, maintenance, decommissioned."
   - name: status_changed_at
     type: timestamp
+    minimum: "2015-01-01"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "When the status last changed."
   - name: decommissioned_on
     type: date
+    minimum: "export_date-365d"
+    maximum: "export_date"
     nullable: true
     classification: internal
     description: "Decommission date; empty while in service."
@@ -118,6 +126,8 @@ fields:
     description: "From schema version 2 (ODP_BIOGUARDIA_SCHEMA_V2_FROM): solar, battery, solar_battery, grid."
   - name: updated_at
     type: timestamp
+    minimum: "2015-01-01"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change entered in the registry (system time)."
@@ -130,3 +140,5 @@ changelog:
     note: "Valid ranges (minimum, maximum, inclusive) on lat, lon: a value outside is an out_of_range finding (ODP-188)."
   - version: 4
     note: "References on zone_id (in zones): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
+  - version: 5
+    note: "Valid days (minimum, maximum, inclusive) on installed_on, calibrated_at, status_changed_at, decommissioned_on, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

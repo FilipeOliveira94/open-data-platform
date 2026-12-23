@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: species
 description: "Generated species list. Names are not real taxa and statuses are not IUCN assessments. Each drop holds the full table; a row absent from a drop left it."
@@ -52,6 +52,8 @@ fields:
     description: "Closed set: LC, NT, VU, EN, CR, DD."
   - name: assessed_on
     type: date
+    minimum: "1980-01-01"
+    maximum: "export_date"
     nullable: false
     classification: public
     description: "Date of the assessment that set the status."
@@ -79,9 +81,13 @@ fields:
     description: "Wood density of a native tree; empty otherwise."
   - name: updated_at
     type: timestamp
+    minimum: "2015-01-01"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change (system time)."
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid days (minimum, maximum, inclusive) on assessed_on, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

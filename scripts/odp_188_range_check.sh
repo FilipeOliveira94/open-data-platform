@@ -22,11 +22,14 @@
 #
 # CHECK_ISSUE, CHECK_DATES and CHECK_COMPARE run the same rounds for another
 # landing rule (scripts/odp_189_reference_check.sh). The first date lands v1 and v2.
+# CHECK_PLANT is a script that edits the generated drops before they land
+# (scripts/odp_196_date_check.sh).
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ISSUE="${CHECK_ISSUE:-188}"
 read -ra DATES <<< "${CHECK_DATES:-2026-10-01 2026-11-18 2026-12-04}"
 COMPARE="${CHECK_COMPARE:-scripts/odp_188_planted_compare.py}"
+PLANT="${CHECK_PLANT:-}"
 LAST="${DATES[-1]}"
 OUT=".local/odp-${ISSUE}"
 mkdir -p "${OUT}"
@@ -91,6 +94,8 @@ for name in ("LANDING", "EVALUATION", "RAW", "WAREHOUSE"):
     must timed "generate-${d}" uv run python -m open_data_platform.simulators.bioguardia \
       export generate --start "${d}" --end "${d}" --source all --workers 4
   done
+  # shellcheck disable=SC2086
+  [[ -z "${PLANT}" ]] || must timed plant uv run python ${PLANT}
   land before bioguardia_ops "${DATES[0]}" --export-version 1
   land before bioguardia_ops "${DATES[0]}" --export-version 2
   for d in "${DATES[@]:1}"; do land before bioguardia_ops "${d}" --export-version 1; done

@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 2
+contract_version: 3
 source_id: bioguardia_ops
 dataset: acoustic_recordings
 description: "Metadata of passive acoustic recordings. Each drop holds only the new records of the export date."
@@ -30,6 +30,8 @@ fields:
     description: "Acoustic recorder."
   - name: started_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Recording start."
@@ -78,3 +80,5 @@ changelog:
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
   - version: 2
     note: "Valid ranges (minimum, maximum, inclusive) on duration_s, battery_pct: a value outside is an out_of_range finding (ODP-188)."
+  - version: 3
+    note: "Valid days (minimum, maximum, inclusive) on started_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

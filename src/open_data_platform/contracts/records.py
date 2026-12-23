@@ -6,6 +6,7 @@ import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 from open_data_platform.contracts import decimals, temporal
@@ -60,13 +61,17 @@ def classify_records(
     ``float`` is a type mismatch, because it has already been through binary
     rounding. A value of the right type below the field's ``minimum`` or above
     its ``maximum`` is out of range; a null or mistyped value has only its
-    null or type finding.
+    null or type finding. A date or timestamp is compared as a whole day, a
+    timestamp on its day in the source's offset (``temporal.SOURCE_DAY_ZONES``).
+    A contract with a bound that counts from the export date raises
+    ``ContractError`` until ``for_export_date`` has resolved it.
 
     ``parents`` holds the ids of each table the contract's fields refer to
     (``key_values``). An id absent from its table is a missing reference. A
     contract with references raises ``ContractError`` without those ids, so
     the check is never skipped silently.
     """
+    require_resolved_days(contract)
     ids = reference_ids(contract, parents)
     findings: list[InvalidRecord] = []
     snapshots: list[dict[str, object]] = []
@@ -87,6 +92,17 @@ def classify_records(
             _finding(index, DUPLICATE_PRIMARY_KEY, None, contract, snapshot)
         )
     return tuple(findings)
+
+
+def require_resolved_days(contract: DataContract) -> None:
+    """Raise when a bound still counts from an export date nobody gave."""
+    names = [field.name for field in contract.fields if field.needs_export_date]
+    if names:
+        msg = (
+            f"{contract.source_id}/{contract.dataset}: the range check of "
+            f"{', '.join(names)} needs the export date"
+        )
+        raise ContractError(msg)
 
 
 def reference_ids(
@@ -141,7 +157,8 @@ def check_record(
 ) -> tuple[object, ...] | None:
     """Append the null, type, range, and reference findings of one record.
 
-    ``ids`` comes from ``reference_ids``. Returns the primary-key token that
+    ``contract`` has passed ``require_resolved_days``, and ``ids`` comes from
+    ``reference_ids``. Returns the primary-key token that
     the duplicate check groups, or ``None`` when the key is absent, null,
     mistyped, or unhashable. A key outside its range still identifies its
     row, so it keeps its token.
@@ -166,7 +183,7 @@ def check_record(
             )
             if field.name in pk_names:
                 pk_ok = False
-        elif _outside_range(field, value):
+        elif _outside_range(contract.source_id, field, value):
             findings.append(
                 _finding(index, OUT_OF_RANGE, field.name, contract, snapshot)
             )
@@ -309,22 +326,28 @@ def _decimal_matches(field: ContractField, value: object) -> bool:
     return False
 
 
-def _outside_range(field: ContractField, value: object) -> bool:
+def _outside_range(source_id: str, field: ContractField, value: object) -> bool:
     """Whether a value ``_matches`` accepted is outside the field's bounds.
 
     A float is compared as the decimal its text shows, so 0.3 is not above a
-    maximum of 0.3.
+    maximum of 0.3. A date or timestamp is compared as a day.
     """
-    if field.minimum is None and field.maximum is None:
+    low, high = field.minimum, field.maximum
+    if low is None and high is None:
         return False
+    if isinstance(value, str):
+        day = temporal.day_ordinal(source_id, field.field_type, value)
+        return (isinstance(low, date) and day < low.toordinal()) or (
+            isinstance(high, date) and day > high.toordinal()
+        )
     if isinstance(value, float):
         number = Decimal(repr(value))
     elif isinstance(value, int | Decimal):
         number = Decimal(value)
     else:
         return False
-    return (field.minimum is not None and number < field.minimum) or (
-        field.maximum is not None and number > field.maximum
+    return (isinstance(low, Decimal) and number < low) or (
+        isinstance(high, Decimal) and number > high
     )
 
 

@@ -10,12 +10,15 @@ import json
 import logging
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from open_data_platform.contracts.load import load_contracts
+from open_data_platform.contracts.model import ContractError
 from open_data_platform.ingestion import bioguardia
 from open_data_platform.ingestion.bioguardia import landing
 from open_data_platform.ingestion.coverage import (
@@ -377,7 +380,7 @@ def test_a_schema_version_2_manifest_without_power_source_fails_the_drop(
     _devices(manifest)["schema_version"] = 2
     _put_manifest(store, manifest)
     _assert_rejected(
-        store, Ledger(), "devices", "schema version 2", "contract version 4"
+        store, Ledger(), "devices", "schema version 2", "contract version 5"
     )
 
 
@@ -388,15 +391,15 @@ def test_a_schema_version_1_manifest_with_power_source_fails_the_drop(
     _devices(manifest)["columns"].append({"name": "power_source", "type": "string"})
     _put_manifest(store, manifest)
     _assert_rejected(
-        store, Ledger(), "devices", "schema version 1", "contract version 4"
+        store, Ledger(), "devices", "schema version 1", "contract version 5"
     )
 
 
 @pytest.mark.parametrize(
     ("version", "phrase"),
     [
-        (3, "schema version 3 is not one contract version 4 accepts"),
-        (0, "schema version 0 is not one contract version 4 accepts"),
+        (3, "schema version 3 is not one contract version 5 accepts"),
+        (0, "schema version 0 is not one contract version 5 accepts"),
         ("2", "schema version is not an integer"),
         (True, "schema version is not an integer"),
         (None, "schema version is not an integer"),
@@ -435,7 +438,7 @@ def test_another_table_with_schema_version_2_fails_the_drop(store: FakeS3) -> No
     next(t for t in manifest["tables"] if t["table"] == "species")["schema_version"] = 2
     _put_manifest(store, manifest)
     _assert_rejected(
-        store, Ledger(), "species", "schema version 2 is not one contract version 1"
+        store, Ledger(), "species", "schema version 2 is not one contract version 2"
     )
 
 
@@ -901,3 +904,84 @@ def test_a_drop_whose_species_or_zones_file_has_no_ids_is_rejected(
 ) -> None:
     _rewrite(store, table, lambda header, rows: [])
     _assert_rejected(store, Ledger(), f"{table}.csv.gz has no ids")
+
+
+# --- Dates against the export date of the drop (ODP-196) ---------------------------
+
+
+def _set_cell(column: str, value: str, row: int = 0):
+    def edit(header: list[str], rows: list[list[str]]) -> list[list[str]]:
+        rows[row][header.index(column)] = value
+        return rows
+
+    return edit
+
+
+def _date_findings(s3: FakeS3, day: date, version: int) -> list[tuple[str, int, str]]:
+    """(table, record index, field) of the staged findings on ``updated_at``."""
+    folder = f"/execution_id={day.isoformat()}-v{version}/"
+    found = []
+    for key, body in _raw(s3).items():
+        if key.startswith("quarantine/") and folder in key:
+            for line in body.decode().splitlines():
+                item = json.loads(line)
+                if (item["reason"], item["field"]) == ("out_of_range", "updated_at"):
+                    found.append(
+                        (key.split("/")[2], item["record_index"], item["field"])
+                    )
+    return sorted(found)
+
+
+def test_a_date_in_2099_is_flagged_and_stays_in_the_sidecar(
+    store: FakeS3, caplog: pytest.LogCaptureFixture
+) -> None:
+    planted = "2099-07-08T09:10:11-03:00"
+    _rewrite(store, "devices", _set_cell("updated_at", planted, row=3))
+    logger = logging.getLogger("open_data_platform.ingestion")
+    caplog.set_level("INFO", logger=logger.name)
+    logger.addHandler(caplog.handler)
+    try:
+        _land(store, lookback_days=0)
+    finally:
+        logger.removeHandler(caplog.handler)
+    assert _date_findings(store, DAY, 1) == [("devices", 3, "updated_at")]
+    assert "stage=drop_landed" in caplog.text
+    assert "2099" not in caplog.text
+    folder = f"raw/{OPS}/devices/dt=2026-12-02/execution_id=2026-12-02-v1/"
+    landed = store.objects[(RAW, folder + "devices.csv.gz")]["Body"]
+    assert planted in gzip.decompress(landed).decode()
+
+
+def test_each_drop_is_checked_against_its_own_export_date(
+    store: FakeS3, generated: Path
+) -> None:
+    """A lookback version 2 uses its date, not the date of the run."""
+    _add_version_2(store, generated)
+    next_day = f"{(DAY + timedelta(days=1)).isoformat()}T00:00:00-03:00"
+    last_moment = f"{DAY.isoformat()}T23:59:59-03:00"
+    _rewrite(store, "devices", _set_cell("updated_at", next_day, row=0), version=2)
+    _rewrite(store, "devices", _set_cell("updated_at", last_moment, row=1), version=2)
+    result = _land(store, export_date=LATER)
+    assert result.landed == (f"{LATER.isoformat()}-v1", f"{DAY.isoformat()}-v2")
+    assert _date_findings(store, DAY, 2) == [("devices", 0, "updated_at")]
+    assert _date_findings(store, LATER, 1) == []
+
+
+def test_bounds_that_cross_on_the_export_date_land_nothing(store: FakeS3) -> None:
+    contracts = [
+        replace(
+            contract,
+            fields=tuple(
+                replace(f, minimum=DAY + timedelta(days=1))
+                if (contract.dataset, f.name) == ("zones", "updated_at")
+                else f
+                for f in contract.fields
+            ),
+        )
+        for contract in load_contracts()
+    ]
+    ledger = Ledger()
+    with pytest.raises(ContractError, match="zones: updated_at: minimum is above"):
+        _land(store, ledger, lookback_days=0, contracts=contracts)
+    assert _raw_writes(store) == []
+    assert ledger.calls == []

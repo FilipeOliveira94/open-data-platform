@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: erasure_requests
 description: "Requests modeled after LGPD concepts (not legal guidance). From effective_on, the reporter's row in citizen_reporters is anonymized or loses consent; downstream copies must follow. Each drop holds only the new records of the export date."
@@ -35,11 +35,15 @@ fields:
     description: "Closed set: erasure, consent_withdrawal."
   - name: requested_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "When the request arrived."
   - name: effective_on
     type: date
+    minimum: "export_date-30d"
+    maximum: "export_date+30d"
     nullable: false
     classification: internal
     description: "Date the source applies it (0 to 15 days later)."
@@ -51,3 +55,5 @@ fields:
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid days (minimum, maximum, inclusive) on requested_at, effective_on: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."
