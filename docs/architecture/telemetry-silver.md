@@ -76,7 +76,9 @@ Measured on 2026-12-23 at the default heap (2 GB, 2 cores), scale 0.1, seed 7, o
 | Health only, 175 hours | out of memory | 92 s | 1,413 MB |
 | Health only, 1,810 synthetic hours, 8.6 million rows | out of memory | 199 s | 1,654 MB |
 
-After the first two runs, and after a run killed between two commits and its retry, the rows and checksums of all six tables equalled those the earlier code had written (`_written_run` excluded), and `telemetry_silver check` passed. The devices run left the four readings tables equal too.
+After the first two runs, and after a run killed between two commits and its retry, the rows and checksums of all six tables equalled those the earlier code had written, over every hour it had written (`_written_run` excluded). The five hours of newer rows had no earlier version to compare with; `telemetry_silver check` passed over them too. The devices run left the four readings tables equal; its health table held only the new hours, so it was not compared.
+
+The heap is not the whole footprint: the containers peaked at 7.9 GB (370 hours), 10.2 GB (rebuild) and 13.6 GB (devices change) by the kernel's count, which includes page cache that it can reclaim.
 
 ## Checks
 
