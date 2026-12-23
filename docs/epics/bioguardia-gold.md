@@ -26,6 +26,14 @@ BioGuardia Gold answers the agency's use cases from reconciled data.
 - 2026-12-15 (Filipe, ODP-101 R3 plan): a cancelled notice whose refunds exceed its recorded payments (net below 0, as when the payment posted before the first landed drop) is its own finding class, `refund_without_payment`. R3 has ten classes, set in one macro (`dbt/macros/bioguardia_fines.sql`, [gold layer](../architecture/gold-layer.md#bioguardia-reconciliation-odp-101)); `matched`, `refunded` and `no_payment` are not findings. A `paid` notice with no payment rows is `in_transit` or `partial` by its status day, not `no_payment`.
 
 - 2026-12-20 (Filipe, ODP-175 plan): a device-day takes the zone of the devices Type 2 version valid at the end of its local day (option A), not each detection's own timestamp: a camera-day stays in one zone, camera-days summed over zones still equal Silver, and the join runs on device-days. The hours before a move, on the move day only, count in the new zone. Patrol coverage is out of scope: its zone is the patrol's own column, not a device's. A device-day with no version counts under `unknown` and is never filled from a later zone (Filipe, 2026-12-17, the Type 2 bootstrap rule). [Gold layer](../architecture/gold-layer.md#incremental-gold-by-changed-period-odp-103).
+- 2026-12-23 (Filipe, ODP-102 plan): ODP-102 is split into four issues: telemetry alerts in Silver (ODP-203), watershed Gold (ODP-204), wildfire Gold (ODP-102) and the hourly watershed refresh (ODP-205).
+  - Fire risk is a level per zone and local day that counts signals (smoke, heat, satellite hotspot, and strong wind only beside another signal).
+  - Drought is the Soil Water Deficit Index (SWDI) with one fixed soil type (clay) for every zone.
+  - The watershed marts refresh every hour. The wildfire marts are daily, because hotspots and incident reports come with the daily drop.
+  - Build mode is measured before it is written. ODP-203's live check times draft queries of the gauge-hour, drought and fire-risk marts as full builds and projects them to one year at scale 1. Over 60 s for the three together, they are incremental by day; at or below 60 s, they are recomputed whole.
+  - `fire_hotspots` joins the wildfire findings when ODP-102 lands, because a mart then reads it. This changes the ODP-188 decision of 2026-12-22 for that table only.
+  - Only `wildfire` incidents count as fires. `unauthorized_fire` is left out: the generator gives it no sensor or satellite trace.
+  - When a new mart's first build is held, the days already in the record of loaded days (ODP-201) stay named without it. This happens once per mart.
 
 ## Reports
 

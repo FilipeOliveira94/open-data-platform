@@ -1,7 +1,7 @@
 """Telemetry Silver in Spark equals a Python oracle (ODP-99).
 
 Needs the lakehouse services (``make up``; Spark runs in the ``spark``
-service). The test writes only scratch tables: Bronze copies of the two
+service). The test writes only scratch tables: Bronze copies of the three
 telemetry tables and a devices table in ``telemetry_scratch_<run>b``, the
 Silver, aggregate and audit tables in ``telemetry_scratch_<run>s``, all
 dropped at the end. Rows are synthetic.
@@ -13,14 +13,18 @@ Through the real job (``run_spark_kafka.sh telemetry_silver.py``):
    a row without ``event_time``, a device without any version;
 2. run 2 reads batch 2 (a late upload, a copy of an earlier event, a row on
    the next UTC day but the same local day). It runs first for readings only,
-   as a job killed between the streams, then again for both streams from
-   the same snapshots, as the wrapper's retry does;
+   as a job killed between the streams, then for every stream, as a job
+   killed after its last commit, then again from the same snapshots, as the
+   wrapper's retry does;
 3. run 3 reads a devices change only: a late calibration and a relocation
    after a local midnight; it recomputes exactly the hours the diff names;
 4. a re-run with nothing new commits nothing; a backfill recomputes its
-   hours; ``full_rebuild`` replaces every table.
+   hours; ``full_rebuild`` replaces every table;
+5. the alerts tables are dropped and a run starts without an alerts snapshot,
+   as on a stack whose last run predates ODP-203: it reads every alert and
+   commits nothing to the other tables.
 
-After runs 1, 2, 3, the backfill and the rebuild, every table equals the
+After runs 1, 2, 3, the backfill, the rebuild and run 5, every table equals the
 oracle (``EXCEPT ALL`` both ways). Run with ``uv run pytest -m integration``
 and this file's path.
 """
@@ -53,6 +57,7 @@ BUCKET = os.environ.get("ODP_WAREHOUSE_BUCKET", "odp-warehouse")
 RESULT = "odp-result"
 JOB_RESULT = "odp-job-result"
 D = datetime(2026, 12, 10, tzinfo=UTC)
+ALERT_TYPES = ("smoke_alarm", "water_level_high", "low_battery")
 
 
 def at(hour: int, minute: int = 0, day: int = 0) -> datetime:
@@ -103,6 +108,15 @@ def _payload(
     }
     if stream == "readings":
         body["metrics"] = metrics or {}
+    elif stream == "alerts":
+        del body["battery_pct"], body["rssi_dbm"]
+        # A different value per alert, so a mixed-up row shows.
+        n = int(event_id[1:])
+        body |= {
+            "alert_type": ALERT_TYPES[n % len(ALERT_TYPES)],
+            "severity": 1 + n % 5,
+            "confidence": round(0.9 + n / 1000, 3),
+        }
     else:
         body |= {
             "solar_w": 1.5,
@@ -116,7 +130,7 @@ def _payload(
 class _Batch:
     def __init__(self) -> None:
         self.recs: list[Rec] = []
-        self.offsets = {"readings": 0, "health": 0}
+        self.offsets = dict.fromkeys(r.STREAMS, 0)
 
     def add(
         self,
@@ -312,7 +326,40 @@ def _records() -> list[Rec]:
     b.add(2, "readings", "r18", wth, "weather", at(9, day=1), metrics={"temp_c": 13.0})
     b.add(2, "health", "h01", smk, "smoke_heat", at(5, 15), kafka_ts=at(9, day=1))
     b.add(2, "health", "h04", smk, "smoke_heat", at(6, 15))
+    _alerts(b)
     return b.recs
+
+
+def _alerts(b: _Batch) -> None:
+    """The cases of readings, for alerts: ``add(batch, id, device, type, event,
+    gateway)``."""
+
+    def add(batch, event_id, device, kind, event_time, gateway=None, **kw) -> None:
+        b.add(batch, "alerts", event_id, device, kind, event_time, gateway, **kw)
+
+    second = timedelta(seconds=1)
+    add(1, "a01", "SMK-1", "smoke_heat", at(5, 10))
+    # Two copies.
+    add(1, "a02", "RIV-1", "river_gauge", at(6, 10), kafka_ts=at(6, 10) + second)
+    add(1, "a02", "RIV-1", "river_gauge", at(6, 10), kafka_ts=at(6, 10) + 2 * second)
+    # Clocks 2 h ahead (a03) and counted from 2000 (a04). On each bound, which
+    # is accepted (a05, a07), and one second past it (a06, a08).
+    add(1, "a03", "SMK-1", "smoke_heat", at(9), at(7))
+    add(1, "a04", "ACO-1", "acoustic", datetime(2000, 1, 1, tzinfo=UTC), at(7, 30))
+    add(1, "a05", "SMK-1", "smoke_heat", at(8, 5), at(8))
+    add(1, "a06", "SMK-1", "smoke_heat", at(8, 5) + second, at(8))
+    add(1, "a07", "SMK-1", "smoke_heat", at(5), at(6, day=1))
+    add(1, "a08", "SMK-1", "smoke_heat", at(5) - second, at(6, day=1))
+    # An unknown device type; an invalid copy that reaches Kafka first.
+    add(1, "a09", "XXX-1", "toaster", at(7))
+    add(1, "a10", "CAM-1", None, at(7, 40), kafka_ts=at(7, 41))
+    add(1, "a10", "CAM-1", "camera_trap", at(7, 40), kafka_ts=at(7, 42))
+    add(1, "a11", "SMK-1", "smoke_heat", at(7, 5), untimed=True)
+    # Batch 2: a third copy, a 23 h late upload, a new hour, no event_time.
+    add(2, "a02", "RIV-1", "river_gauge", at(6, 10), kafka_ts=at(7, day=1))
+    add(2, "a12", "SMK-1", "smoke_heat", at(4, 40), at(3, 40, day=1))
+    add(2, "a13", "RIV-1", "river_gauge", at(2, 30, day=1))
+    add(2, "a14", "SMK-1", "smoke_heat", at(9, day=1), untimed=True)
 
 
 def _v(start: datetime, end: datetime | None, gain: str, offset: str, zone: str):
@@ -432,6 +479,18 @@ def oracle(
             }
             if stream == "health":
                 out["health"].append(row)
+                continue
+            if stream == "alerts":
+                out["alerts"].append(
+                    row
+                    | {
+                        "event_time": _ts(best.event_time),
+                        "gateway_time": _ts(_gateway(best)),
+                        "alert_type": p["alert_type"],
+                        "severity": str(p["severity"]),
+                        "confidence": _dbl(p["confidence"]),
+                    }
+                )
                 continue
             kind = p["device_type"]
             primary = r.PRIMARY[kind]
@@ -557,6 +616,22 @@ COMPARED: dict[str, tuple[tuple[str, str], ...]] = {
             "kafka_offset",
         )
     ),
+    "alerts": tuple(
+        (c, f"`{c}`")
+        for c in (
+            "event_hour",
+            "event_id",
+            "device_id",
+            "device_type",
+            "event_time",
+            "gateway_time",
+            "alert_type",
+            "severity",
+            "confidence",
+            "_copies",
+            "kafka_offset",
+        )
+    ),
     "readings_quarantine": tuple(
         (c, f"`{c}`")
         for c in ("event_hour", "reason", "event_id", "_copies", "kafka_offset")
@@ -590,6 +665,7 @@ COMPARED: dict[str, tuple[tuple[str, str], ...]] = {
     ),
 }
 COMPARED["health_quarantine"] = COMPARED["readings_quarantine"]
+COMPARED["alerts_quarantine"] = COMPARED["readings_quarantine"]
 
 
 # -- Spark plumbing ----------------------------------------------------------------
@@ -761,10 +837,13 @@ class Scratch:
             ]
         return out
 
-    def snapshot_counts(self, label: str) -> list[str]:
-        tables = [self.silver(d) for d in r.COLUMNS] + [
-            r.changed_hours_table(self.silver_ns)
-        ]
+    def snapshot_counts(
+        self, label: str, datasets: list[str] | None = None
+    ) -> list[str]:
+        """Snapshots per table: of ``datasets``, or of every table and the audit."""
+        tables = [self.silver(d) for d in datasets or r.COLUMNS]
+        if datasets is None:
+            tables.append(r.changed_hours_table(self.silver_ns))
         return [
             _result(f"{label}.{t}", f"SELECT COUNT(*) FROM {t}.snapshots")
             for t in tables
@@ -795,6 +874,7 @@ class Scratch:
             bucket=BUCKET,
             readings_table=self.bronze("readings"),
             health_table=self.bronze("health"),
+            alerts_table=self.bronze("alerts"),
             devices_table=self.devices,
             silver_namespace=self.silver_ns,
             audit_namespace=self.silver_ns,
@@ -869,6 +949,7 @@ def test_telemetry_silver_equals_the_oracle() -> None:
     data = _data(recs)
     results: dict[str, dict[str, Any]] = {}
     checks: dict[str, str] = {}
+    others = [d for d in r.COLUMNS if d not in r.stream_tables("alerts")]
     try:
         loaded = s.sql(
             [
@@ -882,7 +963,7 @@ def test_telemetry_silver_equals_the_oracle() -> None:
         )
         b1 = {k: int(loaded[f"b1.{k}"]) for k in r.STREAMS}
         dev0 = int(loaded["devices.s0"])
-        none = {"readings": None, "health": None, "devices": None}
+        none = dict.fromkeys((*r.STREAMS, "devices"))
         end1 = b1 | {"devices": dev0}
         results["r1"] = s.job(s.plan("r1", none, end1))
         watermark = results["r1"]["watermark"]
@@ -890,10 +971,12 @@ def test_telemetry_silver_equals_the_oracle() -> None:
         loaded = s.sql([s.data_view(), *s.compare("r1"), *s.load_bronze(2)], "load2")
         checks |= loaded
         end2 = {k: int(loaded[f"b2.{k}"]) for k in r.STREAMS} | {"devices": dev0}
-        # A job killed after readings, then the retry from the same snapshots.
+        # A job killed after readings, one killed after its last commit, then
+        # the retry from the same snapshots.
         results["r2p"] = s.job(
             s.plan("r2", end1, end2, watermark=watermark, streams=["readings"])
         )
+        results["r2q"] = s.job(s.plan("r2", end1, end2, watermark=watermark))
         results["r2"] = s.job(s.plan("r2", end1, end2, watermark=watermark))
 
         loaded = s.sql(
@@ -954,8 +1037,33 @@ def test_telemetry_silver_equals_the_oracle() -> None:
                         )
                         for d in r.COLUMNS
                     ),
+                    # What a stack from before ODP-203 has: no alerts tables.
+                    *(
+                        f"DROP TABLE {s.silver(d)} PURGE;"
+                        for d in r.stream_tables("alerts")
+                    ),
+                    *s.snapshot_counts("before_upgrade", others),
                 ],
                 "check6",
+            ).items()
+        }
+        results["r7"] = s.job(
+            s.plan(
+                "r7",
+                end3 | {"alerts": None},
+                end3,
+                watermark=results["r3"]["watermark"],
+            )
+        )
+        checks |= {
+            f"r7.{k}": v
+            for k, v in s.sql(
+                [
+                    s.data_view(),
+                    *s.compare("s1"),
+                    *s.snapshot_counts("after_upgrade", others),
+                ],
+                "check7",
             ).items()
         }
     finally:
@@ -968,6 +1076,7 @@ def test_telemetry_silver_equals_the_oracle() -> None:
         ("", "s1"),
         ("r5.", "s1"),
         ("r6.", "s1"),
+        ("r7.", "s1"),
     ):
         for dataset in COMPARED:
             key = f"{prefix}{phase}.{dataset}"
@@ -1016,3 +1125,28 @@ def test_telemetry_silver_equals_the_oracle() -> None:
     # The rebuild replaced every row.
     for dataset in r.COLUMNS:
         assert checks[f"r6.stale.{dataset}"] == "0", dataset
+
+    # Alerts: each case fired, and the killed job's row without event_time
+    # was not appended again.
+    alerts1 = results["r1"]["streams"]["alerts"]
+    assert alerts1["quarantined"] == {
+        r.CLOCK_AHEAD: 2,  # a03 (2 h) and a06 (1 s past the bound)
+        r.CLOCK_BEHIND: 2,  # a04 (year 2000) and a08 (1 s past the bound)
+        r.INVALID_PAYLOAD: 1,
+    }
+    assert alerts1["event_time_invalid_new"] == 1
+    assert alerts1["duplicate_copies"] == 2  # a02's second copy, a10's invalid one
+    assert results["r2q"]["streams"]["alerts"]["event_time_invalid_new"] == 1
+    alerts2 = results["r2"]["streams"]["alerts"]
+    assert alerts2["event_time_invalid_new"] == 0
+    assert alerts2["after_watermark"] == 2  # a02's third copy, a12
+
+    # The upgrade read every alert, none of them late, and nothing else.
+    upgrade = results["r7"]["streams"]
+    assert upgrade["alerts"]["new_rows"] == sum(x.stream == "alerts" for x in recs)
+    assert upgrade["alerts"]["after_watermark"] == 0
+    assert (upgrade["readings"]["new_rows"], upgrade["health"]["new_rows"]) == (0, 0)
+    for key, value in checks.items():
+        if key.startswith("r6.before_upgrade."):
+            after = key.replace("r6.before_upgrade.", "r7.after_upgrade.", 1)
+            assert checks[after] == value, key

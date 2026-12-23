@@ -69,6 +69,20 @@ def test_from_drops_only_the_hours_before_it(reference):
         assert got == (hour >= 3)
 
 
+def test_every_silver_table_is_compared_at_its_own_snapshot(reference):
+    snapshots = {"readings": 11, "health": 12, "alerts": 14, "devices": 13}
+    part = reference.slices(None, LOW, LOW, 8)[0]
+    found = dict(reference.checks(snapshots, part))
+    assert set(found) == set(reference.r.COLUMNS)
+    for stream, snapshot in (("readings", 11), ("health", 12), ("alerts", 14)):
+        bronze = f"{reference.r.bronze_table(stream)} FOR VERSION AS OF {snapshot}"
+        assert bronze in found[stream]
+        assert bronze in found[f"{stream}_quarantine"]
+    # A run from before ODP-203 read no alerts: the rest is still compared.
+    before = dict(reference.checks(snapshots | {"alerts": None}, part))
+    assert set(found) - set(before) == {"alerts", "alerts_quarantine"}
+
+
 def test_rows_without_event_time_do_not_count_as_a_difference(reference):
     """A side may be a UNION ALL, which binds like EXCEPT ALL."""
     sql = reference._both_ways("SELECT 1 UNION ALL SELECT 2", "SELECT 2")

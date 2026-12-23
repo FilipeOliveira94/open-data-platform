@@ -1,6 +1,6 @@
 # Telemetry Silver and hourly aggregates (ODP-99)
 
-Readings and health from the BioGuardia telemetry Bronze tables ([telemetry stream to Bronze](telemetry-bronze.md)), deduplicated, placed in the UTC hour of their device clock, with skewed clocks quarantined, the primary metric calibrated as of `event_time`, and hourly aggregates per device and per zone.
+Readings, health and alerts (ODP-203) from the BioGuardia telemetry Bronze tables ([telemetry stream to Bronze](telemetry-bronze.md)), deduplicated and placed in the UTC hour of their device clock, with skewed clocks quarantined. Readings also get the primary metric calibrated as of `event_time`, and hourly aggregates per device and per zone.
 
 - Code: rules in `src/open_data_platform/streaming/telemetry_silver_rules.py` (pure Python), the Spark job in `telemetry_silver_spark.py` (`docker/spark/telemetry_silver.py` through `run_spark_kafka.sh`), the run wrapper in `telemetry_silver.py`.
 - Orchestration: DAG `telemetry_silver_hourly` on the `bronze_bioguardia_telemetry` Asset; `make telemetry-silver ARGS=...` runs any mode by hand.
@@ -14,7 +14,8 @@ All are Iceberg format 2, partitioned by `event_hour` (identity), so one hour is
 | --- | --- | --- |
 | `readings` | `event_id` | Typed payload fields; the 12 metrics as doubles, the device type's primary metric calibrated; `primary_metric`, `primary_raw`, `calibration_gain`, `calibration_offset` (NULL without a device version); `_copies`, the survivor's `topic`, `kafka_partition`, `kafka_offset`, `kafka_ts`; `_written_run` |
 | `health` | `event_id` | Typed payload fields, `_copies`, Kafka coordinates, `_written_run` |
-| `readings_quarantine`, `health_quarantine` | `event_id`, or a Bronze row when it has no `event_time` | `reason`, `event_id`, device, both times, `_copies`, Kafka coordinates. Never the payload: Bronze keeps it. Rows without `event_time` sit in the NULL `event_hour` partition, one per Bronze row |
+| `alerts` | `event_id` | `alert_type`, `severity`, `confidence`, `_copies`, Kafka coordinates, `_written_run`. No zone |
+| `readings_quarantine`, `health_quarantine`, `alerts_quarantine` | `event_id`, or a Bronze row when it has no `event_time` | `reason`, `event_id`, device, both times, `_copies`, Kafka coordinates. Never the payload: Bronze keeps it. Rows without `event_time` sit in the NULL `event_hour` partition, one per Bronze row |
 | `readings_device_hour` | hour, device, metric of its type | `reading_count`, `value_count`, min, max, `value_sum` (`DECIMAL(24,6)`, exact, so the sum does not depend on order), mean |
 | `readings_zone_hour` | hour, zone, device type, metric | `device_count` and the same sums over the device-hours of the zone |
 
@@ -35,10 +36,10 @@ All are Iceberg format 2, partitioned by `event_hour` (identity), so one hour is
 
 ## A run
 
-1. The wrapper takes a PostgreSQL advisory lock (one run at a time, DAG or `make`), reads the current snapshot of the two Bronze tables and of `silver.bioguardia_ops__devices_scd2` from the catalog, and decides without Spark. It uses the devices snapshot only when the layer check `(bioguardia_ops, devices_scd2)` is not open; otherwise it keeps the last run's, and a later run catches up. With nothing new, it exits 99 and starts no Spark.
-2. The job reads the Bronze rows appended since the last run's snapshot (an Iceberg incremental append scan, exclusive start). Their event hours are the new-data hours.
+1. The wrapper takes a PostgreSQL advisory lock (one run at a time, DAG or `make`), reads the current snapshot of the three Bronze tables and of `silver.bioguardia_ops__devices_scd2` from the catalog, and decides without Spark. It uses the devices snapshot only when the layer check `(bioguardia_ops, devices_scd2)` is not open; otherwise it keeps the last run's, and a later run catches up. With nothing new, it exits 99 and starts no Spark.
+2. The job reads the Bronze rows appended since the last run's snapshot (an Iceberg incremental append scan, exclusive start). Their event hours are the new-data hours, per stream. When the last run holds no snapshot of a stream (alerts, on a stack whose last run predates ODP-203), the job reads that stream whole, once.
 3. Readings only: it compares the devices versions at the last and the new snapshot, for the devices whose versions differ, and adds every hour Silver holds in which the calibration at some instant, or the end-of-day zone of its local day, changed (`changed_hours`).
-4. It records the hours in `telemetry_changed_hours`, then recomputes each hour from every Bronze row in it and replaces it: one overwrite per table, in the order quarantine, readings, device-hour, zone-hour, then the health tables. Rows without `event_time` are appended to quarantine once.
+4. It records the hours in `telemetry_changed_hours`, then recomputes each hour from every Bronze row in it and replaces it: one overwrite per table, in the order quarantine, readings, device-hour, zone-hour, then the health tables, then the alerts tables. Rows without `event_time` are appended to quarantine once.
 5. On success the wrapper records the run with its check `open`. A failed job records nothing. A retry under a label already recorded (the task failed after recording) exits 0 without Spark.
 
 `--full-rebuild` recomputes every table from all Bronze with one `CREATE OR REPLACE TABLE ... AS SELECT` each. `--hours FROM..TO` (whole UTC hours) also recomputes the hours with Bronze data in that range. Before its job starts, a rebuild or backfill is written to `lakehouse_state.telemetry_silver_pending`; the recorded run deletes it. Until then every run redoes it: a pending rebuild turns the next run into a rebuild, and a pending backfill widens the next run's range to hold it. So a killed rebuild or backfill is never left half done behind green hourly runs.
@@ -64,12 +65,12 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 
 `telemetry_silver check` (the DAG's second task) takes the run lock and runs Trino counts that must be 0 over the hours that every run with an unpassed check recorded: every distinct Bronze event of those hours, at the last run's snapshot, is one Silver or quarantine row (completeness); one row per `event_id`; keys present, `event_hour` equal to the hour of `event_time`, clock inside the window; no event both in Silver and in quarantine; device-hour counts equal the readings per device and hour; zone-hour sums equal device-hour sums. The runs then turn `passed` or `failed`; a failed check is retried on the next Asset event. The task emits `silver_bioguardia_telemetry` when they pass.
 
-## What R2 (ODP-142) and ODP-102 read
+## What R2 (ODP-142) and Gold read
 
-- Landed distinct events per device, day and stream: readings and health are the Silver rows plus quarantine (a quarantined event is landed). Alerts come from Bronze `bioguardia_telemetry__alerts` (distinct `event_id`), and the gateway-skipped class from Bronze `bioguardia_telemetry__gateway` (`skipped_detail`, deduplicated by `record_id`).
+- Landed distinct events per device, day and stream: readings and health are the Silver rows plus quarantine (a quarantined event is landed). R2 takes alerts from Bronze `bioguardia_telemetry__alerts` (distinct `event_id`), because it counts every landed id, quarantined ones included, so alerts Silver does not change its numbers; and the gateway-skipped class from Bronze `bioguardia_telemetry__gateway` (`skipped_detail`, deduplicated by `record_id`).
 - The day comes from `event_id` (`<device>-<yyyymmdd>-...`, the true emission day), not from `event_time`, which a skewed clock moves.
 - `_copies` gives the duplicates per event; `silver_audit.telemetry_changed_hours` gives the hours to recompute; the run row's watermark says which hours are closed to device-buffered uploads.
-- ODP-102: calibrated readings and the zone-hour aggregates on the ODP-175 zone rule. Alerts Silver is not built here; ODP-102 adds it on the same dedup and skew path.
+- ODP-204 (watershed) and ODP-102 (wildfire): calibrated readings, the zone-hour aggregates on the ODP-175 zone rule, and alerts (high water, smoke and heat). An alert has no zone: the mart joins the devices Type 2 table for it.
 
 ## Limits
 
@@ -82,7 +83,10 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 - If a run is killed after some commits and a devices write then opens the Type 2 check, the retry keeps the last recorded devices snapshot: hours restated at the newer one sit beside aggregates at the older one until the check passes and a later run reads the change.
 - Dedup and the Silver-or-quarantine check work per hour, on the premise that copies of an event share `event_time` (the producer re-sends the same message).
 - A metric that is missing or does not parse is NULL; `value_count` below `reading_count` in the device-hour table counts them.
-- Health has no aggregates; alerts and gateway have no Silver table (ODP-102 and R2 read Bronze).
+- Health and alerts have no aggregates; the gateway topic has no Silver table (R2 reads Bronze).
+- An alert keeps `alert_type`, `severity` and `confidence` as sent. A value outside the documented list or range is not quarantined, and one that is missing or does not parse is NULL.
+- The first run that reads a stream whole does not count its old events in `after_watermark`: the watermark comes from runs that never read that stream.
+- The clock limit of ODP-191 applies to alerts too: after a gateway stop of more than 2 hours, an accepted alert can sit up to 2 hours late.
 
 ## Operations
 
