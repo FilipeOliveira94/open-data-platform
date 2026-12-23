@@ -71,6 +71,7 @@ Measured on 2026-12-23 at the default heap (2 GB, 2 cores), scale 0.1, seed 7, o
 | 370 hours, 37.1 million Silver rows (`--hours`) | not run | 645 s | 1,412 MB |
 | `--full-rebuild`, the same 370 hours | not run | 924 s | 1,580 MB |
 | A devices change that restates all 362 held hours, with 111 hours of new rows | not run | 498 s | 1,570 MB |
+| 175 hours, all new (17.1 million Bronze rows, the week that failed in ODP-199) | out of memory | 548 s | 1,631 MB |
 | 100 hours (two runs each) | 171 s, 174 s | 163 s, 181 s | 1,392 MB (before: 1,694 MB) |
 | 13 hours, the size of an hourly run (three runs each) | 56 s, 62 s, 67 s | 55 s, 57 s, 68 s | 574 MB (before: 562 MB) |
 | Health only, 175 hours | out of memory | 92 s | 1,413 MB |
@@ -96,7 +97,7 @@ The heap is not the whole footprint: the containers peaked at 7.9 GB (370 hours)
 - The incremental read needs the last processed Bronze snapshot. When ODP-60 expires snapshots, it must keep each Bronze telemetry table's snapshot recorded by the last run (`lakehouse_state.telemetry_silver_runs`), or the next run must be a `--full-rebuild`.
 - A run recomputes every touched hour from all its Bronze rows: about 13 hours per hourly run when outage uploads arrive 12 h late, and every held hour from the first changed calibration onward after a devices drop with late calibrations.
 - A run caches its working rows on the container's disk, not in the driver heap. The largest run measured (15.3 million new rows, 29 hours) drew free disk space down by about 6 GB, shared with Bronze and the tables it wrote. After a longer stop, check free space first, or the run fails with nothing recorded and must be run again.
-- The limit of a run over many hours is this disk, not the heap. At scale 0.1 a run took about 26 MB of the container's `/tmp` per event hour, readings and health together (9.6 GB for 370 hours), and free space on the host fell by 12 GB. Nine weeks (1,512 hours) in one run would need about 40 GB of `/tmp` (estimate). Only a `--full-rebuild`, a wide `--hours` or a devices check left open for weeks gets there: the simulator enters a calibration at most about 5 days late, so a weekly devices drop restates about 13 days.
+- The limit of a run over many hours is this disk, not the heap. At scale 0.1 a run took about 26 MB of the container's `/tmp` per event hour, readings and health together (9.6 GB for 370 hours), and free space on the host fell by 12 GB. When every row is new, as in a catch-up, it took about 34 MB per hour (6.0 GB for 175 hours). Nine weeks (1,512 hours) in one run would need about 40 to 50 GB of `/tmp` (estimate). Only a `--full-rebuild`, a wide `--hours` or a devices check left open for weeks gets there: the simulator enters a calibration at most about 5 days late, so a weekly devices drop restates about 13 days.
 - No compaction or expiry of these tables (ODP-104, ODP-60).
 - The advisory lock does not wait: a second run or check while one holds it fails at once with a message naming the lock (a manual `make telemetry-silver` during a DAG run fails one of them; the DAG retries on the next Asset event).
 - With no recorded run and an open devices check, a run waits (exit 99, the DAG task shows skipped) until the check passes; it says so in its log line.
