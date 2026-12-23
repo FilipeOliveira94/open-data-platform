@@ -69,7 +69,7 @@ None recorded yet.
 
 - 2026-12-21, ODP-99: the telemetry Silver incremental read starts from the Bronze snapshot of its last run. When ODP-60 expires Bronze snapshots, it must keep the one recorded in `lakehouse_state.telemetry_silver_runs`, or the next run must be a `--full-rebuild` ([telemetry Silver](../architecture/telemetry-silver.md#limits)).
 
-- 2026-12-23, ODP-200: Gold built from drops generated before ODP-200 still has repeated zone codes wherever a reserve has more than 1,000 zones (scale 1 has one such reserve), and its next build of `dim_bioguardia_zones` fails the uniqueness test. The test runs after the table is written. Landing the same files again does not help; a later-dated drop from the fixed generator does. The ODP-175 volumes are in this state (6,000 zones, 5,235 codes).
+- 2026-12-23, ODP-200: Gold built from drops generated before ODP-200 still has repeated zone codes wherever a reserve has more than 1,000 zones (scale 1 has one such reserve), and its next build of `dim_bioguardia_zones` fails the uniqueness test. The test runs after the table is written; the build then skips `fct_bioguardia_shared_quality_findings`, which reads the dimension and stays as it was. Landing the same files again does not help; a later-dated drop from the fixed generator does. The ODP-175 volumes are in this state (6,000 zones, 5,235 codes).
 
 - Out of scope: binary media (audio, camera-trap images, rasters, LiDAR); Schema Registry and Avro; Kafka authentication, TLS and multi-broker replication; real personal data or real species data; an exactly-once claim without a written proof.
 
