@@ -44,8 +44,10 @@ done
 [[ "${FROM}" > "${TO}" ]] && fail "${TO} is before ${FROM}"
 (($(epoch "${TO}") + 86400 <= $(date -u +%s))) || fail "UTC day ${TO} is not over yet"
 
-running="$("${COMPOSE[@]}" ps --status running --services | grep -Ex 'bioguardia-telemetry|telemetry-bronze' | tr '\n' ' ' || true)"
-[[ -z "${running}" ]] || fail "stop ${running% } first"
+up="$("${COMPOSE[@]}" ps --status running --status restarting --services)" || fail "docker compose ps"
+for service in bioguardia-telemetry telemetry-bronze; do
+  grep -qx "${service}" <<<"${up}" && fail "stop ${service} first"
+done
 
 # Kafka expires by message timestamp, and these messages are in the past. Every
 # command below has to carry both settings: Compose runs kafka-init, which
@@ -63,7 +65,8 @@ stage() { # stage <name> <also accepted exit status> <command...>
   shift 2
   began=$(date +%s)
   "$@" || status=$?
-  [[ "${status}" == 0 || "${status}" == "${accepted}" ]] || fail "${name}: exit ${status}"
+  [[ "${status}" == 0 || "${status}" == "${accepted}" ]] || fail "${name}: exit ${status}." \
+    "Make this call again before any other that starts Kafka's services: they put back a retention that deletes past days"
   log "${name}: exit ${status}, $(($(date +%s) - began)) s"
 }
 
@@ -71,14 +74,44 @@ broker_end() {
   local topic
   for topic in readings health alerts gateway; do
     "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh \
-      --bootstrap-server localhost:9092 --topic "bioguardia.telemetry.${topic}.v1" --time -1
-  done >"${work}/end.txt"
+      --bootstrap-server localhost:9092 --topic "bioguardia.telemetry.${topic}.v1" --time -1 || return 1
+  done >"${work}/end.txt" || return 1
   chmod 644 "${work}/end.txt"
+}
+
+trino() { "${COMPOSE[@]}" exec -T trino odp-trino --output-format TSV --execute "$1"; }
+
+# On empty topics Bronze has to be empty too. A checkpoint left from earlier
+# topics would skip the first new messages, and the rows it left would fill
+# their offsets, so that no later check could tell.
+empty_bronze() {
+  local tables table rows
+  broker_end || return 1
+  awk -F: '{ n += $3 } END { exit n > 0 }' "${work}/end.txt" || return 0
+  tables="$(trino "SELECT table_name FROM iceberg.information_schema.tables WHERE table_schema = 'bronze' AND table_name LIKE 'bioguardia_telemetry__%'")" || return 1
+  for table in ${tables}; do
+    rows="$(trino "SELECT count(*) FROM iceberg.bronze.${table}")" || return 1
+    [[ "${rows}" == 0 ]] || {
+      log "the topics are empty and bronze.${table} is not: use fresh volumes" >&2
+      return 1
+    }
+  done
 }
 
 silver=("${COMPOSE[@]}" run --rm -T spark python -m open_data_platform.streaming.telemetry_silver)
 
-"${COMPOSE[@]}" up -d kafka kafka-init
+# Exit 99 also means that Silver waits for an open devices check. Only
+# "nothing new" may pass.
+silver_run() {
+  local status=0
+  "${silver[@]}" run --run-label "$1" | tee "${work}/silver.txt" || status=$?
+  [[ "${status}" == 99 ]] && ! grep -q "skip: nothing new" "${work}/silver.txt" && return 1
+  return "${status}"
+}
+
+"${COMPOSE[@]}" up -d --wait kafka
+stage "topics" 0 "${COMPOSE[@]}" run --rm -T kafka-init
+stage "empty lake or resumed range" 0 empty_bronze
 first="${FROM}"
 while [[ ! "${first}" > "${TO}" ]]; do
   last="$(date -u -d "${first} + $((PIECE - 1)) days" +%F)"
@@ -92,7 +125,7 @@ while [[ ! "${first}" > "${TO}" ]]; do
     -v "${work}/end.txt:/opt/odp/backfill/end.txt:ro" telemetry-bronze check \
     --broker-end /opt/odp/backfill/end.txt --from-start
   # 99: nothing new, or nothing to check.
-  stage "${last} silver" 99 "${silver[@]}" run --run-label "${LABEL}-${last//-/}"
+  stage "${last} silver" 99 silver_run "${LABEL}-${last//-/}"
   stage "${last} silver-check" 99 "${silver[@]}" check
   first="$(date -u -d "${last} + 1 day" +%F)"
 done

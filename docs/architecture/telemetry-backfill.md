@@ -20,7 +20,7 @@ The range is worked in pieces of 7 days. For each piece:
 | check | Every partition is in Bronze from offset 0 to the broker's end, without gaps (`check --from-start --broker-end`) |
 | silver, silver-check | One telemetry Silver run named `LABEL-<last day>`, then its Trino checks |
 
-The script stops at the first failure and names the stage. The same call again resumes there. It does not build Gold: run `dbt-build` after it.
+The script stops at the first failure and names the stage. The same call again resumes there; make it before any other call that starts Kafka's services ([retention](#kafka-retention)). Silver waiting for an open devices check is a failure here. It does not build Gold: run `dbt-build` after it.
 
 Load the devices drops of the period, up to the Type 2 table, before the telemetry. Without a device version a reading has no calibrated value, and a later devices load restates those hours.
 
@@ -51,7 +51,7 @@ Kafka deletes by message timestamp, so with 72 hours it would delete these messa
 | `ODP_KAFKA_RETENTION_HOURS` | Age of `FROM` plus 30 days | The messages outlive the drain |
 | `ODP_KAFKA_SEGMENT_HOURS` | 168 (default 1) | One hour of message time per segment would make thousands of files |
 
-The next `docker compose` call that starts `kafka-init` applies the usual values again, and Kafka deletes the past messages. They are in Bronze by then. Kafka also deletes above 4 GiB per partition (1 GiB for alerts); a 7-day piece at scale 0.1 is about 0.14 GB in its largest partition. At scale 1 this has not been measured.
+The next `docker compose` call that starts `kafka-init` applies the usual values again, and Kafka deletes the past messages. After a finished call they are in Bronze. After a failed one they may not be: with another `docker compose` or `make` call in between, the drain or its check then fails on the missing offsets, and the range needs fresh volumes. Kafka also deletes above 4 GiB per partition (1 GiB for alerts); a 7-day piece at scale 0.1 is about 0.14 GB in its largest partition. At scale 1 this has not been measured.
 
 ## Difference from live data
 
@@ -62,7 +62,7 @@ The next `docker compose` call that starts `kafka-init` applies the usual values
 | Lag | A few seconds, more while catching up | None |
 | Bronze and Silver runs | Every 2 minutes and every hour | One drain and one Silver run per 7 days |
 
-A live producer started later resumes from the end of the backfill. It replays the last hours the device buffer allows and records the stop on the gateway topic, like after any other stop.
+A live producer started later resumes from the end of the backfill. It replays the last hours the device buffer allows and records the stop on the gateway topic, like after any other stop. It does not read the backfill's state, so give it the same seed, scale, rate and buffer: `make telemetry-bronze-up` takes them from `.env.example` and `.env`, over the shell's.
 
 ## R2
 
@@ -99,4 +99,4 @@ Not run yet: it needs R2 (ODP-142) on `main` and the Docker stack. Measured with
 
 - One producer process; the days of a range are sent in order.
 - Nothing can be sent before the first day already sent, or to topics that hold live messages. Use fresh volumes for that.
-- The state volume and the Kafka volume go together: with one of them removed, the command refuses the topics.
+- The state volume, the Kafka volume, the stream checkpoints and the lakehouse go together. With the state or the Kafka volume alone removed, the command refuses the topics; with both removed and Bronze still filled, the script refuses empty topics.

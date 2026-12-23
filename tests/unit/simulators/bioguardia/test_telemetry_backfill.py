@@ -203,6 +203,9 @@ def test_a_killed_backfill_resumes_without_a_hole_or_a_repeat(
     # partition's is of its own length.
     state = tb.State.load(tmp_path / tb.STATE_NAME)
     assert state is not None and state.next_day in (DAY, NEXT)
+    # A live producer started now would record the stop.
+    live = Checkpoint(tmp_path / "telemetry-checkpoint.json").load()
+    assert live == utc_midnight(state.next_day)
     for part, log in broker.logs.items():
         keep = max(state.offsets[part], len(log) - rng.randrange(0, 200))
         del log[keep:]

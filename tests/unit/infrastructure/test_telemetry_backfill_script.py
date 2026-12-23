@@ -9,6 +9,12 @@ from pathlib import Path
 import pytest
 import yaml
 
+from open_data_platform.streaming.telemetry_silver_rules import (
+    LastRun,
+    Snapshots,
+    decide,
+)
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "telemetry_backfill.sh"
 TOPICS = ROOT / "docker" / "kafka" / "create-topics.sh"
@@ -19,8 +25,13 @@ _FAKE_DOCKER = """#!/usr/bin/env bash
 args="$*"
 args="${args#compose --profile streaming --profile lakehouse --profile telemetry }"
 case "$args" in
-  "ps "*) printf '%s\\n' kafka ${FAKE_RUNNING:-}; exit 0 ;;
-  exec*) echo "topic:0:5"; exit 0 ;;
+  "ps "*) printf '%s\\n' kafka ${FAKE_RUNNING:-}; exit "${FAKE_PS:-0}" ;;
+  *get-offsets*) echo "topic:0:${FAKE_END:-5}"; exit "${FAKE_OFFSETS:-0}" ;;
+  *information_schema*) echo bioguardia_telemetry__readings; exit 0 ;;
+  *"count(*)"*) echo "${FAKE_ROWS:-0}"; exit 0 ;;
+esac
+case "$args" in
+  *"telemetry_silver run"*) echo "${FAKE_SILVER:-run: new Bronze snapshots}" ;;
 esac
 settings="$ODP_KAFKA_RETENTION_HOURS $ODP_KAFKA_SEGMENT_HOURS"
 echo "$settings ${ODP_BIOGUARDIA_SEED:-unset} $args" >> "$FAKE_LOG"
@@ -55,7 +66,7 @@ def _steps(calls: list[str]) -> list[str]:
     out = []
     for call in calls:
         words = call.split()[3:]
-        if words[0] != "run":
+        if words[0] != "run" or words[-1] == "kafka-init":
             continue
         out.append(" ".join(w for w in words[3:] if "end.txt" not in w and w != "-v"))
     return out
@@ -97,9 +108,53 @@ def test_nothing_new_in_silver_is_not_a_failure(tmp_path: Path) -> None:
         "2026-10-30",
         FAKE_MATCH="telemetry_silver",
         FAKE_STATUS="99",
+        FAKE_SILVER=f"{_decision(open_check=False)}; bronze readings 1",
     )
     assert result.returncode == 0, result.stderr
     assert len(_steps(calls)) == 5
+
+
+def _decision(*, open_check: bool) -> str:
+    """What telemetry Silver says when it exits 99."""
+    now = Snapshots(1, 1, 1)
+    last = None if open_check else LastRun("run", now, None)
+    found = decide(last, now, devices_check_open=open_check)
+    return f"{found.action}: {found.reason}"
+
+
+def test_silver_waiting_for_the_devices_check_is_a_failure(tmp_path: Path) -> None:
+    waiting = _decision(open_check=True)
+    assert waiting.startswith("wait:")
+    result, calls = _run(
+        tmp_path,
+        "2026-10-29",
+        "2026-10-30",
+        FAKE_MATCH="telemetry_silver run",
+        FAKE_STATUS="99",
+        FAKE_SILVER=waiting,
+    )
+    assert result.returncode == 1
+    assert "FAIL 2026-10-30 silver: exit 1" in result.stderr
+    assert len(_steps(calls)) == 4
+
+
+@pytest.mark.parametrize(("end", "rows", "ok"), [(0, 0, 1), (0, 9, 0), (5, 9, 1)])
+def test_empty_topics_need_an_empty_bronze(
+    tmp_path: Path, end: int, rows: int, ok: int
+) -> None:
+    result, calls = _run(
+        tmp_path, "2026-10-29", "2026-10-30", FAKE_END=str(end), FAKE_ROWS=str(rows)
+    )
+    assert (result.returncode == 0) == bool(ok)
+    assert bool(_steps(calls)) == bool(ok)  # refused before anything is sent
+    if not ok:
+        assert "use fresh volumes" in result.stderr
+
+
+def test_unread_broker_offsets_are_a_failure(tmp_path: Path) -> None:
+    result, calls = _run(tmp_path, "2026-10-29", "2026-10-30", FAKE_OFFSETS="1")
+    assert result.returncode == 1
+    assert _steps(calls) == []
 
 
 @pytest.mark.parametrize(
@@ -128,6 +183,12 @@ def test_a_running_live_service_is_refused(tmp_path: Path, service: str) -> None
     result, calls = _run(tmp_path, "2026-10-29", "2026-10-30", FAKE_RUNNING=service)
     assert result.returncode == 1
     assert f"stop {service} first" in result.stderr
+    assert calls == []
+
+
+def test_services_that_cannot_be_listed_are_a_failure(tmp_path: Path) -> None:
+    result, calls = _run(tmp_path, "2026-10-29", "2026-10-30", FAKE_PS="1")
+    assert result.returncode == 1
     assert calls == []
 
 

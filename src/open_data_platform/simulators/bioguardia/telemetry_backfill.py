@@ -195,6 +195,17 @@ def _only_one(folder: Path) -> Iterator[None]:
 # -- the backfill ---------------------------------------------------------------
 
 
+def _hand_over(checkpoint: Checkpoint, state: State) -> None:
+    """A live producer started later resumes where the backfill stands.
+
+    It then records the stop on the gateway topic, also after a backfill that
+    failed, instead of leaving a gap without a cause.
+    """
+    cursor, sent_to = _live_cursor(checkpoint), utc_midnight(state.next_day)
+    if cursor is None or cursor < sent_to:
+        checkpoint.save(sent_to)
+
+
 def _live_cursor(checkpoint: Checkpoint) -> int | None:
     try:
         return checkpoint.load()
@@ -326,11 +337,13 @@ def backfill(
             _require_retention(broker, state.next_day, now)
             # Before the first message, so that a stopped first day is known.
             state.save(path)
+            _hand_over(checkpoint, state)
             schedule = Schedule(fleet_for(build_world(config)))
             while state.next_day <= last:
                 day, began = state.next_day, time.monotonic()
                 sent, held = _send_day(schedule, day, state, broker)
                 state.save(path)
+                _hand_over(checkpoint, state)
                 total += sent
                 print(
                     f"telemetry backfill {day}: sent {sent:,}, already in Kafka"
@@ -339,11 +352,7 @@ def backfill(
                 )
         else:
             print(f"telemetry backfill {first} to {last}: already sent", flush=True)
-        # A live producer started later resumes here, so it records the stop
-        # on the gateway topic instead of leaving a gap without a cause.
-        sent_to = utc_midnight(state.next_day)
-        if cursor is None or cursor < sent_to:
-            checkpoint.save(sent_to)
+            _hand_over(checkpoint, state)
     return total
 
 
