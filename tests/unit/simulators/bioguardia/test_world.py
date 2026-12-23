@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import gzip
+import hashlib
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -32,10 +33,12 @@ from open_data_platform.simulators.bioguardia.fleet import (
 from open_data_platform.simulators.bioguardia.lifecycles import patrols_planned_for
 from open_data_platform.simulators.bioguardia.tables_master import (
     RESERVES,
+    ZONES,
     devices_rows,
     local_day_text,
     reserves_rows,
     staff_rows,
+    zones_rows,
 )
 from open_data_platform.simulators.bioguardia.world import (
     World,
@@ -234,6 +237,28 @@ def test_the_world_is_the_same_for_the_same_config() -> None:
     assert [r.name for r in first.reserves] == [r.name for r in second.reserves]
     assert [z.lat for z in first.zones] == [z.lat for z in second.zones]
     assert utc_midnight(DAY) == local_midnight(DAY) - 3 * 3600
+
+
+def _zone_codes(scale: float) -> dict[str, str]:
+    """``zone_id`` -> ``zone_code`` as a seed 7 drop writes them."""
+    ctx = DayContext(build_world(WorldConfig(seed=7, scale=scale)), DAY)
+    zone_id, code = ZONES.index("zone_id"), ZONES.index("zone_code")
+    return {row[zone_id]: row[code] for row in zones_rows(ctx)}
+
+
+@pytest.mark.parametrize(("scale", "zones"), [(0.1, 600), (1.0, 6000), (2.0, 12000)])
+def test_every_zone_has_its_own_code(scale: float, zones: int) -> None:
+    codes = _zone_codes(scale)
+    assert len(codes) == zones
+    assert len(set(codes.values())) == zones
+
+
+def test_scale_one_tenth_zone_codes_never_change() -> None:
+    # Pinned before ODP-200: the Gold history of ODP-187 is seed 7, scale 0.1.
+    pairs = "\n".join(f"{key},{code}" for key, code in sorted(_zone_codes(0.1).items()))
+    assert hashlib.sha256(pairs.encode()).hexdigest() == (
+        "dca4357fbd2e2344fb189e858a97f78029ee1d49fb17d68e00a3d069f5b4f9f4"
+    )
 
 
 @pytest.mark.docs  # reads docs/sources; runs in the docs-checks CI job

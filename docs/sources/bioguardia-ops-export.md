@@ -168,11 +168,13 @@ Monitoring zones inside reserves, with the monthly fire-risk class. Change type:
 
 Grain: One monitoring zone as recorded at the end of the export date.
 
+Drops generated before ODP-200 keep only the last three digits of the zone's number, so a code repeats inside a reserve with more than 1,000 zones: at scale 1 and seed 7, 765 codes stand for two zones each. Gold built from such a drop still has the repeated codes, and landing the same files again does not change them. A later-dated drop from the current generator does. Zones 0 to 999 have the same code in both, so scale 0.1 did not change.
+
 | Column | Type | Nullable | Classification | Description |
 | --- | --- | --- | --- | --- |
 | `zone_id` | string | no | internal | Zone identifier, `ZON-` and six digits. |
 | `reserve_id` | string | no | internal | Reserve the zone belongs to. |
-| `zone_code` | string | no | public | Field code of the zone inside its reserve. |
+| `zone_code` | string | no | public | Field code of the zone, unique per zone: the reserve's four digits, a dash and the zone's number over all reserves, from 000, with at least three digits. |
 | `zone_type` | string | no | public | Closed set: core, buffer, restoration, riparian, sustainable_use. |
 | `centroid_lat` | decimal(9,6) | no | public | Zone centroid latitude. |
 | `centroid_lon` | decimal(9,6) | no | public | Zone centroid longitude. |

@@ -239,7 +239,7 @@ def zones_rows(ctx: DayContext) -> Iterator[Row]:
         row = [
             zone.zone_id,
             reserve.reserve_id,
-            f"{reserve.reserve_id[4:]}-{zone.index % 1000:03d}",
+            f"{reserve.reserve_id[4:]}-{zone.index:03d}",
             zone.zone_type,
             coord(zone.lat),
             coord(zone.lon),
@@ -267,7 +267,9 @@ ZONES = TableSpec(
         col(
             "zone_code",
             "string",
-            "Field code of the zone inside its reserve.",
+            "Field code of the zone, unique per zone: the reserve's four digits, a "
+            "dash and the zone's number over all reserves, from 000, with at least "
+            "three digits.",
             classification="public",
         ),
         col(
