@@ -60,6 +60,24 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 | Failure state | Before the first commit nothing changes. After some commits the run is not recorded; the changed-hours rows already list its hours. The DAG task fails and the checks task does not run. A failed rebuild or backfill stays pending, and the next run redoes it |
 | Evidence | Unit and property tests, the Spark test against the oracle (duplicates, both skews and their bounds, late upload, a killed run and its retry, a devices change, nothing new, backfill, rebuild), the DAG run-state tests and the live check below |
 
+## Memory and event hours (ODP-207)
+
+Every write is sorted by `event_hour`, so a write task has one Parquet file open at a time. Iceberg's default for a partitioned table is its fanout writer, which keeps one file open per partition and grew the driver heap with the number of hours: at the default 2 GB, a run over 175 hours failed with `Java heap space`. Two settings turn it off: the table property `write.spark.fanout.enabled = false` for tables created or rebuilt since ODP-207, and the write option `fanout-enabled = false` for tables that already existed. If rows ever reached the writer unsorted, Iceberg would fail the task, not drop them.
+
+Measured on 2026-12-23 at the default heap (2 GB, 2 cores), scale 0.1, seed 7, on a copy of 15 backfilled days (the health-only runs each ran beside another job):
+
+| Run | Before | After | Peak heap after a collection |
+| --- | --- | --- | --- |
+| 370 hours, 37.1 million Silver rows (`--hours`) | not run | 645 s | 1,412 MB |
+| `--full-rebuild`, the same 370 hours | not run | 924 s | 1,580 MB |
+| A devices change that restates all 362 held hours, with 111 hours of new rows | not run | 498 s | 1,570 MB |
+| 100 hours (two runs each) | 171 s, 174 s | 163 s, 181 s | 1,392 MB (before: 1,694 MB) |
+| 13 hours, the size of an hourly run (three runs each) | 56 s, 62 s, 67 s | 55 s, 57 s, 68 s | 574 MB (before: 562 MB) |
+| Health only, 175 hours | out of memory | 92 s | 1,413 MB |
+| Health only, 1,810 synthetic hours, 8.6 million rows | out of memory | 199 s | 1,654 MB |
+
+After the first two runs, and after a run killed between two commits and its retry, the rows and checksums of all six tables equalled those the earlier code had written (`_written_run` excluded), and `telemetry_silver check` passed. The devices run left the four readings tables equal too.
+
 ## Checks
 
 `telemetry_silver check` (the DAG's second task) takes the run lock and runs Trino counts that must be 0 over the hours that every run with an unpassed check recorded: every distinct Bronze event of those hours, at the last run's snapshot, is one Silver or quarantine row (completeness); one row per `event_id`; keys present, `event_hour` equal to the hour of `event_time`, clock inside the window; no event both in Silver and in quarantine; device-hour counts equal the readings per device and hour; zone-hour sums equal device-hour sums. The runs then turn `passed` or `failed`; a failed check is retried on the next Asset event. The task emits `silver_bioguardia_telemetry` when they pass.
@@ -76,6 +94,7 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 - The incremental read needs the last processed Bronze snapshot. When ODP-60 expires snapshots, it must keep each Bronze telemetry table's snapshot recorded by the last run (`lakehouse_state.telemetry_silver_runs`), or the next run must be a `--full-rebuild`.
 - A run recomputes every touched hour from all its Bronze rows: about 13 hours per hourly run when outage uploads arrive 12 h late, and every held hour from the first changed calibration onward after a devices drop with late calibrations.
 - A run caches its working rows on the container's disk, not in the driver heap. The largest run measured (15.3 million new rows, 29 hours) drew free disk space down by about 6 GB, shared with Bronze and the tables it wrote. After a longer stop, check free space first, or the run fails with nothing recorded and must be run again.
+- The limit of a run over many hours is this disk, not the heap. At scale 0.1 a run took about 26 MB of the container's `/tmp` per event hour, readings and health together (9.6 GB for 370 hours), and free space on the host fell by 12 GB. Nine weeks (1,512 hours) in one run would need about 40 GB of `/tmp` (estimate). Only a `--full-rebuild`, a wide `--hours` or a devices check left open for weeks gets there: the simulator enters a calibration at most about 5 days late, so a weekly devices drop restates about 13 days.
 - No compaction or expiry of these tables (ODP-104, ODP-60).
 - The advisory lock does not wait: a second run or check while one holds it fails at once with a message naming the lock (a manual `make telemetry-silver` during a DAG run fails one of them; the DAG retries on the next Asset event).
 - With no recorded run and an open devices check, a run waits (exit 99, the DAG task shows skipped) until the check passes; it says so in its log line.
