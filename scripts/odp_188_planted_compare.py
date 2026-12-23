@@ -134,7 +134,12 @@ def replaced_later(rows: set[Row], executions: list[str]) -> set[Row]:
             if execution in executions:
                 rank = (float(updated), execution)
                 newest[key] = max(newest.get(key, rank), rank)
-        replaced |= {r for r in rows if r[1] == table and newest[r[2]][1] != r[0]}
+        # A key that Bronze lacks stays expected, so the checks report it.
+        replaced |= {
+            (execution, name, key, column)
+            for execution, name, key, column in rows
+            if name == table and newest.get(key, (0, execution))[1] != execution
+        }
     return replaced
 
 
@@ -239,6 +244,12 @@ def main(phase: str) -> int:
     )
     check(f"Silver rows: {len(silver)}", set(silver) == {row[:3] for row in in_silver})
     check("each is quarantined", set(silver.values()) == {"true"})
+    newer_keys = {(t, k, c) for _, t, k, c in newer}
+    count = held(newer_keys)
+    check(
+        f"replaced change rows whose key Silver still holds: {count}",
+        count == len({(t, k) for t, k, _ in newer_keys}),
+    )
 
     gold: Counter[Row] = Counter()
     for area in AREAS:
