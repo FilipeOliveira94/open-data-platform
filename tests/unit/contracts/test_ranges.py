@@ -73,6 +73,8 @@ RANGES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("zones", "centroid_lon"): LON,
 }
 CONTRACTS = {c.dataset: c for c in load_contracts() if c.source_id == "bioguardia_ops"}
+# These tests read only the range findings, so no id has to exist (ODP-189).
+NO_IDS: dict[str, frozenset[object]] = {"species": frozenset(), "zones": frozenset()}
 
 
 def _bound(text: str | None) -> Decimal | None:
@@ -83,7 +85,8 @@ def _only(contract: DataContract, name: str, text: str) -> tuple[InvalidRecord, 
     """The findings of one CSV cell, read by the real contract."""
     cells = {f.name: "" for f in contract.fields} | {name: text}
     record = parsed_csv_record(contract, cells)
-    return tuple(f for f in classify_records(contract, [record]) if f.field == name)
+    findings = classify_records(contract, [record], parents=NO_IDS)
+    return tuple(f for f in findings if f.field == name)
 
 
 def _field(name: str, kind: str, **extra: object) -> dict[str, object]:
@@ -195,7 +198,7 @@ def test_a_generated_drop_is_flagged_exactly_where_a_value_was_planted(
             for row in table.rows(ctx)
         ]
         checked += len(records)
-        for finding in classify_records(contract, records):
+        for finding in classify_records(contract, records, parents=NO_IDS):
             if finding.reason == "out_of_range":
                 key = "/".join(str(v) for v in finding.primary_key.values())
                 found[(table.name, finding.field, key)] += 1

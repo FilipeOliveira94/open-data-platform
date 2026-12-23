@@ -6,7 +6,7 @@
 #   git restore --source origin/main -- config dbt src   # the code before
 #   scripts/odp_188_range_check.sh before
 #   git restore --source HEAD -- config dbt src          # the changed code
-#   scripts/odp_188_range_check.sh after|noop
+#   scripts/odp_188_range_check.sh after|noop|superseded
 #
 # before  Lands 2026-10-01 (v1, then v2), 11-18 and 12-04, builds through Gold,
 #         and saves every BioGuardia Gold table to iceberg.odp188_check.
@@ -16,10 +16,19 @@
 # noop    Lands 12-04 again (every sidecar keeps its ETag), then a refresh with
 #         nothing new: no Iceberg table gets a new version.
 #
+# superseded  Lands 10-01 v1 again: its findings are staged and Gold ignores them.
+#
 # Output is names, counts and durations, never keys or row values.
+#
+# CHECK_ISSUE, CHECK_DATES and CHECK_COMPARE run the same rounds for another
+# landing rule (scripts/odp_189_reference_check.sh). The first date lands v1 and v2.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-OUT=".local/odp-188"
+ISSUE="${CHECK_ISSUE:-188}"
+read -ra DATES <<< "${CHECK_DATES:-2026-10-01 2026-11-18 2026-12-04}"
+COMPARE="${CHECK_COMPARE:-scripts/odp_188_planted_compare.py}"
+LAST="${DATES[-1]}"
+OUT=".local/odp-${ISSUE}"
 mkdir -p "${OUT}"
 # shellcheck source=scripts/lib/live_check.sh
 . scripts/lib/live_check.sh
@@ -27,8 +36,7 @@ mkdir -p "${OUT}"
 export ODP_BIOGUARDIA_SEED=7 ODP_BIOGUARDIA_SCALE=0.1
 export ODP_BIOGUARDIA_SCHEMA_V2_FROM=2026-10-04 ODP_BIOGUARDIA_HISTORY_START=2026-09-24
 RUN=("${COMPOSE[@]}" --profile lakehouse run --rm -T)
-C="iceberg.odp188_check"
-DATES=(2026-10-01 2026-11-18 2026-12-04)
+C="iceberg.odp${ISSUE}_check"
 BG="path:models/bioguardia_shared path:models/bioguardia_biodiversity path:models/bioguardia_operations path:models/bioguardia_restoration path:models/bioguardia_reconciliation"
 q() { trino "$1" < /dev/null | tr -d '"'; }
 
@@ -57,7 +65,7 @@ dbt() {  # dbt <name> <dbt arguments>
     "python -m open_data_platform.lakehouse.dbt_exec $2 --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
 }
 gold_tables() { q "SELECT table_schema || '.' || table_name FROM iceberg.information_schema.tables WHERE table_schema LIKE 'bioguardia\_%' ESCAPE '\' ORDER BY 1"; }
-planted() { check "$1: planted values" timed "$1-planted" uv run python scripts/odp_188_planted_compare.py "$1"; while IFS= read -r l; do log "    ${l}"; done < "${OUT}/$1-planted.out"; }
+planted() { check "$1: planted values" timed "$1-planted" uv run python "${COMPARE}" "$1"; while IFS= read -r l; do log "    ${l}"; done < "${OUT}/$1-planted.out"; }
 sidecars() {  # every BioGuardia sidecar: key and ETag
   uv run python -c '
 import os
@@ -83,10 +91,9 @@ for name in ("LANDING", "EVALUATION", "RAW", "WAREHOUSE"):
     must timed "generate-${d}" uv run python -m open_data_platform.simulators.bioguardia \
       export generate --start "${d}" --end "${d}" --source all --workers 4
   done
-  land before bioguardia_ops 2026-10-01 --export-version 1
-  land before bioguardia_ops 2026-10-01 --export-version 2
-  land before bioguardia_ops 2026-11-18 --export-version 1
-  land before bioguardia_ops 2026-12-04 --export-version 1
+  land before bioguardia_ops "${DATES[0]}" --export-version 1
+  land before bioguardia_ops "${DATES[0]}" --export-version 2
+  for d in "${DATES[@]:1}"; do land before bioguardia_ops "${d}" --export-version 1; done
   for d in "${DATES[@]}"; do land before bioguardia_finance "${d}" --export-version 1; done
   step before ensure-catalog
   must timed trino "${COMPOSE[@]}" --profile lakehouse up -d --wait trino
@@ -131,10 +138,10 @@ after() {
 noop() {
   local s
   sidecars > "${OUT}/sidecars-before.txt"
-  land noop bioguardia_ops 2026-12-04
+  land noop bioguardia_ops "${LAST}"
   sidecars > "${OUT}/sidecars-after.txt"
   check "noop: there are sidecars" test -s "${OUT}/sidecars-after.txt"
-  check "noop: 12-04 landed again keeps every sidecar ($(wc -l < "${OUT}/sidecars-after.txt"))" \
+  check "noop: ${LAST} landed again keeps every sidecar ($(wc -l < "${OUT}/sidecars-after.txt"))" \
     cmp -s "${OUT}/sidecars-before.txt" "${OUT}/sidecars-after.txt"
   catalog_versions > "${OUT}/noop-before.txt"
   for s in bronze bronze-checks silver silver-scd2 silver-checks stage-quarantine dbt-build; do step noop "${s}"; done
@@ -144,11 +151,20 @@ noop() {
     cmp -s "${OUT}/noop-before.txt" "${OUT}/noop-after.txt"
 }
 
+superseded() {  # a refresh skips staging and Gold here (nothing is pending), so rebuild them
+  local a models=""
+  land superseded bioguardia_ops "${DATES[0]}" --export-version 1
+  must timed superseded-stage-quarantine rebuild stage-quarantine
+  for a in biodiversity operations restoration shared; do models+="fct_bioguardia_${a}_quality_findings "; done
+  must dbt superseded-dbt-findings "build --select ${models} --exclude tag:reconciliation test_type:unit"
+  planted superseded
+}
+
 SCENARIO="${1:-}"
 case "${SCENARIO}" in
   before) CODE=origin/main ;;
-  after|noop) CODE=HEAD ;;
-  *) echo "usage: $0 before|after|noop" >&2; exit 2 ;;
+  after|noop|superseded) CODE=HEAD ;;
+  *) echo "usage: $0 before|after|noop|superseded" >&2; exit 2 ;;
 esac
 log "== ${SCENARIO} with the pipeline code of ${CODE} ($(git rev-parse --short "${CODE}"))"
 check "${SCENARIO}: config, dbt and src are those of ${CODE}" git diff --quiet "${CODE}" -- config dbt src

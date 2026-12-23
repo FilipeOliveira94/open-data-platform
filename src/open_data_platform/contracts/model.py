@@ -51,6 +51,18 @@ class ContractError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class Reference:
+    """The table and key field that must hold a field's values.
+
+    The table belongs to the same source and is a full snapshot in every
+    export drop, so the ids come from the same drop (ODP-189).
+    """
+
+    dataset: str
+    field: str
+
+
+@dataclass(frozen=True, slots=True)
 class ContractField:
     """One expected field on a record or JSON envelope.
 
@@ -60,6 +72,8 @@ class ContractField:
     that schema version: files of an earlier version do not have it (ODP-146).
     ``minimum`` and ``maximum`` are the inclusive bounds of a numeric record
     field's valid values, either alone or both (ODP-188).
+    ``references`` names the table that must hold a record field's value
+    (ODP-189).
     """
 
     name: str
@@ -72,6 +86,7 @@ class ContractField:
     since_schema_version: int | None = None
     minimum: Decimal | None = None
     maximum: Decimal | None = None
+    references: Reference | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +139,13 @@ class DataContract:
         """Source schema versions this contract accepts: 1 to the latest field's."""
         latest = max((f.since_schema_version or 1 for f in self.fields), default=1)
         return tuple(range(1, latest + 1))
+
+    @property
+    def referenced_datasets(self) -> tuple[str, ...]:
+        """The tables whose ids this contract's records are checked against."""
+        return tuple(
+            sorted({f.references.dataset for f in self.fields if f.references})
+        )
 
     def for_schema_version(self, version: int) -> DataContract:
         """This contract with only the fields a file of ``version`` has."""

@@ -57,6 +57,7 @@ None recorded yet.
 - Rows whose event time is missing or did not parse are findings, not mart rows. Silver flags them since ODP-158; a stack whose drops were landed before it keeps reporting `event_time_unparsed` until they are [landed again](../architecture/silver-layer.md#landing-a-drop-again-odp-158).
 - A well-formed date far outside the business range (year 2099, say) still counts in its period, unflagged: contract ranges are for numeric fields only (ODP-188). Ranges for dates are ODP-196.
 - `acoustic_recordings`, `citizen_reports` and `fire_hotspots` are in no findings model, so their contract violations are in Silver and in `gold_staging.quarantine_findings` only (Filipe, 2026-12-22, ODP-188).
+- A detection of a species that is not in the species list still counts in species activity and richness under that id. It is flagged in Silver and is a `missing_reference` finding (ODP-189).
 - The incident lifecycle is each incident's current state: Silver keeps one row per incident, so the times of earlier statuses (verified, under investigation) are not in Gold (ODP-157).
 - Carbon stock uses each zone's current area (ODP-157).
 - The alert response mart (ODP-138) is rebuilt whole on every Gold build that touches alerts, incidents, notices or the export manifest; the incremental pattern cannot key an alert's period from its incident's or notice's change. Revisit when the rebuild gets slow.

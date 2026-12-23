@@ -44,7 +44,7 @@ Defects are on by default (`ODP_BIOGUARDIA_DEFECTS=default`; `off` disables them
 | File | `truncated_file`: one table file cut to 60 to 90% of its bytes | About one date in 30 (version 1 only) |
 | File | `missing_file`: one table listed in the manifest but not written | About one date in 45 (version 1 only) |
 | Drop | `export_version=2` re-delivery with corrections | About one date in 20 |
-| Record | Invalid values, malformed timestamps, nulls in required fields, exact and conflicting duplicate keys, orphan foreign keys | Per table, from 0.002% (big tables) to 0.4%; listed per row |
+| Record | Invalid values, malformed timestamps, nulls in required fields, exact and conflicting duplicate keys, orphan foreign keys (`species_id` in `acoustic_detections` and `planting_lots`, `zone_id` in `devices` and `incidents`, `reserve_id` in `zones`) | Per table, from 0.002% (big tables) to 0.4%; listed per row |
 | Record | Personal data planted in `incidents.notes` and `citizen_reports.description` | About 4% of rows; listed with the PII types |
 
 ## Command

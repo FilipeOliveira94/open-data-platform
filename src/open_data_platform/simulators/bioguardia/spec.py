@@ -57,6 +57,18 @@ AT_LEAST_ONE = ValidRange(1)
 AREA_HA = ValidRange(0.01)
 
 
+@dataclass(frozen=True, slots=True)
+class Reference:
+    """The table and key column that must hold a column's values."""
+
+    table: str
+    column: str
+
+
+SPECIES_ID = Reference("species", "species_id")
+ZONE_ID = Reference("zones", "zone_id")
+
+
 @dataclass(frozen=True)
 class TableSpec:
     name: str
@@ -77,6 +89,10 @@ class TableSpec:
     # Column -> its valid values, checked at landing (ODP-188). Every planted
     # ``invalid_value`` is outside its column's range.
     valid_ranges: dict[str, ValidRange] = field(default_factory=dict)
+    # Column -> the table of the same drop that must hold its value, checked at
+    # landing (ODP-189). Every planted ``orphan_fk`` breaks one, except the one
+    # of ``zones.reserve_id``, which Gold reports.
+    references: dict[str, Reference] = field(default_factory=dict)
 
     @property
     def file_name(self) -> str:
