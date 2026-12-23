@@ -58,6 +58,29 @@ AREA_HA = ValidRange(0.01)
 
 
 @dataclass(frozen=True, slots=True)
+class DayRange:
+    """The inclusive bounds of a date or timestamp column, as the contract writes
+    them: a day, or a number of days from ``export_date``."""
+
+    minimum: str
+    maximum: str = "export_date"
+
+
+# Filipe confirmed every day range on 2026-12-22 (issue #196).
+# What happened on the export date or a few days before; the 30 days leave room
+# for a device that syncs late.
+RECENT = DayRange("export_date-30d")
+# As RECENT, but planned or due up to 30 days later.
+NEAR = DayRange("export_date-30d", "export_date+30d")
+# Before the row's latest change, within the year.
+PAST_YEAR = DayRange("export_date-365d")
+# The agency's records start with the generated world (``WORLD_START``).
+SINCE_RECORDS = DayRange("2015-01-01")
+# Older than the records; 1980 still flags the 1900 and 1970 default dates.
+SINCE_1980 = DayRange("1980-01-01")
+
+
+@dataclass(frozen=True, slots=True)
 class Reference:
     """The table and key column that must hold a column's values."""
 
@@ -93,6 +116,9 @@ class TableSpec:
     # landing (ODP-189). Every planted ``orphan_fk`` breaks one, except the one
     # of ``zones.reserve_id``, which Gold reports.
     references: dict[str, Reference] = field(default_factory=dict)
+    # Date or timestamp column -> its valid days, checked at landing (ODP-196).
+    # Every such column has one. No planted defect breaks one.
+    day_ranges: dict[str, DayRange] = field(default_factory=dict)
 
     @property
     def file_name(self) -> str:

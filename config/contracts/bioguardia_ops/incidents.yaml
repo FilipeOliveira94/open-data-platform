@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 3
+contract_version: 4
 source_id: bioguardia_ops
 dataset: incidents
 description: "Incidents reported by patrols, staff, citizens, acoustic sensors, and satellite alerts. Notes are free text and can hold personal data. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -48,6 +48,8 @@ fields:
     description: "1 (minor) to 5 (critical)."
   - name: reported_at
     type: timestamp
+    minimum: "export_date-365d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "When the incident was reported."
@@ -108,6 +110,8 @@ fields:
     description: "Closed set: reported, verified, under_investigation, referred_to_police, closed, dismissed."
   - name: status_changed_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "When the current status was set."
@@ -118,6 +122,8 @@ fields:
     description: "Free text in Portuguese; 3 to 5% of rows carry a planted name, CPF, phone, or email."
   - name: updated_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change (system time)."
@@ -128,3 +134,5 @@ changelog:
     note: "Valid ranges (minimum, maximum, inclusive) on lat, lon: a value outside is an out_of_range finding (ODP-188)."
   - version: 3
     note: "References on zone_id (in zones): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
+  - version: 4
+    note: "Valid days (minimum, maximum, inclusive) on reported_at, status_changed_at, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

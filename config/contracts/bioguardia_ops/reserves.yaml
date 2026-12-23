@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 2
+contract_version: 3
 source_id: bioguardia_ops
 dataset: reserves
 description: "Protected reserves the agency manages. Each drop holds the full table; a row absent from a drop left it."
@@ -78,6 +78,8 @@ fields:
     description: "Area in hectares after the latest boundary revision."
   - name: established_on
     type: date
+    minimum: "1930-01-01"
+    maximum: "export_date"
     nullable: false
     classification: public
     description: "Date the reserve was established."
@@ -98,16 +100,22 @@ fields:
     description: "Staff id of the current manager. Empty while the post is vacant."
   - name: manager_assigned_on
     type: date
+    minimum: "1980-01-01"
+    maximum: "export_date"
     nullable: true
     classification: internal
     description: "Date the current manager took the post."
   - name: area_revised_on
     type: date
+    minimum: "2015-01-01"
+    maximum: "export_date"
     nullable: true
     classification: public
     description: "Date of the latest boundary revision."
   - name: updated_at
     type: timestamp
+    minimum: "2015-01-01"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change to the record (system time), local time with offset."
@@ -116,3 +124,5 @@ changelog:
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
   - version: 2
     note: "Valid ranges (minimum, maximum, inclusive) on centroid_lat, centroid_lon, area_ha: a value outside is an out_of_range finding (ODP-188)."
+  - version: 3
+    note: "Valid days (minimum, maximum, inclusive) on established_on, manager_assigned_on, area_revised_on, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

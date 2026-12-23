@@ -6,6 +6,7 @@ declared on the contract and enforced by later ingestion issues.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -13,9 +14,11 @@ from typing import Any
 
 import yaml
 
+from open_data_platform.contracts import temporal
 from open_data_platform.contracts.model import (
     CLASSIFICATIONS,
     COMPRESSIONS,
+    DAY_FIELD_TYPES,
     DROP_SOURCES,
     FIELD_TYPES,
     GUARDED_UPDATE_PATTERNS,
@@ -26,10 +29,12 @@ from open_data_platform.contracts.model import (
     PROVENANCE_SYSTEMS,
     SOURCE_FAMILIES,
     UPDATE_PATTERNS,
+    Bound,
     ChangelogEntry,
     ContractError,
     ContractField,
     DataContract,
+    ExportDay,
     Reference,
 )
 from open_data_platform.ingestion.bioguardia import FIRST_OF_MONTH_TABLES
@@ -65,8 +70,11 @@ _DECIMAL_KEYS: frozenset[str] = frozenset({"precision", "scale"})
 # Optional on a record field (not an envelope or key field): the source schema
 # version that added it; the field must be nullable (ODP-146).
 _SINCE_KEY = "since_schema_version"
-# Optional on a numeric record field: its inclusive bounds (ODP-188).
+# Optional on a numeric (ODP-188), date or timestamp (ODP-196) record field: its
+# inclusive bounds.
 _RANGE_KEYS: frozenset[str] = frozenset({"minimum", "maximum"})
+# A day bound that counts from the export date; up to 99999 days, about 270 years.
+_EXPORT_DAY_RE = re.compile(r"export_date(?:(?P<offset>[+-][1-9][0-9]{0,4})d)?")
 # Optional on a record field of an export-drop source: the table and key field
 # that must hold its value (ODP-189).
 _REFERENCES_KEY = "references"
@@ -315,6 +323,7 @@ def contract_from_mapping(data: dict[str, Any], *, origin: str) -> DataContract:
         compression=_compression(data.get("compression"), origin),
     )
     _assert_raw_path_segments(contract, origin)
+    _check_day_ranges(contract.source_id, contract.fields, origin)
     return contract
 
 
@@ -453,15 +462,17 @@ def _valid_range(
     mapping: dict[str, Any],
     field_type: str,
     origin: str,
-) -> tuple[Decimal | None, Decimal | None]:
+) -> tuple[Bound | None, Bound | None]:
     present = _RANGE_KEYS & mapping.keys()
-    if present and field_type not in NUMERIC_FIELD_TYPES:
+    if present and field_type not in NUMERIC_FIELD_TYPES | DAY_FIELD_TYPES:
         names = ", ".join(sorted(present))
-        msg = f"{origin}: {names} is only valid on a numeric field"
+        msg = f"{origin}: {names} is only valid on a numeric, date or timestamp field"
         raise ContractError(msg)
-    minimum = _bound(mapping, "minimum", origin)
-    maximum = _bound(mapping, "maximum", origin)
-    if minimum is not None and maximum is not None and minimum > maximum:
+    parse = _day_bound if field_type in DAY_FIELD_TYPES else _bound
+    minimum = parse(mapping, "minimum", origin)
+    maximum = parse(mapping, "maximum", origin)
+    # A fixed day against a relative one is compared in ``for_export_date``.
+    if type(minimum) is type(maximum) and minimum is not None and minimum > maximum:
         msg = f"{origin}: minimum is above maximum"
         raise ContractError(msg)
     return minimum, maximum
@@ -478,6 +489,46 @@ def _bound(mapping: dict[str, Any], key: str, origin: str) -> Decimal | None:
             return bound
     msg = f"{origin}: {key} must be a finite number"
     raise ContractError(msg)
+
+
+def _day_bound(
+    mapping: dict[str, Any], key: str, origin: str
+) -> date | ExportDay | None:
+    """One bound of a date or timestamp: a fixed day or one from the export date."""
+    if key not in mapping:
+        return None
+    value = mapping[key]
+    if isinstance(value, str):
+        if relative := _EXPORT_DAY_RE.fullmatch(value):
+            return ExportDay(int(relative["offset"] or 0))
+        if temporal.parses("", "date", value):  # the rule of every source's dates
+            return date.fromisoformat(value)
+    msg = (
+        f"{origin}: {key} must be a quoted day or export_date, alone or with a "
+        "number of days (export_date-30d)"
+    )
+    raise ContractError(msg)
+
+
+def _check_day_ranges(
+    source_id: str, fields: tuple[ContractField, ...], origin: str
+) -> None:
+    """Reject a day range that the source gives no export date or offset for."""
+    for field in fields:
+        if field.field_type not in DAY_FIELD_TYPES:
+            continue
+        problem: str | None = None
+        if field.needs_export_date and source_id not in DROP_SOURCES:
+            problem = "only a source that lands as export drops has an export date"
+        elif (
+            field.field_type == "timestamp"
+            and (field.minimum is not None or field.maximum is not None)
+            and source_id not in temporal.SOURCE_DAY_ZONES
+        ):
+            problem = f"{source_id} declares no time zone for its days"
+        if problem is not None:
+            msg = f"{origin}: {field.name}: {problem}"
+            raise ContractError(msg)
 
 
 def _decimal_bounds(

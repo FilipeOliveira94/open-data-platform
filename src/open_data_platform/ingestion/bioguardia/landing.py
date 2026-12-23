@@ -374,8 +374,13 @@ def verify_drop(
     verified: list[VerifiedTable] = []
     for entry in drop.tables:
         # The fields of the file's schema version: the CSV header and JSONL
-        # keys of an earlier version lack the fields a later one added.
-        contract = contracts[entry.table].for_schema_version(entry.schema_version)
+        # keys of an earlier version lack the fields a later one added. Date
+        # ranges count from the drop's own date, not from the run's (ODP-196).
+        contract = (
+            contracts[entry.table]
+            .for_schema_version(entry.schema_version)
+            .for_export_date(drop.export_date)
+        )
         path = work_dir / entry.file
         with _unreadable_rejects(drop, entry):
             result = classify_stream(

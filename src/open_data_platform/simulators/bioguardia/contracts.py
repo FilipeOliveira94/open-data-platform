@@ -7,7 +7,8 @@ later schema version adds (``since_version``) carries ``since_schema_version``
 and is nullable, and its table's contract accepts files of both schema versions
 (ODP-146). A numeric column in ``valid_ranges`` carries its ``minimum`` and
 ``maximum`` (ODP-188). A column in ``references`` names the table and key field
-that must hold its value (ODP-189).
+that must hold its value (ODP-189). A date or timestamp column in
+``day_ranges`` carries its ``minimum`` and ``maximum`` days (ODP-196).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from pathlib import Path
 from open_data_platform.simulators.bioguardia.catalog import CATALOGS
 from open_data_platform.simulators.bioguardia.spec import (
     Column,
+    DayRange,
     Reference,
     TableSpec,
     ValidRange,
@@ -82,6 +84,7 @@ def contract_document(spec: TableSpec) -> str:
             spec.since_version.get(column.name),
             spec.valid_ranges.get(column.name, ValidRange()),
             spec.references.get(column.name),
+            spec.day_ranges.get(column.name),
         )
     lines.append("changelog:")
     for version, note in enumerate(notes, start=1):
@@ -119,6 +122,13 @@ def _changelog_notes(spec: TableSpec) -> list[str]:
             f"References on {named}: an id absent from that table's file in the "
             "same drop is a missing_reference finding (ODP-189)."
         )
+    if spec.day_ranges:
+        ranged = ", ".join(c.name for c in spec.columns if c.name in spec.day_ranges)
+        notes.append(
+            f"Valid days (minimum, maximum, inclusive) on {ranged}: a value outside "
+            "is an out_of_range finding. export_date is the date of the drop; a "
+            "timestamp counts on its day at -03:00 (ODP-196)."
+        )
     return notes
 
 
@@ -154,6 +164,7 @@ def _field_lines(
     since: str | None,
     valid: ValidRange,
     reference: Reference | None,
+    days: DayRange | None,
 ) -> list[str]:
     field_type = column.type
     extra: list[str] = []
@@ -167,6 +178,11 @@ def _field_lines(
         extra.append(f"    minimum: {valid.minimum}")
     if valid.maximum is not None:
         extra.append(f"    maximum: {valid.maximum}")
+    if days is not None:
+        extra += [
+            f"    minimum: {_quote(days.minimum)}",
+            f"    maximum: {_quote(days.maximum)}",
+        ]
     if reference is not None:
         extra += [
             "    references:",

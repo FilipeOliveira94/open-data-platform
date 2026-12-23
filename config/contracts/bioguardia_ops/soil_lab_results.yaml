@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 2
+contract_version: 3
 source_id: bioguardia_ops
 dataset: soil_lab_results
 description: "Soil analyses for carbon accounting. JSON Lines with nested analytes; values are decimal strings. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -44,11 +44,15 @@ fields:
     description: "Planting lot sampled, when the sample belongs to one."
   - name: collected_on
     type: date
+    minimum: "export_date-365d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Collection date (business date)."
   - name: received_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "When the lab result arrived (late by design)."
@@ -69,6 +73,8 @@ fields:
     description: "True for a re-issued result."
   - name: updated_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change (system time)."
@@ -77,3 +83,5 @@ changelog:
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
   - version: 2
     note: "References on zone_id (in zones): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
+  - version: 3
+    note: "Valid days (minimum, maximum, inclusive) on collected_on, received_at, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

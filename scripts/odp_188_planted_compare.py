@@ -94,7 +94,7 @@ def layer_rows(layer: str) -> dict[Row, str]:
         for execution, key, state in trino(
             "SELECT regexp_extract(raw_object_key, '/execution_id=([^/]+)/', 1),"
             f" {key_sql(table)}, {flag}"
-            f" FROM iceberg.{layer}.bioguardia_ops__{table}"
+            f" FROM iceberg.{layer}.{TABLES[table].source}__{table}"
             f" WHERE _quarantine_reasons LIKE '%{REASON}%'"
         ):
             rows[(execution, table, key)] = state
@@ -113,7 +113,7 @@ def held(planted: set[Row]) -> int:
                     row[0]
                     for row in trino(
                         f"SELECT {key_sql(table)}"
-                        f" FROM iceberg.silver.bioguardia_ops__{table}"
+                        f" FROM iceberg.silver.{TABLES[table].source}__{table}"
                     )
                 }
             )
@@ -129,7 +129,7 @@ def replaced_later(rows: set[Row], executions: list[str]) -> set[Row]:
             "SELECT regexp_extract(raw_object_key, '/execution_id=([^/]+)/', 1),"
             f" {key_sql(table)},"
             " coalesce(to_unixtime(try(from_iso8601_timestamp(updated_at))), -1)"
-            f" FROM iceberg.bronze.bioguardia_ops__{table}"
+            f" FROM iceberg.bronze.{TABLES[table].source}__{table}"
         ):
             if execution in executions:
                 rank = (float(updated), execution)
@@ -164,7 +164,8 @@ def staged_rows() -> list[tuple[str, Row]]:
             "SELECT quarantine_object_key || '#' || cast(record_index AS varchar),"
             " dataset, business_key, field_name"
             " FROM iceberg.gold_staging.quarantine_findings"
-            f" WHERE source_id = 'bioguardia_ops' AND reason = '{REASON}'"
+            " WHERE source_id IN ('bioguardia_ops', 'bioguardia_finance')"
+            f" AND reason = '{REASON}'"
         )
     ]
 

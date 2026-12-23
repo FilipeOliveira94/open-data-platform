@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: citizen_reporters
 description: "Community members registered to report fires, logging, and hunting. Each drop holds the full table; a row absent from a drop left it."
@@ -52,6 +52,8 @@ fields:
     description: "IBGE code of the home municipality."
   - name: registered_at
     type: timestamp
+    minimum: "2015-01-01"
+    maximum: "export_date+1d"
     nullable: false
     classification: internal
     description: "Registration time."
@@ -67,19 +69,27 @@ fields:
     description: "Consent to use reports in research outputs."
   - name: consent_changed_at
     type: timestamp
+    minimum: "2015-01-01"
+    maximum: "export_date"
     nullable: true
     classification: internal
     description: "When consent was withdrawn."
   - name: anonymized_at
     type: timestamp
+    minimum: "2015-01-01"
+    maximum: "export_date"
     nullable: true
     classification: internal
     description: "When an erasure request took effect."
   - name: updated_at
     type: timestamp
+    minimum: "2015-01-01"
+    maximum: "export_date+1d"
     nullable: false
     classification: internal
     description: "Last change (system time)."
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid days (minimum, maximum, inclusive) on registered_at, consent_changed_at, anonymized_at, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

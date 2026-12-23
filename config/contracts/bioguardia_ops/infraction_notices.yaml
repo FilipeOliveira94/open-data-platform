@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 2
+contract_version: 3
 source_id: bioguardia_ops
 dataset: infraction_notices
 description: "Fines issued after an investigation. Individual offenders are identified by name and CPF; companies by name and CNPJ. Amounts are BRL. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -50,11 +50,15 @@ fields:
     description: "Incident type the fine applies to."
   - name: issued_on
     type: date
+    minimum: "export_date-365d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Issue date."
   - name: due_on
     type: date
+    minimum: "export_date-365d"
+    maximum: "export_date+365d"
     nullable: false
     classification: internal
     description: "Payment due date; reset after an appeal decision."
@@ -73,11 +77,15 @@ fields:
     description: "Closed set: issued, appealed, reduced, upheld, paid, overdue, cancelled."
   - name: status_changed_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "When the current status was set."
   - name: updated_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change (system time)."
@@ -86,3 +94,5 @@ changelog:
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
   - version: 2
     note: "Valid ranges (minimum, maximum, inclusive) on fine_amount_brl: a value outside is an out_of_range finding (ODP-188)."
+  - version: 3
+    note: "Valid days (minimum, maximum, inclusive) on issued_on, due_on, status_changed_at, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

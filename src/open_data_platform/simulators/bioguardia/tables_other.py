@@ -20,9 +20,13 @@ from open_data_platform.simulators.bioguardia.lifecycles import (
 from open_data_platform.simulators.bioguardia.spec import (
     AREA_HA,
     AT_LEAST_ONE,
+    NEAR,
+    PAST_YEAR,
     PERCENT,
+    RECENT,
     SPECIES_ID,
     ZONE_ID,
+    DayRange,
     Defect,
     Row,
     TableSpec,
@@ -118,6 +122,12 @@ LOTS = TableSpec(
         col("updated_at", "timestamp", "Last change (system time)."),
     ),
     rows=lots_rows,
+    day_ranges={
+        # The last survival check comes about a year after planting.
+        "planted_on": DayRange("export_date-730d"),
+        "last_check_on": RECENT,
+        "updated_at": RECENT,
+    },
     references={"species_id": SPECIES_ID, "zone_id": ZONE_ID},
     valid_ranges={
         "seedlings_count": AT_LEAST_ONE,
@@ -209,6 +219,11 @@ SOIL = TableSpec(
         col("updated_at", "timestamp", "Last change (system time)."),
     ),
     rows=soil_rows,
+    day_ranges={
+        "collected_on": PAST_YEAR,
+        "received_at": RECENT,
+        "updated_at": RECENT,
+    },
     references={"zone_id": ZONE_ID},
     payload_format="jsonl",
     time_column="received_at",
@@ -275,6 +290,7 @@ CANOPY = TableSpec(
         ),
     ),
     rows=canopy_rows,
+    day_ranges={"flown_on": PAST_YEAR},
     references={"zone_id": ZONE_ID},
     valid_ranges={"canopy_cover_pct": PERCENT},
     totals=("agb_mg_ha",),
@@ -331,6 +347,7 @@ COUNTERS = TableSpec(
         col("firmware_version", "string", "Firmware at the start of the day."),
     ),
     rows=counters_rows,
+    day_ranges={"utc_date": RECENT},
     totals=(
         "readings_generated",
         "health_generated",
@@ -372,6 +389,7 @@ ERASURES = TableSpec(
         col("status", "string", "Always received in this table."),
     ),
     rows=erasure_rows,
+    day_ranges={"requested_at": RECENT, "effective_on": NEAR},
 )
 
 
@@ -419,6 +437,7 @@ DELETED = TableSpec(
         col("deleted_at", "timestamp", "When it was deleted."),
     ),
     rows=deleted_rows,
+    day_ranges={"deleted_at": RECENT},
 )
 
 
@@ -492,6 +511,7 @@ PAYMENTS = TableSpec(
         col("is_refund", "boolean", "True when the agency returned the money."),
     ),
     rows=payments_rows,
+    day_ranges={"paid_on": PAST_YEAR, "posted_on": RECENT},
     totals=("amount_brl",),
     defect_rate=0.004,
     defects=(Defect("duplicate_exact"),),

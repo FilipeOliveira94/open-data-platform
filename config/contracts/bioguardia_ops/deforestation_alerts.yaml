@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 3
+contract_version: 4
 source_id: bioguardia_ops
 dataset: deforestation_alerts
 description: "Optical and radar deforestation alerts and their field validation. A confirmed alert opens an incident. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -25,6 +25,8 @@ fields:
     description: "Alert identifier: `DFA-`, date, and number."
   - name: detected_on
     type: date
+    minimum: "export_date-365d"
+    maximum: "export_date"
     nullable: false
     classification: public
     description: "Detection date."
@@ -88,6 +90,8 @@ fields:
     description: "Closed set: pending, confirmed, false_positive."
   - name: validated_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: true
     classification: internal
     description: "Field validation time."
@@ -98,6 +102,8 @@ fields:
     description: "Incident opened by a confirmed alert."
   - name: updated_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change (system time)."
@@ -108,3 +114,5 @@ changelog:
     note: "Valid ranges (minimum, maximum, inclusive) on lat, lon, area_ha, confidence: a value outside is an out_of_range finding (ODP-188)."
   - version: 3
     note: "References on zone_id (in zones): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
+  - version: 4
+    note: "Valid days (minimum, maximum, inclusive) on detected_on, validated_at, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."
