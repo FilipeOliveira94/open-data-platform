@@ -10,7 +10,7 @@ of each time and offset part; whether the calendar has the day (no
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from functools import lru_cache
 
@@ -57,6 +57,23 @@ SOURCE_STYLES: dict[str, TimestampStyle] = {
     "olist_synth_cdc": TimestampStyle.ISO,
 }
 
+# The fixed offset whose calendar day a timestamp counts on when its field has a
+# range (ODP-196). The loader rejects such a range for a source not listed here.
+# BioGuardia's equals ``ingestion.bioguardia.AGENCY_TZ`` (a unit test checks).
+SOURCE_DAY_ZONES: dict[str, timezone] = {
+    "bioguardia_finance": timezone(timedelta(hours=-3)),
+    "bioguardia_ops": timezone(timedelta(hours=-3)),
+}
+# Each offset as a value writes it (``-03:00``) and in minutes.
+_DAY_ZONES = {
+    source: (
+        datetime(2000, 1, 1, tzinfo=zone).isoformat()[-6:],
+        zone.utcoffset(None) // timedelta(minutes=1),
+    )
+    for source, zone in SOURCE_DAY_ZONES.items()
+}
+_MINUTES_PER_DAY = 24 * 60
+
 _DATE_RE = re.compile(DATE_PATTERN)
 _SOURCE_RES = {
     source: re.compile(TIMESTAMP_PATTERNS[style])
@@ -71,6 +88,34 @@ def parses(source_id: str, field_type: str, text: str) -> bool:
     """
     pattern = _DATE_RE if field_type == "date" else _SOURCE_RES[source_id]
     return pattern.match(text) is not None and _is_day(text[:10])
+
+
+def day_ordinal(source_id: str, field_type: str, text: str) -> int:
+    """The proleptic ordinal of the day a value counts on (``date.toordinal``).
+
+    ``text`` must be one ``parses`` accepts. A timestamp counts on its day in
+    the source's ``SOURCE_DAY_ZONES`` offset. An ordinal, unlike a ``date``,
+    also exists one day before year 1 and one day after year 9999.
+    """
+    day = _ordinal(text[:10])
+    if field_type == "date":
+        return day
+    own_offset, zone = _DAY_ZONES[source_id]
+    if text.endswith(own_offset):  # most values: about 20M a day at full scale
+        return day
+    offset = 0
+    if text[-1] != "Z":
+        offset = int(text[-5:-3]) * 60 + int(text[-2:])
+        if text[-6] == "-":
+            offset = -offset
+    # Offsets are whole minutes, so the seconds never change the day.
+    minutes = int(text[11:13]) * 60 + int(text[14:16]) - offset + zone
+    return day + minutes // _MINUTES_PER_DAY
+
+
+@lru_cache(maxsize=4096)
+def _ordinal(text: str) -> int:
+    return date.fromisoformat(text).toordinal()
 
 
 @lru_cache(maxsize=4096)

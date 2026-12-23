@@ -49,7 +49,11 @@ Unscheduled work, no milestone, by type.
 | [ODP-158](https://github.com/FilipeOliveira94/open-data-platform/issues/158) | Silver: flag timestamps and dates that do not parse | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
 | [ODP-162](https://github.com/FilipeOliveira94/open-data-platform/issues/162) | Contracts: state that lots, soil results and notices have no hard deletes | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-176](https://github.com/FilipeOliveira94/open-data-platform/issues/176) | Generator reserves updated_at never goes backwards | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
+| [ODP-190](https://github.com/FilipeOliveira94/open-data-platform/issues/190) | Carbon stock metrics use each zone's latest measured month | metrics-access | fix | - | Med/- | Sm/- | Planned |
 | [ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191) | Telemetry Silver accepts a clock 2 hours ahead during a gateway replay | bioguardia-ingest | fix | - | Med/- | Sm/- | Planned |
+| [ODP-193](https://github.com/FilipeOliveira94/open-data-platform/issues/193) | Live metric check times out on naive occupancy | metrics-access | fix | - | Lo/- | Sm/- | Planned |
+| [ODP-200](https://github.com/FilipeOliveira94/open-data-platform/issues/200) | Generator: one zone code per BioGuardia zone | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
+| [ODP-201](https://github.com/FilipeOliveira94/open-data-platform/issues/201) | Gold names a day as loaded before the metric marts have it | bioguardia-gold | fix | - | Hi/- | Sm/- | Planned |
 
 ### Planned Features
 
@@ -75,6 +79,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-175](https://github.com/FilipeOliveira94/open-data-platform/issues/175) | Gold device weeks use the as-of zone | bioguardia-gold | planned | - | Hi/- | Md/- | Planned |
 | [ODP-188](https://github.com/FilipeOliveira94/open-data-platform/issues/188) | Contracts: flag BioGuardia values outside their valid range | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
 | [ODP-189](https://github.com/FilipeOliveira94/open-data-platform/issues/189) | Silver: flag BioGuardia references to species or zones that do not exist | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
+| [ODP-196](https://github.com/FilipeOliveira94/open-data-platform/issues/196) | Contracts: flag BioGuardia dates outside a plausible range | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
 
 ### Optimizations
 

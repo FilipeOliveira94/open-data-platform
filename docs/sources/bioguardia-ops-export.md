@@ -44,7 +44,7 @@ Defects are on by default (`ODP_BIOGUARDIA_DEFECTS=default`; `off` disables them
 | File | `truncated_file`: one table file cut to 60 to 90% of its bytes | About one date in 30 (version 1 only) |
 | File | `missing_file`: one table listed in the manifest but not written | About one date in 45 (version 1 only) |
 | Drop | `export_version=2` re-delivery with corrections | About one date in 20 |
-| Record | Invalid values, malformed timestamps, nulls in required fields, exact and conflicting duplicate keys, orphan foreign keys | Per table, from 0.002% (big tables) to 0.4%; listed per row |
+| Record | Invalid values, malformed timestamps, nulls in required fields, exact and conflicting duplicate keys, orphan foreign keys (`species_id` in `acoustic_detections` and `planting_lots`, `zone_id` in `devices` and `incidents`, `reserve_id` in `zones`) | Per table, from 0.002% (big tables) to 0.4%; listed per row |
 | Record | Personal data planted in `incidents.notes` and `citizen_reports.description` | About 4% of rows; listed with the PII types |
 
 ## Command
@@ -168,11 +168,13 @@ Monitoring zones inside reserves, with the monthly fire-risk class. Change type:
 
 Grain: One monitoring zone as recorded at the end of the export date.
 
+Drops generated before ODP-200 keep only the last three digits of the zone's number, so a code repeats inside a reserve with more than 1,000 zones: at scale 1 and seed 7, 765 codes stand for two zones each. Gold built from such a drop still has the repeated codes, and landing the same files again does not change them. A later-dated drop from the current generator does. Zones 0 to 999 have the same code in both, so scale 0.1 did not change.
+
 | Column | Type | Nullable | Classification | Description |
 | --- | --- | --- | --- | --- |
 | `zone_id` | string | no | internal | Zone identifier, `ZON-` and six digits. |
 | `reserve_id` | string | no | internal | Reserve the zone belongs to. |
-| `zone_code` | string | no | public | Field code of the zone inside its reserve. |
+| `zone_code` | string | no | public | Field code of the zone, unique per zone: the reserve's four digits, a dash and the zone's number over all reserves, from 000, with at least three digits. |
 | `zone_type` | string | no | public | Closed set: core, buffer, restoration, riparian, sustainable_use. |
 | `centroid_lat` | decimal(9,6) | no | public | Zone centroid latitude. |
 | `centroid_lon` | decimal(9,6) | no | public | Zone centroid longitude. |

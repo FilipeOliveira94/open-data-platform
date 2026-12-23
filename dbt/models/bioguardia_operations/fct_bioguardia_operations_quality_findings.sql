@@ -141,7 +141,7 @@ unparsed as (
     'Row whose event time did not parse, left out of the operations period marts' as detail,
     cast(null as varchar) as silver_action
   from unparsed_rows as u
-  where {{ bioguardia_event_time_unreported('u', 'staged') }}
+  where {{ bioguardia_field_unreported('u', 'staged') }}
 )
 
 select * from contract_violations

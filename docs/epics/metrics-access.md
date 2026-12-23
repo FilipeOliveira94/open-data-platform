@@ -18,6 +18,8 @@ Tools outside the platform read governed Gold metrics and build metadata without
 
 - 2026-12-15 (Filipe, ODP-140 plan): the BioGuardia metrics are dbt semantic models and metrics in a `semantic.yml` next to each mart, including `mart_bioguardia_alert_response` (ODP-138); reconciliation marts have none. A measure exists only where the column adds up; the Shannon index is published as the mean of weekly per-zone-method values, and carbon stock as semi-additive (latest month per zone, summed across zones). `dbt-metricflow` is added to the runtime image so the live check compiles each metric with MetricFlow and compares it with a direct aggregate of the mart. Rules and checks: [`docs/architecture/semantic-layer.md`](../architecture/semantic-layer.md).
 
+- 2026-12-22 (Filipe, ODP-190): the carbon stock metrics take each zone's latest measured month in the period, not its latest month, and a measurement has no age limit, because whoever asks chooses the period. This replaces the carbon rule of 2026-12-15 above. The rule lives in the semantic layer; the mart still carries nothing from another month. Details: [Carbon stock at the latest measured month](../architecture/semantic-layer.md#carbon-stock-at-the-latest-measured-month).
+
 ## Reports
 
 None yet.

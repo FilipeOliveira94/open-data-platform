@@ -6,6 +6,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from open_data_platform.simulators.bioguardia.geography import BRAZIL_LAT, BRAZIL_LON
+
 if TYPE_CHECKING:
     from open_data_platform.simulators.bioguardia.context import DayContext
 
@@ -37,6 +39,59 @@ class Defect:
     value: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ValidRange:
+    """The inclusive bounds of a numeric column; ``None`` leaves a side open."""
+
+    minimum: float | None = None
+    maximum: float | None = None
+
+
+LATITUDE = ValidRange(*BRAZIL_LAT)
+LONGITUDE = ValidRange(*BRAZIL_LON)
+PERCENT = ValidRange(0, 100)
+SHARE = ValidRange(0, 1)
+NOT_NEGATIVE = ValidRange(0)
+AT_LEAST_ONE = ValidRange(1)
+# Above zero at the two decimals an area has.
+AREA_HA = ValidRange(0.01)
+
+
+@dataclass(frozen=True, slots=True)
+class DayRange:
+    """The inclusive bounds of a date or timestamp column, as the contract writes
+    them: a day, or a number of days from ``export_date``."""
+
+    minimum: str
+    maximum: str = "export_date"
+
+
+# Filipe confirmed every day range on 2026-12-22 (issue #196).
+# What happened on the export date or a few days before; the 30 days leave room
+# for a device that syncs late.
+RECENT = DayRange("export_date-30d")
+# As RECENT, but planned or due up to 30 days later.
+NEAR = DayRange("export_date-30d", "export_date+30d")
+# Before the row's latest change, within the year.
+PAST_YEAR = DayRange("export_date-365d")
+# The agency's records start with the generated world (``WORLD_START``).
+SINCE_RECORDS = DayRange("2015-01-01")
+# Older than the records; 1980 still flags the 1900 and 1970 default dates.
+SINCE_1980 = DayRange("1980-01-01")
+
+
+@dataclass(frozen=True, slots=True)
+class Reference:
+    """The table and key column that must hold a column's values."""
+
+    table: str
+    column: str
+
+
+SPECIES_ID = Reference("species", "species_id")
+ZONE_ID = Reference("zones", "zone_id")
+
+
 @dataclass(frozen=True)
 class TableSpec:
     name: str
@@ -54,6 +109,16 @@ class TableSpec:
     defects: tuple[Defect, ...] = ()
     present: Callable[[DayContext], bool] = field(default=lambda ctx: True)
     since_version: dict[str, str] = field(default_factory=dict)
+    # Column -> its valid values, checked at landing (ODP-188). Every planted
+    # ``invalid_value`` is outside its column's range.
+    valid_ranges: dict[str, ValidRange] = field(default_factory=dict)
+    # Column -> the table of the same drop that must hold its value, checked at
+    # landing (ODP-189). Every planted ``orphan_fk`` breaks one, except the one
+    # of ``zones.reserve_id``, which Gold reports.
+    references: dict[str, Reference] = field(default_factory=dict)
+    # Date or timestamp column -> its valid days, checked at landing (ODP-196).
+    # Every such column has one. No planted defect breaks one.
+    day_ranges: dict[str, DayRange] = field(default_factory=dict)
 
     @property
     def file_name(self) -> str:

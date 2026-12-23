@@ -58,6 +58,16 @@ def test_every_declared_bioguardia_model_has_a_sql_file() -> None:
     assert set(declared_models(MODELS)) <= set(bioguardia_models(MODELS))
 
 
+def test_a_repeated_zone_code_fails_the_gold_build() -> None:
+    # zone_code is the only zone dimension of the semantic layer (ODP-200). A
+    # plain name has no severity, filter or store_failures that weakens it.
+    path = MODELS / "bioguardia_shared" / "schema.yml"
+    models = yaml.safe_load(path.read_text(encoding="utf-8"))["models"]
+    zones = next(m for m in models if m["name"] == "dim_bioguardia_zones")
+    tests = {c["name"]: c["data_tests"] for c in zones["columns"]}
+    assert tests["zone_code"] == ["not_null", "unique"]
+
+
 # --- positive controls ----------------------------------------------------
 
 

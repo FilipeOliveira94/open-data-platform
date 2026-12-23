@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: staff
 description: "Agency staff with direct identifiers. Every value is synthetic; see the domain model for the safety rules. Each drop holds the full table; a row absent from a drop left it."
@@ -47,6 +47,8 @@ fields:
     description: "Mobile number with an unassigned area code."
   - name: birth_date
     type: date
+    minimum: "1920-01-01"
+    maximum: "export_date-5840d"
     nullable: false
     classification: pii
     description: "Generated birth date."
@@ -72,6 +74,8 @@ fields:
     description: "Reserve of the current or upcoming assignment."
   - name: assignment_effective_from
     type: date
+    minimum: "1980-01-01"
+    maximum: "export_date+30d"
     nullable: false
     classification: internal
     description: "Date the assignment takes effect; can be in the future when HR records it early."
@@ -82,11 +86,15 @@ fields:
     description: "Closed set: civil_servant, contractor, fellow."
   - name: hire_date
     type: date
+    minimum: "1980-01-01"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Hire date."
   - name: termination_date
     type: date
+    minimum: "export_date-365d"
+    maximum: "export_date"
     nullable: true
     classification: internal
     description: "Termination date; empty while employed."
@@ -97,9 +105,13 @@ fields:
     description: "Closed set: active, on_leave, terminated."
   - name: updated_at
     type: timestamp
+    minimum: "1980-01-01"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change entered by HR (system time)."
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid days (minimum, maximum, inclusive) on birth_date, assignment_effective_from, hire_date, termination_date, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

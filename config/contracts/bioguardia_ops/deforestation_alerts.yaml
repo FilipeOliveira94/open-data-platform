@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 4
 source_id: bioguardia_ops
 dataset: deforestation_alerts
 description: "Optical and radar deforestation alerts and their field validation. A confirmed alert opens an incident. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -25,6 +25,8 @@ fields:
     description: "Alert identifier: `DFA-`, date, and number."
   - name: detected_on
     type: date
+    minimum: "export_date-365d"
+    maximum: "export_date"
     nullable: false
     classification: public
     description: "Detection date."
@@ -37,6 +39,8 @@ fields:
     type: decimal
     precision: 9
     scale: 6
+    minimum: -33.8
+    maximum: 5.3
     nullable: false
     classification: public
     description: "Polygon centroid latitude."
@@ -44,6 +48,8 @@ fields:
     type: decimal
     precision: 9
     scale: 6
+    minimum: -74.0
+    maximum: -34.7
     nullable: false
     classification: public
     description: "Polygon centroid longitude."
@@ -51,6 +57,7 @@ fields:
     type: decimal
     precision: 8
     scale: 2
+    minimum: 0.01
     nullable: false
     classification: public
     description: "Cleared area in hectares."
@@ -61,6 +68,9 @@ fields:
     description: "Reserve, when inside one."
   - name: zone_id
     type: string
+    references:
+      dataset: zones
+      field: zone_id
     nullable: true
     classification: internal
     description: "Zone, when inside one."
@@ -68,6 +78,8 @@ fields:
     type: decimal
     precision: 4
     scale: 3
+    minimum: 0
+    maximum: 1
     nullable: false
     classification: public
     description: "Detection confidence."
@@ -78,6 +90,8 @@ fields:
     description: "Closed set: pending, confirmed, false_positive."
   - name: validated_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: true
     classification: internal
     description: "Field validation time."
@@ -88,9 +102,17 @@ fields:
     description: "Incident opened by a confirmed alert."
   - name: updated_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change (system time)."
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid ranges (minimum, maximum, inclusive) on lat, lon, area_ha, confidence: a value outside is an out_of_range finding (ODP-188)."
+  - version: 3
+    note: "References on zone_id (in zones): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
+  - version: 4
+    note: "Valid days (minimum, maximum, inclusive) on detected_on, validated_at, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

@@ -54,3 +54,26 @@ unit_tests:
     - {model_name: mart_bioguardia_zone_diversity, run_label: r1, source_id: bioguardia_ops, dataset: acoustic_detections, scope: day, event_day: "2026-10-01"}
     - {model_name: mart_bioguardia_zone_diversity, run_label: r1, source_id: bioguardia_ops, dataset: acoustic_detections, scope: day, event_day: "2026-10-02"}
     - {model_name: mart_bioguardia_zone_diversity, run_label: r2, source_id: bioguardia_ops, dataset: acoustic_detections, scope: table, event_day: null}
+
+- name: gold_bioguardia_export_days_shows_a_failed_drop_as_a_gap
+  description: >-
+    The ops drop of 2026-10-02 failed its manifest checks and landed nothing,
+    so it has no manifest row: the table lists that date with drop_landed
+    false, no version and zero rows, never a filled value. 2026-10-03 is in
+    force as version 2. Each source has its own range.
+  model: gold_bioguardia_export_days
+  given:
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {export_date: "2026-10-01", export_version: 1, table_count: 2, rows: 5}
+    - {export_date: "2026-10-01", export_version: 1, table_count: 2, rows: 7}
+    - {export_date: "2026-10-03", export_version: 2, table_count: 1, rows: 4}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {export_date: "2026-10-01", export_version: 1, table_count: 1, rows: 9}
+  expect:
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 2, tables_landed: 2, rows_landed: 12}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: false, export_version: null, tables_in_drop: null, tables_landed: 0, rows_landed: 0}
+    - {source_id: bioguardia_ops, export_date: "2026-10-03", drop_landed: true, export_version: 2, tables_in_drop: 1, tables_landed: 1, rows_landed: 4}
+    - {source_id: bioguardia_finance, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 9}

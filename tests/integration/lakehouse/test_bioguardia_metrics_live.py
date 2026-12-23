@@ -6,8 +6,9 @@ container), maps its catalog from ``iceberg`` to ``iceberg_readonly`` the way
 governed-metrics-mcp must (the semantic manifest names ``iceberg``), and
 compares its result with a hand-written aggregate of the mart. Both run as
 the read-only ``governed-metrics-mcp`` user over HTTPS (docs/architecture/
-trino-access.md), and the comparison runs inside Trino: only a count of
-differing rows and a total per check leave it, never a row.
+trino-access.md), and the comparison runs inside Trino: only counts, a total
+per check and one period's dates leave it, never a row. The carbon stock SQL
+also runs over planted zone-months, whose values do come back.
 
 Needs ``make trino-auth``, the lakehouse profile, BioGuardia Gold built, the
 runtime image with dbt-metricflow (``make runtime-build``) and the time
@@ -163,10 +164,23 @@ CHECKS = (
         "carbon_stock",
         "bioguardia_total_carbon_stock_mg",
         ("metric_time__month",),
-        f"select month_start, sum(total_carbon_stock_mg) from {CARBON} group by 1",
+        # A month with no measured zone has no group (ODP-190).
+        f"select month_start, sum(total_carbon_stock_mg) from {CARBON} "
+        "where total_carbon_stock_mg is not null group by 1",
         exact=False,
     ),
 )
+
+
+def _latest_measured_sum(column: str, where: str = "true") -> str:
+    """Sum over zones of ``column`` at each zone's latest non-NULL month."""
+    rows = f"from {CARBON} where {column} is not null and {where}"
+    return (
+        f"select sum(c.{column}) from {CARBON} as c join "
+        f"(select zone_id, max(month_start) as m {rows} group by 1) as l "
+        "on c.zone_id = l.zone_id and c.month_start = l.m"
+    )
+
 
 # A metric checked against another mart's own column, a roll-up past the mart
 # grain, and slices through the zone and species dimensions (a join fan-out
@@ -202,23 +216,13 @@ EXTRA_CHECKS = (
         "where a.method = 'camera_trap' group by 1",
     ),
     Check(
-        "carbon stock latest month per zone",
+        "carbon stock latest measured month per zone",
         "bioguardia_total_carbon_stock_mg",
         (),
-        f"select sum(c.total_carbon_stock_mg) from {CARBON} as c join "
-        f"(select zone_id, max(month_start) as m from {CARBON} group by 1) as l "
-        "on c.zone_id = l.zone_id and c.month_start = l.m",
+        _latest_measured_sum("total_carbon_stock_mg"),
         exact=False,
     ),
 )
-
-
-def _latest_month_sum(column: str) -> str:
-    return (
-        f"select sum(c.{column}) from {CARBON} as c join "
-        f"(select zone_id, max(month_start) as m from {CARBON} group by 1) as l "
-        "on c.zone_id = l.zone_id and c.month_start = l.m"
-    )
 
 
 def _survival(check_day: int) -> str:
@@ -363,17 +367,17 @@ COVERAGE_CHECKS = (
         exact=False,
     ),
     Check(
-        "agb carbon stock latest month per zone",
+        "agb carbon stock latest measured month per zone",
         "bioguardia_agb_carbon_stock_mg",
         (),
-        _latest_month_sum("agb_carbon_stock_mg"),
+        _latest_measured_sum("agb_carbon_stock_mg"),
         exact=False,
     ),
     Check(
-        "soil carbon stock latest month per zone",
+        "soil carbon stock latest measured month per zone",
         "bioguardia_soil_carbon_stock_mg",
         (),
-        _latest_month_sum("soil_carbon_stock_mg"),
+        _latest_measured_sum("soil_carbon_stock_mg"),
         exact=False,
     ),
     Check(
@@ -436,11 +440,20 @@ def _mf(*args: str) -> str:
     return done.stdout
 
 
-def compiled_sql(metric: str, group_by: tuple[str, ...]) -> str:
-    """MetricFlow's SQL for the metric, on the read-only catalog."""
+def compiled_sql(
+    metric: str,
+    group_by: tuple[str, ...],
+    period: tuple[str, str] | None = None,
+) -> str:
+    """MetricFlow's SQL for the metric, on the read-only catalog.
+
+    ``period`` is the first and last day (ISO) of the time range.
+    """
     args = ["query", "--explain", "--quiet", "--metrics", metric]
     if group_by:
         args += ["--group-by", ",".join(group_by)]
+    if period:
+        args += ["--start-time", period[0], "--end-time", period[1]]
     out = _mf(*args)
     start = re.search(r"^\s*(SELECT|WITH)\b", out, re.MULTILINE | re.IGNORECASE)
     assert start, f"no SQL in mf output for {metric}"
@@ -535,6 +548,133 @@ def test_metric_matches_a_direct_aggregate_of_the_mart(check: Check) -> None:
         )
         return
     assert rows > 0, f"{check.mart}: the reference has no value"
+
+
+# --- carbon stock at the latest measured month (ODP-190) -------------------
+
+CARBON_COLUMNS = {
+    "bioguardia_agb_carbon_stock_mg": "agb_carbon_stock_mg",
+    "bioguardia_soil_carbon_stock_mg": "soil_carbon_stock_mg",
+    "bioguardia_total_carbon_stock_mg": "total_carbon_stock_mg",
+}
+
+# Planted zone-months: zone, month, above-ground, soil, total, surveys.
+# z1's survey and z2's soil sample are missing in their latest months, z3 is
+# never measured, z4 is measured in its latest month.
+PLANTED_CARBON = """(values
+    ('z1', date '2026-08-01', 10.0, 1.0, 11.0, 1),
+    ('z1', date '2026-09-01', 20.0, 2.0, 22.0, 1),
+    ('z1', date '2026-10-01', null, 4.0, null, 0),
+    ('z2', date '2026-08-01', 100.0, 8.0, 108.0, 1),
+    ('z2', date '2026-09-01', 200.0, null, null, 1),
+    ('z2', date '2026-10-01', null, null, null, 0),
+    ('z3', date '2026-09-01', null, null, null, 1),
+    ('z4', date '2026-09-01', 500.0, 32.0, 532.0, 1),
+    ('z4', date '2026-10-01', 1000.0, 16.0, 1016.0, 1)
+  ) as planted (zone_id, month_start, agb_carbon_stock_mg, soil_carbon_stock_mg,
+                total_carbon_stock_mg, surveys)"""
+CARBON_RELATION = f'"{RO}"."bioguardia_restoration"."mart_bioguardia_carbon_stock"'
+
+
+def _planted(
+    metrics: str, group_by: str = "", period: tuple[str, str] | None = None
+) -> str:
+    """``group=value/value`` pairs of the metrics over the planted zone-months."""
+    sql = compiled_sql(metrics, (group_by,) if group_by else (), period)
+    assert CARBON_RELATION in sql
+    sql = sql.replace(CARBON_RELATION, f"(select * from {PLANTED_CARBON})")
+    assert "iceberg" not in sql
+    key = f'cast("{group_by}" as varchar)' if group_by else "'all'"
+    values = " || '/' || ".join(
+        f"coalesce(cast(cast(\"{m}\" as bigint) as varchar), 'null')"
+        for m in metrics.split(",")
+    )
+    return _mcp(
+        f"select array_join(array_agg(k || '=' || v order by k), ';') "
+        f"from (select {key} as k, {values} as v from ({sql}))"
+    )
+
+
+@pytest.mark.parametrize(
+    ("metric", "expected", "from_september"),
+    [
+        # z1 at September, z2 at September, z4 at October.
+        ("bioguardia_agb_carbon_stock_mg", 20 + 200 + 1000, 20 + 200 + 1000),
+        # z1 at October, z2 at August: out of a period that starts in September.
+        ("bioguardia_soil_carbon_stock_mg", 4 + 8 + 16, 4 + 16),
+        # z1 at September, z2 at August: not above-ground plus soil.
+        ("bioguardia_total_carbon_stock_mg", 22 + 108 + 1016, 22 + 1016),
+    ],
+)
+def test_carbon_stock_takes_the_latest_measured_month_of_planted_zones(
+    metric: str, expected: int, from_september: int
+) -> None:
+    assert _planted(metric) == f"all={expected}"
+    period = ("2026-09-01", "2026-10-31")
+    assert _planted(metric, period=period) == f"all={from_september}"
+
+
+@pytest.mark.parametrize(
+    ("metric", "august", "september", "october"),
+    [
+        ("bioguardia_agb_carbon_stock_mg", 110, 720, 1000),
+        ("bioguardia_soil_carbon_stock_mg", 9, 34, 20),
+        ("bioguardia_total_carbon_stock_mg", 119, 554, 1016),
+    ],
+)
+def test_carbon_stock_by_month_keeps_each_months_own_values(
+    metric: str, august: int, september: int, october: int
+) -> None:
+    pairs = [p.split("=") for p in _planted(metric, "metric_time__month").split(";")]
+    # The key may print as a date or a timestamp: keep its YYYY-MM.
+    assert [(k[:7], v) for k, v in pairs] == [
+        ("2026-08", str(august)),
+        ("2026-09", str(september)),
+        ("2026-10", str(october)),
+    ]
+
+
+def test_a_zone_without_a_measured_month_shows_beside_the_surveys_metric() -> None:
+    metric = "bioguardia_total_carbon_stock_mg"
+    assert _planted(metric, "zone") == "z1=22;z2=108;z4=1016"
+    beside = _planted(f"{metric},bioguardia_canopy_surveys", "zone")
+    assert beside == "z1=22/2;z2=108/2;z3=null/1;z4=1016/2"
+
+
+@pytest.mark.parametrize("metric", sorted(CARBON_COLUMNS))
+def test_carbon_stock_over_a_period_that_ends_in_an_unmeasured_month(
+    metric: str,
+) -> None:
+    column = CARBON_COLUMNS[metric]
+    # The latest month where a zone has a row without the value, with the value
+    # one month earlier.
+    case = _mcp(
+        "select coalesce((select cast(p.month_start as varchar) || '|' || "
+        "cast(last_day_of_month(c.month_start) as varchar) || '|' || "
+        "cast(count(*) as varchar) "
+        f"from {CARBON} as c join {CARBON} as p on p.zone_id = c.zone_id "
+        "and p.month_start = date_add('month', -1, c.month_start) "
+        f"where c.{column} is null and p.{column} is not null "
+        "group by c.month_start, p.month_start "
+        "order by c.month_start desc limit 1), '')"
+    )
+    if not case:
+        pytest.skip(f"no zone is unmeasured the month after a value of {column}")
+    start, end, zones = case.split("|")
+    where = f"month_start between date '{start}' and date '{end}'"
+    check = Check(
+        "carbon_stock",
+        metric,
+        (),
+        _latest_measured_sum(column, where),
+        exact=False,
+    )
+    differing, rows, total = _differences(check, compiled_sql(metric, (), (start, end)))
+    print(
+        f"\ncarbon_stock: {metric} {start} to {end}: {zones} zones unmeasured in "
+        f"the last month, reference total {total}, differing {differing}"
+    )
+    assert (differing, rows) == (0, 1)
 
 
 def test_one_metric_runs_end_to_end_through_mf() -> None:

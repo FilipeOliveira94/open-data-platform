@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 4
 source_id: bioguardia_ops
 dataset: acoustic_detections
 description: "Classifier detections. Species frequency follows a Zipf law per reserve; `human_voice` marks recordings with people talking. Each drop holds only the new records of the export date."
@@ -35,6 +35,8 @@ fields:
     description: "Acoustic recorder."
   - name: detected_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Start of the 3-second segment."
@@ -45,6 +47,9 @@ fields:
     description: "Closed set: species, rain, wind, stream, vehicle, human_voice, aircraft, chainsaw, gunshot."
   - name: species_id
     type: string
+    references:
+      dataset: species
+      field: species_id
     nullable: true
     classification: public
     description: "Species, when sound_class is species."
@@ -55,6 +60,7 @@ fields:
     description: "Segment offset inside the recording."
   - name: duration_s
     type: integer
+    minimum: 1
     nullable: false
     classification: internal
     description: "Segment length (3 s)."
@@ -62,6 +68,8 @@ fields:
     type: decimal
     precision: 4
     scale: 3
+    minimum: 0
+    maximum: 1
     nullable: false
     classification: internal
     description: "Classifier confidence, 0.100 to 0.990."
@@ -73,3 +81,9 @@ fields:
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid ranges (minimum, maximum, inclusive) on duration_s, confidence: a value outside is an out_of_range finding (ODP-188)."
+  - version: 3
+    note: "References on species_id (in species): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
+  - version: 4
+    note: "Valid days (minimum, maximum, inclusive) on detected_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

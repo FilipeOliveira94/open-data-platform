@@ -7,10 +7,14 @@ They do not validate source payloads and they do not store a lineage graph.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date, timedelta
+from decimal import Decimal
 
 FIELD_TYPES: frozenset[str] = frozenset(
     {"string", "integer", "number", "decimal", "boolean", "timestamp", "date", "json"}
 )
+NUMERIC_FIELD_TYPES: frozenset[str] = frozenset({"integer", "number", "decimal"})
+DAY_FIELD_TYPES: frozenset[str] = frozenset({"date", "timestamp"})
 # Iceberg, Spark, and Trino all cap DECIMAL precision at 38 digits.
 MAX_DECIMAL_PRECISION = 38
 CLASSIFICATIONS: frozenset[str] = frozenset({"public", "internal", "pii"})
@@ -49,6 +53,32 @@ class ContractError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class Reference:
+    """The table and key field that must hold a field's values.
+
+    The table belongs to the same source and is a full snapshot in every
+    export drop, so the ids come from the same drop (ODP-189).
+    """
+
+    dataset: str
+    field: str
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class ExportDay:
+    """A bound counted in days from the export date of the drop (ODP-196)."""
+
+    offset_days: int
+
+    def on(self, export_date: date) -> date:
+        return export_date + timedelta(days=self.offset_days)
+
+
+# A numeric field has decimal bounds; a date or timestamp field has days.
+Bound = Decimal | date | ExportDay
+
+
+@dataclass(frozen=True, slots=True)
 class ContractField:
     """One expected field on a record or JSON envelope.
 
@@ -56,6 +86,12 @@ class ContractField:
     ``precision`` digits, ``scale`` of them after the decimal point.
     ``since_schema_version`` is set on a record field that the source added in
     that schema version: files of an earlier version do not have it (ODP-146).
+    ``minimum`` and ``maximum`` are the inclusive bounds of a record field's
+    valid values, either alone or both: numbers on a numeric field (ODP-188),
+    whole days on a ``date`` or ``timestamp`` field (ODP-196). An ``ExportDay``
+    becomes a day in ``DataContract.for_export_date``.
+    ``references`` names the table that must hold a record field's value
+    (ODP-189).
     """
 
     name: str
@@ -66,6 +102,16 @@ class ContractField:
     precision: int | None = None
     scale: int | None = None
     since_schema_version: int | None = None
+    minimum: Bound | None = None
+    maximum: Bound | None = None
+    references: Reference | None = None
+
+    @property
+    def needs_export_date(self) -> bool:
+        """Whether a bound counts from an export date that is not applied yet."""
+        return isinstance(self.minimum, ExportDay) or isinstance(
+            self.maximum, ExportDay
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +165,13 @@ class DataContract:
         latest = max((f.since_schema_version or 1 for f in self.fields), default=1)
         return tuple(range(1, latest + 1))
 
+    @property
+    def referenced_datasets(self) -> tuple[str, ...]:
+        """The tables whose ids this contract's records are checked against."""
+        return tuple(
+            sorted({f.references.dataset for f in self.fields if f.references})
+        )
+
     def for_schema_version(self, version: int) -> DataContract:
         """This contract with only the fields a file of ``version`` has."""
         if version not in self.schema_versions:
@@ -135,3 +188,26 @@ class DataContract:
                 if f.since_schema_version is None or f.since_schema_version <= version
             ),
         )
+
+    def for_export_date(self, export_date: date) -> DataContract:
+        """This contract with every bound that counts from ``export_date`` as a day.
+
+        A fixed bound can cross a relative one on some export dates only, so
+        that is checked here and not when the contract loads.
+        """
+        fields: list[ContractField] = []
+        for field in self.fields:
+            if field.needs_export_date:
+                low, high = (
+                    bound.on(export_date) if isinstance(bound, ExportDay) else bound
+                    for bound in (field.minimum, field.maximum)
+                )
+                field = replace(field, minimum=low, maximum=high)
+                if low is not None and high is not None and low > high:
+                    msg = (
+                        f"{self.source_id}/{self.dataset}: {field.name}: minimum is "
+                        f"above maximum on export date {export_date.isoformat()}"
+                    )
+                    raise ContractError(msg)
+            fields.append(field)
+        return replace(self, fields=tuple(fields))

@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 3
 source_id: bioguardia_ops
 dataset: citizen_reports
 description: "Community reports. The description and the reporter's coordinates can identify a person. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
@@ -30,6 +30,8 @@ fields:
     description: "Reporter; empty for anonymous reports."
   - name: received_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "When the report arrived."
@@ -47,6 +49,8 @@ fields:
     type: decimal
     precision: 9
     scale: 6
+    minimum: -33.8
+    maximum: 5.3
     nullable: false
     classification: pii
     description: "Latitude the reporter gave."
@@ -54,6 +58,8 @@ fields:
     type: decimal
     precision: 9
     scale: 6
+    minimum: -74.0
+    maximum: -34.7
     nullable: false
     classification: pii
     description: "Longitude the reporter gave."
@@ -74,9 +80,15 @@ fields:
     description: "Closed set: received, triaged, linked, dismissed, spam."
   - name: updated_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Last change (system time)."
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid ranges (minimum, maximum, inclusive) on lat, lon: a value outside is an out_of_range finding (ODP-188)."
+  - version: 3
+    note: "Valid days (minimum, maximum, inclusive) on received_at, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

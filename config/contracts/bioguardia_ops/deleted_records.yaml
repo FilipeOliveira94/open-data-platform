@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 2
 source_id: bioguardia_ops
 dataset: deleted_records
 description: "Cancelled patrol plans, merged duplicate incidents, and spam reports. A deleted record does not appear in later drops. Each drop holds only the new records of the export date."
@@ -31,9 +31,13 @@ fields:
     description: "Primary key of the deleted record."
   - name: deleted_at
     type: timestamp
+    minimum: "export_date-30d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "When it was deleted."
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid days (minimum, maximum, inclusive) on deleted_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

@@ -30,7 +30,7 @@ business as (
     cast(null as varchar) as field,
     'No drop landed for this export date; Gold leaves the gap' as detail,
     cast(null as varchar) as silver_action
-  from {{ ref('mart_bioguardia_export_days') }}
+  from {{ ref('gold_bioguardia_export_days') }}
   where not drop_landed
 
   union all
