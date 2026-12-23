@@ -273,8 +273,9 @@ def test_model_refs_reads_code_and_depends_on_lines_only() -> None:
         "-- see ref('b')\n"
         "{# -- depends_on: {{ ref('c') }} #}\n"
         'select 1 from {{ ref("d") }}\n'
+        "{% set e = ref('e') %}{{ keys_differ('f', ref('g')) }}\n"
     )
-    assert model_refs(sql) == {"a", "d"}
+    assert model_refs(sql) == {"a", "d", "e", "g"}
 
 
 def test_reconciliation_marts_need_no_semantic_model() -> None:

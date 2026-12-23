@@ -79,7 +79,8 @@ _STRING = re.compile(r"'(?:[^']|'')*'")
 _IDENTIFIER = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
 _JINJA = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 _JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
-_JINJA_REF = re.compile(r"\{\{\s*ref\(\s*['\"]([A-Za-z0-9_]+)['\"]\s*\)\s*\}\}")
+_JINJA_BLOCK = re.compile(r"\{\{.*?\}\}|\{%.*?%\}", re.DOTALL)
+_JINJA_REF = re.compile(r"\bref\(\s*['\"]([A-Za-z0-9_]+)['\"]\s*\)")
 _JINJA_CALL = re.compile(
     r"^\s*(Dimension|TimeDimension|Entity)\(\s*'([A-Za-z0-9_]+)'"
     r"(?:\s*,\s*'[a-z]+'\s*)?\s*\)\s*$"
@@ -445,12 +446,13 @@ def _metric_problems(
 
 
 def model_refs(sql: str) -> set[str]:
-    """Models a dbt model depends on: every ``{{ ref('...') }}`` dbt renders.
+    """Models a dbt model depends on: every ``ref('...')`` in a Jinja block.
 
     dbt renders Jinja inside a ``--`` line (that is how ``-- depends_on:``
     works) but not inside a ``{# #}`` comment.
     """
-    return set(_JINJA_REF.findall(_JINJA_COMMENT.sub(" ", sql)))
+    blocks = _JINJA_BLOCK.findall(_JINJA_COMMENT.sub(" ", sql))
+    return {name for block in blocks for name in _JINJA_REF.findall(block)}
 
 
 def loaded_days_problems(layer: SemanticLayer, refs: Iterable[str]) -> list[str]:
