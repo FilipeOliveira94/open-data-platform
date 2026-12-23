@@ -76,6 +76,7 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 - The incremental read needs the last processed Bronze snapshot. When ODP-60 expires snapshots, it must keep each Bronze telemetry table's snapshot recorded by the last run (`lakehouse_state.telemetry_silver_runs`), or the next run must be a `--full-rebuild`.
 - A run recomputes every touched hour from all its Bronze rows: about 13 hours per hourly run when outage uploads arrive 12 h late, and every held hour from the first changed calibration onward after a devices drop with late calibrations.
 - A run caches its working rows on the container's disk, not in the driver heap. The largest run measured (15.3 million new rows, 29 hours) drew free disk space down by about 6 GB, shared with Bronze and the tables it wrote. After a longer stop, check free space first, or the run fails with nothing recorded and must be run again.
+- Each write keeps one file open per event hour in every task, so the heap a run needs grows with its hours. At the default 2 GB, 111 hours passed and 175 failed with `Java heap space` (2026-12-23, scale 0.1); `ODP_SPARK_DRIVER_MEMORY=4g` finished the same 175. A failed run is recorded as nothing, and the next one has the same hours to write.
 - No compaction or expiry of these tables (ODP-104, ODP-60).
 - The advisory lock does not wait: a second run or check while one holds it fails at once with a message naming the lock (a manual `make telemetry-silver` during a DAG run fails one of them; the DAG retries on the next Asset event).
 - With no recorded run and an open devices check, a run waits (exit 99, the DAG task shows skipped) until the check passes; it says so in its log line.
@@ -83,7 +84,7 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 - Dedup and the Silver-or-quarantine check work per hour, on the premise that copies of an event share `event_time` (the producer re-sends the same message).
 - A metric that is missing or does not parse is NULL; `value_count` below `reading_count` in the device-hour table counts them.
 - Health has no aggregates; alerts and gateway have no Silver table (ODP-102 and R2 read Bronze).
-- Past days are loaded a week at a time, each with one run ([telemetry backfill](telemetry-backfill.md)); the clock window compares with their scheduled send time.
+- Past days are loaded four days at a time, each piece with one run ([telemetry backfill](telemetry-backfill.md)); the clock window compares with their scheduled send time.
 
 ## Operations
 

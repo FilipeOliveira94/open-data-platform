@@ -52,6 +52,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-190](https://github.com/FilipeOliveira94/open-data-platform/issues/190) | Carbon stock metrics use each zone's latest measured month | metrics-access | fix | - | Med/- | Sm/- | Planned |
 | [ODP-193](https://github.com/FilipeOliveira94/open-data-platform/issues/193) | Live metric check times out on naive occupancy | metrics-access | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-200](https://github.com/FilipeOliveira94/open-data-platform/issues/200) | Generator: one zone code per BioGuardia zone | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
+| [ODP-207](https://github.com/FilipeOliveira94/open-data-platform/issues/207) | Telemetry Silver runs out of memory when a run covers many hours | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
 
 ### Planned Features
 

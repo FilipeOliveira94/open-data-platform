@@ -11,7 +11,7 @@ make telemetry-backfill FROM=2026-11-08 TO=2026-11-14 LABEL=week-2
 
 `ODP_BIOGUARDIA_SEED`, `ODP_BIOGUARDIA_SCALE`, `ODP_TELEMETRY_RATE_SCALE` and `ODP_TELEMETRY_BUFFER_HOURS` come from the shell or `.env`. The target starts PostgreSQL, MinIO and Trino and creates the Iceberg catalog. A loader that has them running calls `scripts/telemetry_backfill.sh FROM TO [LABEL]`.
 
-The range is worked in pieces of 7 days. For each piece:
+The range is worked in pieces of 4 days (`ODP_BACKFILL_PIECE_DAYS`, 1 to 7). For each piece:
 
 | Stage | What it does |
 | --- | --- |
@@ -51,7 +51,7 @@ Kafka deletes by message timestamp, so with 72 hours it would delete these messa
 | `ODP_KAFKA_RETENTION_HOURS` | Age of `FROM` plus 30 days | The messages outlive the drain |
 | `ODP_KAFKA_SEGMENT_HOURS` | 168 (default 1) | One hour of message time per segment would make thousands of files |
 
-The next `docker compose` call that starts `kafka-init` applies the usual values again, and Kafka deletes the past messages. After a finished call they are in Bronze. After a failed one they may not be: with another `docker compose` or `make` call in between, the drain or its check then fails on the missing offsets, and the range needs fresh volumes. Kafka also deletes above 4 GiB per partition (1 GiB for alerts); a 7-day piece at scale 0.1 is about 0.14 GB in its largest partition. At scale 1 this has not been measured.
+The next `docker compose` call that starts `kafka-init` applies the usual values again, and Kafka deletes the past messages. After a finished call they are in Bronze. After a failed one they may not be: with another `docker compose` or `make` call in between, the drain or its check then fails on the missing offsets, and the range needs fresh volumes. Kafka also deletes above 4 GiB per partition (1 GiB for alerts); a 7-day piece at scale 0.1 is about 0.12 GB in its largest partition. At scale 1 this has not been measured.
 
 ## Difference from live data
 
@@ -60,7 +60,7 @@ The next `docker compose` call that starts `kafka-init` applies the usual values
 | `gateway_time`, `kafka_ts` | The wall clock when sent | The scheduled send time, up to months before `_ingested_at` |
 | Producer stops | Gateway records, events skipped, copies re-sent after a crash | None: no gateway record, `_copies` holds only the planted retransmissions |
 | Lag | A few seconds, more while catching up | None |
-| Bronze and Silver runs | Every 2 minutes and every hour | One drain and one Silver run per 7 days |
+| Bronze and Silver runs | Every 2 minutes and every hour | One drain and one Silver run per piece of 4 days |
 
 A live producer started later resumes from the end of the backfill. It replays the last hours the device buffer allows and records the stop on the gateway topic, like after any other stop. It does not read the backfill's state, so give it the same seed, scale, rate and buffer: `make telemetry-bronze-up` takes them from `.env.example` and `.env`, over the shell's.
 
@@ -74,7 +74,7 @@ A live producer started later resumes from the end of the backfill. It replays t
 | --- | --- |
 | Change type | Append-only events keyed by `event_id`, as live |
 | Window and missed windows | Whole finished UTC days by scheduled delivery. A missed range is refused at the next call, not skipped |
-| Re-run and backfill | Same range: 0 messages, 0 Bronze rows, Silver exits 99. Silver is rebuilt from Bronze. Kafka no longer holds the days, so losing Bronze means a backfill on fresh volumes |
+| Re-run and backfill | Same range: 0 messages, 0 Bronze rows, Silver finds its label recorded (or exits 99 under another label). Silver is rebuilt from Bronze. Kafka no longer holds the days, so losing Bronze means a backfill on fresh volumes |
 | Deletes | None in the stream |
 | What a run reads | Generation and Bronze: the range. Silver: the new rows, plus the hours a devices change restates |
 | Reader view | The atomic commits of Bronze and Silver, unchanged |
@@ -87,16 +87,38 @@ A live producer started later resumes from the end of the backfill. It replays t
 
 `scripts/odp_199_backfill_check.sh drops load compare r2 again live`, on fresh volumes: 29 October to 1 November in two pieces, seed 7, scale 0.1. It kills the producer inside a day and a Silver run after a commit, and compares Bronze and Silver with the simulator per device and day.
 
-Not run yet: it needs R2 (ODP-142) on `main` and the Docker stack. Measured without the stack (seed 7, scale 0.1):
+First run on 2026-12-23, without the `r2` step, which needs ODP-142 on `main` (own Compose project on fresh volumes, 16 cores, 30 GB of memory, other containers running):
 
-| Measure | Result |
+| Step | Result |
 | --- | --- |
-| Messages per day | 2.44 to 2.46 million |
-| Generation | 58 to 64 s per day in one process, 692 MB of memory |
-| 29 October to 1 November against `device_daily_counters` | 9,836 device-days before the last day, 0 differing |
+| Producer killed on 30 October | 583,768 messages of the day were in Kafka; the next call sent the other 1,890,051 |
+| Silver killed after its readings commit | No run recorded; the next call sent nothing and finished it |
+| Against the simulator | 20,459 groups of device, day, stream and reason: 0 differing. 9,797,675 events and 9,676 extra copies, all planted |
+| Against `device_daily_counters` | 9,836 device-days before the last day: 0 differing |
+| Planted skews | 135 events `clock_ahead` and 135 `clock_behind`; the 2 planted devices and no other |
+| ODP-99 reference | 0 differing rows on the six Silver tables |
+| Same range again | 0 messages; Bronze and Silver with the same rows and checksums; 316 s |
+| 2 to 8 November, one piece of 7 days | Silver failed out of memory at 2 GB; the same call with 4 GB finished it (446 s, 4.9 GB container peak) |
+| 9 to 12 November, one piece of 4 days | Passed at 2 GB: 111 hours, 280 s of Silver, 3.4 GB container peak |
+| All 15 days against the simulator and the counters | 76,650 groups and 45,949 device-days: 0 differing |
+| Live producer started after it | One gateway record of the stop; Bronze drained across the switch, 0 problems. Kafka had deleted the past days by then |
+
+Measured per backfilled day (seed 7, scale 0.1):
+
+| Measure | Result | 66 days (estimate) |
+| --- | --- | --- |
+| Messages | 2.44 to 2.47 million | 161 million |
+| Publish | 96 to 123 s | 1.9 h |
+| Whole script, pieces of 4 days | 4.2 min | 4.6 h |
+| Bronze | 118 MB | 8 GB |
+| Silver | 84 MB | 6 GB |
+| Kafka, until its retention is reset | 113 MB | 7.5 GB |
+
+During the 4-day and 7-day runs, free disk fell by up to 8 GB below its value at the start, and part of it came back at the end.
 
 ## Limits
 
 - One producer process; the days of a range are sent in order.
+- Silver at the default 2 GB Spark heap handles 4 days and runs out of memory at 7 ([its limits](telemetry-silver.md#limits)). When the silver stage fails that way, smaller pieces do not help, because the retry reads everything since the last recorded run: make the same call with `ODP_SPARK_DRIVER_MEMORY=4g`.
 - Nothing can be sent before the first day already sent, or to topics that hold live messages. Use fresh volumes for that.
 - The state volume, the Kafka volume, the stream checkpoints and the lakehouse go together. With the state or the Kafka volume alone removed, the command refuses the topics; with both removed and Bronze still filled, the script refuses empty topics. `telemetry backfill` alone does not look at Bronze, so on volumes used before run the script.

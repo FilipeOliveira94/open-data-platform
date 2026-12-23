@@ -9,7 +9,8 @@
 # Seed, scale, rate and buffer are the ODP_BIOGUARDIA_* and ODP_TELEMETRY_*
 # settings of the shell or .env; this script reads no env file itself.
 #
-# Works in pieces of ODP_BACKFILL_PIECE_DAYS (default and most: 7). For each:
+# Works in pieces of ODP_BACKFILL_PIECE_DAYS (default 4, at most 7; more than 4
+# needs ODP_SPARK_DRIVER_MEMORY=4g). For each:
 #   publish  the days to Kafka, once each
 #   drain    Kafka to Bronze (telemetry_bronze drain)
 #   check    every partition of Bronze, from offset 0 to the broker's end
@@ -27,7 +28,7 @@ usage="usage: $0 FROM TO [LABEL]  (UTC days, YYYY-MM-DD)"
 FROM="${1:?${usage}}"
 TO="${2:?${usage}}"
 LABEL="${3:-telemetry-backfill}"
-PIECE="${ODP_BACKFILL_PIECE_DAYS:-7}"
+PIECE="${ODP_BACKFILL_PIECE_DAYS:-4}"
 COMPOSE=(docker compose --profile streaming --profile lakehouse --profile telemetry)
 
 log() { echo "[$(date -u +%H:%M:%SZ)] telemetry-backfill: $*"; }
