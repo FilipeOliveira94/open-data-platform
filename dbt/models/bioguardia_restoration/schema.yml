@@ -121,7 +121,7 @@ models:
   - name: survey_drop_landed
     description: >-
       Whether the ops drop of the next month's first day, which delivers the
-      month's surveys, landed (mart_bioguardia_export_days). False with no
+      month's surveys, landed (gold_bioguardia_export_days). False with no
       surveys means a gap, not an absence of flights. The latest month reads
       false until that drop arrives, as export days end at the last landed
       date.
