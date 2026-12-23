@@ -66,7 +66,7 @@ A live producer started later resumes from the end of the backfill. It replays t
 
 ## R2
 
-[R2](telemetry-silver.md#what-r2-odp-142-and-odp-102-read) compares day D when the stream started before D and has reached 15:00 UTC of D+1. To have days A to B compared, backfill A-1 to B+1. The BioGuardia history (ODP-187, 1 November to 3 January) takes telemetry from 31 October to 4 January; its last step can run only after 4 January ends in UTC, 21:00 in Brasília (Filipe, 2026-12-23).
+[R2](telemetry-silver.md#what-r2-odp-142-and-odp-102-read) compares day D when the stream started before D and has reached 15:00 UTC of D+1. To have days A to B compared, backfill A-1 to B+1. The BioGuardia history (ODP-187) starts on 1 November 2026 and ends on the last Sunday released when it loads, so its telemetry runs from 31 October to the Monday after that Sunday. The last step can run only after that Monday ends in UTC, 21:00 in Brasília (Filipe, 2026-12-23).
 
 ## Pipeline design checklist
 
