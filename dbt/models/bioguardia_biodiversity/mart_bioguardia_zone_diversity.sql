@@ -9,7 +9,7 @@
 -- species' share of the zone-week's detections of that method. Methods are
 -- never mixed: acoustic segments and camera images are different units.
 -- days_landed counts the ops drops landed in the week; a week with a failed
--- drop shows fewer (mart_bioguardia_export_days has the dates).
+-- drop shows fewer (gold_bioguardia_export_days has the dates).
 with activity as (
   select zone_id, week_start, method, species_id, detection_count
   from {{ ref('mart_bioguardia_species_activity') }}
@@ -37,7 +37,7 @@ shares as (
 
 landed as (
   select {{ bioguardia_week('export_date') }} as week_start, count(*) as days_landed
-  from {{ ref('mart_bioguardia_export_days') }}
+  from {{ ref('gold_bioguardia_export_days') }}
   where source_id = 'bioguardia_ops' and drop_landed
   group by 1
 )

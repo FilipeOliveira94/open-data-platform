@@ -21,11 +21,15 @@ from open_data_platform.lakehouse.gold_boundary import (
     load_boundary,
 )
 from open_data_platform.lakehouse.semantic_layer import (
+    LOADED_DAYS,
+    LOADED_DAYS_CALENDAR,
     filter_references,
     identifiers,
     layer_problems,
     load_layer,
+    loaded_days_problems,
     metric_marts,
+    model_refs,
     parse_documents,
     semantic_files,
 )
@@ -212,6 +216,66 @@ def test_carbon_stock_metrics_state_the_measured_month_rule(name: str) -> None:
         assert phrase in metric.grain, phrase
     assert "no measured month in the period adds nothing" in metric.description
     assert "need not add up to the total" in metric.grain
+
+
+# --- the record of loaded days (ODP-201) -----------------------------------
+
+
+def _refs(name: str) -> set[str]:
+    [path] = MODELS.rglob(f"{name}.sql")
+    return model_refs(path.read_text(encoding="utf-8"))
+
+
+def test_the_loaded_days_record_waits_for_every_model_behind_a_metric() -> None:
+    assert loaded_days_problems(load_layer(MODELS), _refs(LOADED_DAYS)) == []
+
+
+def test_the_as_of_metric_reads_the_loaded_days_record() -> None:
+    layer = load_layer(MODELS)
+    [measure] = layer.metrics["bioguardia_export_days_landed"].measures
+    [model] = [m for m in layer.semantic_models.values() if measure in m.measures]
+    assert model.model == LOADED_DAYS
+
+
+def test_no_model_reads_the_loaded_days_record() -> None:
+    # A build writes it last: a model that needs the days reads the calendar.
+    readers = {
+        path.stem
+        for path in MODELS.rglob("*.sql")
+        if LOADED_DAYS in model_refs(path.read_text(encoding="utf-8"))
+    }
+    assert readers == set()
+
+
+def test_a_model_behind_a_metric_that_the_record_does_not_wait_for_is_caught() -> None:
+    layer = _layer(_semantic())
+    assert loaded_days_problems(layer, {LOADED_DAYS_CALENDAR}) == [
+        "mart_x: behind a metric, but mart_bioguardia_export_days does not wait for it"
+    ]
+
+
+def test_a_record_that_waits_for_a_model_behind_no_metric_is_caught() -> None:
+    refs = {LOADED_DAYS_CALENDAR, "mart_x", "fct_y"}
+    assert loaded_days_problems(_layer(_semantic()), refs) == [
+        "fct_y: mart_bioguardia_export_days waits for it, but no metric reads it"
+    ]
+
+
+def test_a_record_that_does_not_read_the_calendar_is_caught() -> None:
+    assert loaded_days_problems(_layer(_semantic()), {"mart_x"}) == [
+        "mart_bioguardia_export_days does not read gold_bioguardia_export_days"
+    ]
+
+
+def test_model_refs_reads_code_and_depends_on_lines_only() -> None:
+    sql = (
+        "-- depends_on: {{ ref('a') }}\n"
+        "-- see ref('b')\n"
+        "{# -- depends_on: {{ ref('c') }} #}\n"
+        'select 1 from {{ ref("d") }}\n'
+        "{% set e = ref('e') %}{{ keys_differ('f', ref('g')) }}\n"
+    )
+    assert model_refs(sql) == {"a", "d", "e", "g"}
 
 
 def test_reconciliation_marts_need_no_semantic_model() -> None:

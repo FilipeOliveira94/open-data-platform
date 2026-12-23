@@ -56,6 +56,12 @@ Left out because they do not add up: `cameras_active`, `device_count`, `active_d
 - Grouped by month, each month returns its own values. A month where no zone was measured has no row.
 - A zone with no measured month in the period adds nothing. To find it, group by `zone` and add `bioguardia_canopy_surveys` or `bioguardia_soil_samples` to the query: such a zone has its count beside a NULL stock. Grouped by zone alone, it has no row. A zone with no survey and no sample in the period is in neither result, because the mart has no row for it.
 
+## The as-of day
+
+To know which day the metrics are loaded to, read `bioguardia_shared.mart_bioguardia_export_days` or the metric `bioguardia_export_days_landed`, grouped by `metric_time__day` and `export_day__source_id`. The as-of day of a source is its last date with `drop_landed` true (the metric is 1), and a date before it with `drop_landed` false (the metric is 0) is a gap: that drop failed, and Gold does not fill it.
+
+A Gold build writes this table last, after every model with a semantic model, so it never names a day a metric does not have yet, during a build or after one that failed ([record of loaded days](gold-layer.md#record-of-loaded-days-odp-201)). It says that the marts were built with that day's drop, not that every source of the day is complete.
+
 ## Time spines
 
 `bioguardia_time_spine_day` (2015-01-01 to 2035-12-31) and `bioguardia_time_spine_hour` (the same range, hourly, for the patrol hour grain) live in `bioguardia_shared`, so the read-only user can read them. They have no Silver parent: tag `gold_static`, built on a full rebuild, while `gold_shared` is empty, or by name. The range starts at the simulator's `WORLD_START`; the live check fails when a mart date falls outside it.
@@ -78,4 +84,4 @@ Left out because they do not add up: `cameras_active`, `device_count`, `active_d
 
 ## Adding a metric
 
-Add it to the mart's `semantic.yml` with a description and `config.meta.grain`, add its name to `EXPECTED_METRICS`, and add a live check when it aggregates differently from the metrics already checked. A new `mart_bioguardia_*` outside `bioguardia_reconciliation` fails the unit test until it has a semantic model.
+Add it to the mart's `semantic.yml` with a description and `config.meta.grain`, add its name to `EXPECTED_METRICS`, and add a live check when it aggregates differently from the metrics already checked. A new `mart_bioguardia_*` outside `bioguardia_reconciliation` fails the unit test until it has a semantic model, and a model with a semantic model fails it until `mart_bioguardia_export_days.sql` has its `-- depends_on` line ([record of loaded days](gold-layer.md#record-of-loaded-days-odp-201)).

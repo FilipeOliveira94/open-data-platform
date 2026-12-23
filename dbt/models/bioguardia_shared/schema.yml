@@ -59,9 +59,12 @@ models:
     - unique
 - name: mart_bioguardia_export_days
   description: >-
-    One export date per source, every date from the first to the last landed
-    drop. A date whose drop failed its manifest checks has drop_landed false
-    and no version; Gold never fills it.
+    The record of loaded days (ODP-201). One export date per source, every date
+    from the first to the last landed drop. A date is here only after a build
+    in which every model behind a BioGuardia metric succeeded with it, so the
+    last landed date is the as-of day of the metrics. A date whose drop failed
+    its manifest checks has drop_landed false and no version; Gold never fills
+    it.
   data_tests:
   - column_types:
       arguments:
