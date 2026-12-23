@@ -30,6 +30,7 @@ invalid_numbers = compare.planted_rows
 
 compare.SAVED = "iceberg.odp196_check"
 compare.TABLES = {t.name: t for t in all_tables()}
+compare.REPLACED_IN_BRONZE = True  # its invalid numbers, flagged since ODP-188
 # In no findings model (Filipe, 2026-12-22): flagged in Silver and staged only.
 compare.NOT_IN_GOLD = compare.NOT_IN_GOLD | {
     "citizen_reporters",

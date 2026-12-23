@@ -45,6 +45,9 @@ LANDED = (
     (date(2026, 12, 4), 1),
 )
 IN_FORCE = LANDED[1:]
+# Whether the replaced version landed with the rule already in force, so that
+# Bronze and staging hold its findings from the first round on.
+REPLACED_IN_BRONZE = False
 AREAS = ("biodiversity", "operations", "restoration", "shared")
 # In no findings model (Filipe, 2026-12-22): flagged in Silver and staged only.
 NOT_IN_GOLD = {"acoustic_recordings", "citizen_reports", "fire_hotspots"}
@@ -233,11 +236,13 @@ def main(phase: str) -> int:
         check(f"{REASON} in staging: {staged.total()}", not staged)
         return failures
 
+    every = {(e, *row) for e, rows in planted.items() for row in rows}
+    in_bronze = every if REPLACED_IN_BRONZE else landed
     bronze = layer_rows("bronze")
-    check(f"Bronze rows: {len(bronze)}", set(bronze) == {row[:3] for row in landed})
-    expected = set(landed)
-    if phase == "superseded":
-        expected = {(e, *row) for e, rows in planted.items() for row in rows}
+    check(f"Bronze rows: {len(bronze)}", set(bronze) == {row[:3] for row in in_bronze})
+    expected = set(in_bronze)
+    if phase == "superseded" or REPLACED_IN_BRONZE:
+        expected = every
         check("a replaced version has planted rows", len(expected) > len(landed))
     check(
         f"staged findings: {staged.total()} on {len(staged)} rows",
