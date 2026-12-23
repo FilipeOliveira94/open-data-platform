@@ -2,7 +2,7 @@
 # ODP-201 live evidence: mart_bioguardia_export_days, the record of loaded
 # days, never names a day before every model behind a BioGuardia metric has it.
 #
-#   scripts/odp_201_loaded_days_check.sh seed|upgrade|land|refresh|fail|good|final
+#   scripts/odp_201_loaded_days_check.sh seed|upgrade|land|refresh|fail|fail-test|good|final
 #
 # On this checkout's stack, fresh volumes, seed 7, scale 0.1. Run them in order.
 #
@@ -14,10 +14,11 @@
 #           Silver table pending) then passes.
 # land      Lands 10-04 and 10-06; 10-05 loses a file and is rejected.
 # refresh   Bronze to stage-quarantine: the days are in Silver, Gold is pending.
-# fail      One Gold build per model behind a metric with that model failing,
-#           and one with a failing test on a mart. The record must not change.
+# fail      One Gold build per model behind a metric with that model failing.
+#           The record must not change.
+# fail-test The same with every model built and a failing test on a mart.
 # good      The good build, with the record polled while it runs.
-# final     Nothing new, the read-only user's access, the dbt reconciliation
+# final     The good build's commit order, nothing new, the read-only user's access, the dbt reconciliation
 #           and unit tests, and the ODP-140 metric check.
 #
 # The record is read as governed-metrics-mcp through iceberg_readonly. Output
@@ -191,16 +192,20 @@ fail() {
     still_old "${model}" "${before}"
   done
   check "fail: every model behind a metric was tried (${n})" test "${n}" -ge 12
+}
+fail_test() {
+  local before
+  before="$(snapshot)"
   rm -rf "${OUT}/broken"; cp -r dbt "${OUT}/broken"
   echo "select 1 as drill from (select count(*) as n from {{ ref('mart_bioguardia_planting_survival') }}) as t" \
     > "${OUT}/broken/tests/odp_201_drill.sql"
   build_with fail-test "${OUT}/broken"
-  check "failing test on planting survival: the test failed" grep -q "Failure in test odp_201_drill" "${OUT}/fail-test-dbt-build.out"
+  check "failing test on planting survival: the test failed" grep -q "FAIL 1 odp_201_drill" "${OUT}/fail-test-dbt-build.out"
   still_old "failing test on planting survival" "${before}"
 }
 
 good() {
-  local pid sql="" model schema last
+  local pid
   rm -f "${OUT}/poll.stop"
   readonly_user "${RECORD_SQL}" "${OUT}/poll.stop" > "${OUT}/poll.out" 2>&1 &
   pid=$!
@@ -209,15 +214,18 @@ good() {
   log "    the record as polled (UTC): $(tr '\n' ';' < "${OUT}/poll.out")"
   check "good: a reader saw the old days, then the new ones, nothing between" \
     test "$(sed 's/^[^ ]* //' "${OUT}/poll.out")" = "${OLD_DAYS}"$'\n'"${NEW_DAYS}"
+  check "good: no mark left" test "$(marks)" = 0
+}
+commit_order() {
+  local sql="" model schema last
   for model in $(metric_models); do
     schema="$(basename "$(dirname "$(find dbt/models -name "${model}.sql")")")"
     sql+="${sql:+ UNION ALL }SELECT max(committed_at) AS c FROM iceberg.${schema}.\"${model}\$snapshots\""
   done
-  last="$(q "SELECT format_datetime(max(c), 'HH:mm:ss.SSS') || ' ' || format_datetime(r.c, 'HH:mm:ss.SSS') || ' ' || cast(max(m.c) < r.c AS varchar) || ' ' || cast(count(*) AS varchar) FROM (${sql}) AS m CROSS JOIN (SELECT max(committed_at) AS c FROM iceberg.bioguardia_shared.\"${RECORD}\$snapshots\") AS r GROUP BY r.c" | sed 's/  */ /g')"
+  last="$(q "SELECT format_datetime(max(m.c),'HH:mm:ss.SSS') || ' ' || format_datetime(r.c, 'HH:mm:ss.SSS') || ' ' || cast(max(m.c) < r.c AS varchar) || ' ' || cast(count(*) AS varchar) FROM (${sql}) AS m CROSS JOIN (SELECT max(committed_at) AS c FROM iceberg.bioguardia_shared.\"${RECORD}\$snapshots\") AS r GROUP BY r.c" | sed 's/  */ /g')"
   log "    last commit of a metric model, of the record, in order, models: ${last}"
-  check "good: the record was committed after every model behind a metric" \
+  check "final: the good build committed the record after every model behind a metric" \
     test "${last##* }" = "$(metric_models | wc -l)" -a "$(cut -d' ' -f3 <<< "${last}")" = true
-  check "good: no mark left" test "$(marks)" = 0
 }
 
 BG_DOMAINS=(bioguardia_shared bioguardia_biodiversity bioguardia_operations bioguardia_restoration bioguardia_reconciliation gold_audit)
@@ -228,6 +236,7 @@ dbt_tests() {  # dbt_tests <name> <selectors...>
 }
 final() {
   local before refused
+  commit_order
   before="$(snapshot)"
   step final dbt-build
   check "final: a build with nothing new is skipped, the record untouched" \
@@ -247,7 +256,8 @@ case "${SCENARIO}" in
   seed|upgrade|fail|good|final) "${SCENARIO}" || FAILURES=$((FAILURES + 1)) ;;
   land) land_days ;;
   refresh) pre_gold days ;;
-  *) echo "usage: $0 seed|upgrade|land|refresh|fail|good|final" >&2; exit 2 ;;
+  fail-test) fail_test ;;
+  *) echo "usage: $0 seed|upgrade|land|refresh|fail|fail-test|good|final" >&2; exit 2 ;;
 esac
 log "${SCENARIO}: ${FAILURES} failed"
 exit $(( FAILURES > 0 ))
