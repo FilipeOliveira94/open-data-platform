@@ -704,7 +704,7 @@ class Scratch:
         spark_dir = f"{self.work}/spark"
         entry = base64.b64encode(JOB_WITH_PLANS.encode()).decode()
         done = _compose(
-            f"mkdir -p {spark_dir} && cp /opt/odp/spark/* {spark_dir}/"
+            f"mkdir -p {spark_dir} && cp /opt/odp/spark/*.* {spark_dir}/"
             f" && echo {entry} | base64 -d > {spark_dir}/telemetry_silver.py"
             f" && cat > {base}.json && bash"
             f" {spark_dir}/run_spark_kafka.sh telemetry_silver.py"
