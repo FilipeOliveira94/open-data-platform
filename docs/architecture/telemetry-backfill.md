@@ -99,4 +99,4 @@ Not run yet: it needs R2 (ODP-142) on `main` and the Docker stack. Measured with
 
 - One producer process; the days of a range are sent in order.
 - Nothing can be sent before the first day already sent, or to topics that hold live messages. Use fresh volumes for that.
-- The state volume, the Kafka volume, the stream checkpoints and the lakehouse go together. With the state or the Kafka volume alone removed, the command refuses the topics; with both removed and Bronze still filled, the script refuses empty topics.
+- The state volume, the Kafka volume, the stream checkpoints and the lakehouse go together. With the state or the Kafka volume alone removed, the command refuses the topics; with both removed and Bronze still filled, the script refuses empty topics. `telemetry backfill` alone does not look at Bronze, so on volumes used before run the script.

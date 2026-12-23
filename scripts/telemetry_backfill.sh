@@ -60,13 +60,13 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 chmod 755 "${work}"
 
+hint=""
 stage() { # stage <name> <also accepted exit status> <command...>
   local name="$1" accepted="$2" began status=0
   shift 2
   began=$(date +%s)
   "$@" || status=$?
-  [[ "${status}" == 0 || "${status}" == "${accepted}" ]] || fail "${name}: exit ${status}." \
-    "Make this call again before any other that starts Kafka's services: they put back a retention that deletes past days"
+  [[ "${status}" == 0 || "${status}" == "${accepted}" ]] || fail "${name}: exit ${status}${hint}"
   log "${name}: exit ${status}, $(($(date +%s) - began)) s"
 }
 
@@ -79,7 +79,7 @@ broker_end() {
   chmod 644 "${work}/end.txt"
 }
 
-trino() { "${COMPOSE[@]}" exec -T trino odp-trino --output-format TSV --execute "$1"; }
+trino() { "${COMPOSE[@]}" exec -T trino odp-trino --output-format TSV --execute "$1" | tr -d '"'; }
 
 # On empty topics Bronze has to be empty too. A checkpoint left from earlier
 # topics would skip the first new messages, and the rows it left would fill
@@ -112,6 +112,8 @@ silver_run() {
 "${COMPOSE[@]}" up -d --wait kafka
 stage "topics" 0 "${COMPOSE[@]}" run --rm -T kafka-init
 stage "empty lake or resumed range" 0 empty_bronze
+# From here on Kafka holds past days that another retention would delete.
+hint=". To resume, make this call before any other that starts Kafka's services: they put back a retention that deletes past days"
 first="${FROM}"
 while [[ ! "${first}" > "${TO}" ]]; do
   last="$(date -u -d "${first} + $((PIECE - 1)) days" +%F)"

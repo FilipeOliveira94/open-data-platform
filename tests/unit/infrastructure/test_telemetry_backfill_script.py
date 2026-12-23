@@ -149,6 +149,7 @@ def test_empty_topics_need_an_empty_bronze(
     assert bool(_steps(calls)) == bool(ok)  # refused before anything is sent
     if not ok:
         assert "use fresh volumes" in result.stderr
+        assert "To resume" not in result.stderr  # the same call would fail again
 
 
 def test_unread_broker_offsets_are_a_failure(tmp_path: Path) -> None:
@@ -174,7 +175,7 @@ def test_the_first_failure_stops_the_run_and_names_the_stage(
         tmp_path, "2026-10-29", "2026-11-06", FAKE_MATCH=match, FAKE_STATUS=status
     )
     assert result.returncode == 1
-    assert f"FAIL 2026-11-04 {stage}: exit {status}" in result.stderr
+    assert f"FAIL 2026-11-04 {stage}: exit {status}. To resume" in result.stderr
     assert len(_steps(calls)) == steps
 
 
