@@ -77,6 +77,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-188](https://github.com/FilipeOliveira94/open-data-platform/issues/188) | Contracts: flag BioGuardia values outside their valid range | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
 | [ODP-189](https://github.com/FilipeOliveira94/open-data-platform/issues/189) | Silver: flag BioGuardia references to species or zones that do not exist | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
 | [ODP-196](https://github.com/FilipeOliveira94/open-data-platform/issues/196) | Contracts: flag BioGuardia dates outside a plausible range | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
+| [ODP-199](https://github.com/FilipeOliveira94/open-data-platform/issues/199) | Telemetry producer: backfill past days | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
 
 ### Optimizations
 

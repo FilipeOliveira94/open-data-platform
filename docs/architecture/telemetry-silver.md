@@ -83,6 +83,7 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 - Dedup and the Silver-or-quarantine check work per hour, on the premise that copies of an event share `event_time` (the producer re-sends the same message).
 - A metric that is missing or does not parse is NULL; `value_count` below `reading_count` in the device-hour table counts them.
 - Health has no aggregates; alerts and gateway have no Silver table (ODP-102 and R2 read Bronze).
+- Past days are loaded a week at a time, each with one run ([telemetry backfill](telemetry-backfill.md)); the clock window compares with their scheduled send time.
 
 ## Operations
 
