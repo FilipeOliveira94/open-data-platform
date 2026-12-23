@@ -34,7 +34,7 @@ fields:
     type: string
     nullable: false
     classification: public
-    description: "Field code of the zone inside its reserve."
+    description: "Field code of the zone, unique per zone: the reserve's four digits, a dash and the zone's number over all reserves, from 000, with at least three digits."
   - name: zone_type
     type: string
     nullable: false
