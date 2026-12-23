@@ -6,7 +6,7 @@
 #
 # On this checkout's stack, fresh volumes, seed 7, scale 0.1. Run them in order.
 #
-# seed      Lands 10-01 and 10-02 and builds Gold with the dbt project of BASE
+# seed      Lands 10-01 to 10-03 and builds Gold with the dbt project of BASE
 #           (main before ODP-201).
 # upgrade   A build that reaches a reader of gold_bioguardia_export_days before
 #           that table exists fails and leaves the record alone; the command in
@@ -18,8 +18,9 @@
 #           The record must not change.
 # fail-test The same with every model built and a failing test on a mart.
 # good      The good build, with the record polled while it runs.
-# final     The good build's commit order, nothing new, the read-only user's access, the dbt reconciliation
-#           and unit tests, and the ODP-140 metric check.
+# final     No metric model newer than the record, nothing new, the read-only
+#           user's access, the dbt reconciliation and unit tests, and the
+#           ODP-140 metric check.
 #
 # The record is read as governed-metrics-mcp through iceberg_readonly. Output
 # is names, days, counts and times. Logs go to .local/odp-201/.
@@ -144,7 +145,7 @@ upgrade() {
   step upgrade1 dbt-build
   check "upgrade: a build of incidents without the new table fails on it" \
     grep -qE "gold_audit.${CALENDAR}' does not exist" "${OUT}/upgrade1-dbt-build.out"
-  check "upgrade: the record is untouched and the mark stays" test "$(snapshot) $(marks)" = "${before} 1"
+  check "upgrade: the record is untouched and the mark stays" test -n "${before}" -a "$(snapshot) $(marks)" = "${before} 1"
   command="$(grep -m1 "dbt_exec run --select ${CALENDAR}" docs/architecture/gold-layer.md)"
   check "upgrade: the documented command runs" timed upgrade-command bash -c "${command:-false}"
   check "upgrade: the same build passes" step upgrade2 dbt-build
@@ -179,7 +180,7 @@ project_failing_at() {  # project_failing_at <model>
 still_old() {  # still_old <label> <record snapshot before>
   check "$1: the build knew the new days, and none left Gold's marks" \
     test "$(calendar)" = "${NEW_DAYS}" -a "$(marks)" -gt 0
-  check "$1: the record still names ${OLD_DAYS} only" test "$(record) $(snapshot)" = "${OLD_DAYS} $2"
+  check "$1: the record still names ${OLD_DAYS} only" test -n "$2" -a "$(record) $(snapshot)" = "${OLD_DAYS} $2"
 }
 fail() {
   local before model n=0
@@ -224,7 +225,7 @@ commit_order() {
   done
   last="$(q "SELECT format_datetime(max(m.c),'HH:mm:ss.SSS') || ' ' || format_datetime(r.c, 'HH:mm:ss.SSS') || ' ' || cast(max(m.c) < r.c AS varchar) || ' ' || cast(count(*) AS varchar) FROM (${sql}) AS m CROSS JOIN (SELECT max(committed_at) AS c FROM iceberg.bioguardia_shared.\"${RECORD}\$snapshots\") AS r GROUP BY r.c" | sed 's/  */ /g')"
   log "    last commit of a metric model, of the record, in order, models: ${last}"
-  check "final: the good build committed the record after every model behind a metric" \
+  check "final: no model behind a metric was committed after the record" \
     test "${last##* }" = "$(metric_models | wc -l)" -a "$(cut -d' ' -f3 <<< "${last}")" = true
 }
 
@@ -240,7 +241,7 @@ final() {
   before="$(snapshot)"
   step final dbt-build
   check "final: a build with nothing new is skipped, the record untouched" \
-    test "$(grep -c "Gold is not pending" "${OUT}/final-dbt-build.out") $(snapshot)" = "1 ${before}"
+    test -n "${before}" -a "$(grep -c "Gold is not pending" "${OUT}/final-dbt-build.out") $(snapshot)" = "1 ${before}"
   refused="$(readonly_user "SELECT count(*) FROM iceberg_readonly.gold_audit.${CALENDAR}" 2>&1 | tail -n 1)"
   check "final: the read-only user is refused on gold_audit" grep -qiE "denied|does not exist|PERMISSION" <<< "${refused}"
   log "    ${refused:0:160}"
