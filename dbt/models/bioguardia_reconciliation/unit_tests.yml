@@ -813,7 +813,8 @@ unit_tests:
 - name: stream_findings_one_per_device_and_reason
   description: >-
     One device per reason on a compared day. The smoke_heat median is 100
-    (100, 100, 100, 100, 200, 201): 200 is not a burst, 201 is. An outage with
+    (100, 100, 100, 100, 200, 201): 200 is not a burst, 201 is, although BURST
+    changed its type on 10-05 (the version of the day counts). An outage with
     drops is device_dropped only. The unidentified row gives event_unidentified
     and no device finding. 10-03 is open: one finding, 2 devices, whatever its
     rows say.
@@ -837,14 +838,24 @@ unit_tests:
     - {utc_date: 2026-10-02, day_build_id: b2, device_id: unidentified, day_status: compared, readings_generated: null, readings_landed: 6, health_landed: 0, alerts_landed: 0, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: null, counters_execution_id: null}
     - {utc_date: 2026-10-03, day_build_id: b3, device_id: LOST, day_status: open, readings_generated: 100, readings_landed: 1, readings_copies: 9, health_copies: 0, alerts_copies: 0, clock_skew_events: 3, outage_seconds: 60, counters_execution_id: v1}
     - {utc_date: 2026-10-03, day_build_id: b3, device_id: OUT, day_status: open, readings_generated: 100, readings_landed: 1, readings_copies: 0, health_copies: 0, alerts_copies: 0, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
-  - input: source('silver', 'bioguardia_ops__devices')
-    rows: &stream_devices
-    - {device_id: CLEAN, device_type: smoke_heat}
-    - {device_id: LOST, device_type: smoke_heat}
-    - {device_id: OUT, device_type: smoke_heat}
-    - {device_id: TWICE, device_type: smoke_heat}
-    - {device_id: BURST, device_type: smoke_heat}
-    - {device_id: FLAT, device_type: smoke_heat}
+  - &stream_devices_manifest
+    input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: devices, change_type: snapshot, export_date: "2026-10-05", export_version: 1}
+  - &stream_devices_applied
+    input: source('silver_audit', 'scd2_applied')
+    rows:
+    - {source_id: bioguardia_ops, dataset: devices, execution_id: 2026-10-05-v1, outcome: applied}
+  - &stream_devices
+    input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: CLEAN, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: LOST, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: OUT, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: TWICE, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: BURST, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-05 00:00:00.000000 -03:00"}
+    - {device_id: BURST, device_type: weather_station, valid_from: "2026-10-05 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: FLAT, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
   expect:
     rows:
     - {reason: unexplained_loss, source_dataset: bioguardia_telemetry, utc_date: 2026-10-02, business_key: LOST/2026-10-02, records: 2, day_build_id: b2}
@@ -873,8 +884,9 @@ unit_tests:
     rows: []
   - input: ref('mart_bioguardia_stream_completeness')
     rows: *completeness_reasons
-  - input: source('silver', 'bioguardia_ops__devices')
-    rows: *stream_devices
+  - *stream_devices_manifest
+  - *stream_devices_applied
+  - *stream_devices
   - input: this
     rows:
     - {utc_date: 2026-10-02, finding_id: x, reason: device_dropped, day_build_id: b2}

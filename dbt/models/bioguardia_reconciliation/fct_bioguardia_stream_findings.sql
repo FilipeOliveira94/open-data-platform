@@ -18,6 +18,8 @@
 -- and one per stream (business_key = date/stream):
 --   duplicate_events         extra copies; Silver keeps one
 --   event_unidentified       events whose id does not name a device and day
+-- The device type is the one of the Type 2 version at the end of that date
+-- (ODP-175), so a later change of the devices table never changes a past day.
 -- A day is rebuilt when its day_build_id in the completeness mart changes.
 -- For bioguardia_stream_checked, which asks whether that table holds events:
 -- depends_on: {{ ref('mart_bioguardia_stream_landed') }}
@@ -36,8 +38,10 @@ with completeness as (
 device_days as (
   select c.*, coalesce(d.device_type, 'unknown') as device_type
   from completeness as c
-  left join {{ source('silver', 'bioguardia_ops__devices') }} as d on d.device_id = c.device_id
-  where c.day_status = 'compared' and c.device_id <> 'unidentified'
+  cross join {{ bioguardia_devices_scd2_ready() }} as ready
+  left join {{ source('silver_scd2', 'bioguardia_ops__devices_scd2') }} as d
+    on {{ bioguardia_device_as_of('d', 'c', 'utc_date') }}
+  where ready.ok and c.day_status = 'compared' and c.device_id <> 'unidentified'
 ),
 
 -- The exact median (lower of the two for an even count).
