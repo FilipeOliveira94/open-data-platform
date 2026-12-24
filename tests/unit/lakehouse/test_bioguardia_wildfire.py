@@ -145,13 +145,17 @@ def test_the_fires_comparator_names_days_and_fields_never_a_zone() -> None:
 def test_the_build_cost_reads_the_statements_that_write_one_table() -> None:
     cost = _script("scripts/lib/trino_build_cost.py")
     sql = cost.writes_sql("gold.mart", "2026-12-23T10:00:00Z")
-    assert 'strpos(query, \'"gold"."mart"\') > 0' in sql
+    named = re.findall(r"strpos\(query, '([^']+)'\) > 0", sql)
+    assert named == ['"gold"."mart"', '"gold"."mart__dbt_tmp']
+    # An incremental build reads Silver in the first statement, not the MERGE.
     for statement in (
+        '/* {"app": "dbt"} */\n  create table "iceberg"."gold"."mart__dbt_tmp" as (',
         '/* {"app": "dbt"} */\n  create table "iceberg"."gold"."mart" as (',
         'create or replace table "iceberg"."gold"."mart" as (',
         'MERGE INTO "iceberg"."gold"."mart" as dbt_internal_dest',
     ):
         assert re.match(cost.WRITES, statement), statement
+        assert any(name in statement for name in named), statement
     assert not re.match(cost.WRITES, 'select 1 from "gold"."mart"')
     for table, since in (
         ("gold.mart' or 'a", "2026-12-23T10:00:00Z"),

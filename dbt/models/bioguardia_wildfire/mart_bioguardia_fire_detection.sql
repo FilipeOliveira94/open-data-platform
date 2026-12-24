@@ -59,6 +59,8 @@ located as (
     and s.event_day between r.first_day and r.last_day
 ),
 
+-- The default frame gives signals of the same instant the same number; a frame
+-- by rows would split them by a sort order that nothing fixes.
 numbered as (
   select
     zone_id,
@@ -66,7 +68,7 @@ numbered as (
     signal,
     flagged,
     sum(case when date_diff('millisecond', previous_at, signal_at) <= {{ gap_seconds * 1000 }} then 0 else 1 end)
-      over (partition by zone_id order by signal_at rows between unbounded preceding and current row) as fire_number
+      over (partition by zone_id order by signal_at) as fire_number
   from located
 ),
 

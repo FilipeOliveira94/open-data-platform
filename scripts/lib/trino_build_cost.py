@@ -2,7 +2,8 @@
 
 Reads the statements Trino still remembers (at least 15 minutes back by
 default) that created or merged into ``schema.table`` since a moment, and the
-statistics of each from its REST API. Prints the statement kind, the state,
+statistics of each from its REST API. An incremental build has two: it runs the
+model into ``table__dbt_tmp``, then merges that. Prints the statement kind, the state,
 the elapsed time, the peak user and total memory and the input rows; never
 query text. Exit 1 when there is none.
 
@@ -48,7 +49,8 @@ def writes_sql(table: str, since: str) -> str:
         f"WHERE created >= from_iso8601_timestamp('{moment.isoformat()}') "
         "AND query NOT LIKE '%system.runtime.queries%' "
         f"AND regexp_like(query, '{WRITES}') "
-        f'AND strpos(query, \'"{schema}"."{name}"\') > 0'
+        f'AND (strpos(query, \'"{schema}"."{name}"\') > 0 '
+        f'OR strpos(query, \'"{schema}"."{name}__dbt_tmp\') > 0)'
     )
 
 

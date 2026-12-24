@@ -19,7 +19,8 @@
 #            new, a killed MERGE, a full refresh, the held states, a failed mart.
 #   cost     Peak Trino memory, time and days read of a full refresh of each
 #            mart, and of a risk build over half of the days.
-#   version2 A version 2 of 2026-11-29 changes the risk of that day only.
+#   version2 A version 2 of 2026-11-30 with corrected hotspots changes the risk
+#            mart on that day only, to Silver's new values.
 #   gap      2026-12-02 rejected at landing, 12-03 landed: 12-02 joins the risk
 #            mart with its sensors and without hotspots.
 #   late     One more telemetry day (12-03): only the days whose zone-hours
@@ -96,9 +97,14 @@ batch() {
 }
 
 gold() {
-  local held
+  local held mart
   held="$(tm_days)"
   check "dbt-build" medallion gold dbt-build
+  # Gold is pending once per landed drop, so a second run builds nothing.
+  for mart in "${MARTS[@]}"; do
+    check "it built ${mart#*.}" grep -qE "OK created .*model ${mart//./\\.}[ .]" \
+      <(sed 's/\x1b\[[0-9;]*m//g' "${OUT}/gold-dbt-build.out")
+  done
   same "it leaves the marts as they were" "${held}" "$(tm_days)"
   check "the time spines" timed gold-spines "${T_RUN[@]}" spark python -m open_data_platform.lakehouse.dbt_exec build \
     --select bioguardia_time_spine_day bioguardia_time_spine_hour --project-dir /opt/odp/repo/dbt \
@@ -163,15 +169,26 @@ cost() {
   same "every mart is as after the full refresh" "${days}" "$(tm_days)"
 }
 
+frp_of() { # frp_of <day> <table> <day column> <power column>: the day's hotspots with a zone
+  q "SELECT cast(coalesce(sum($4), 0) AS varchar) FROM iceberg.$2 WHERE $3 = DATE '$1' AND zone_id IS NOT NULL"
+}
 version2() {
-  local day=2026-11-29
-  # The generator schedules no version 2 in these days, so write one.
+  local day=2026-11-30 before after
+  before="$(frp_of "${day}" "${RISK}" event_day hotspot_frp_mw)"
+  # The generator schedules no version 2 in these days, and corrects 1 hotspot
+  # in 100, so write one that lowers the radiative power of all of them.
   check "version 2 of ${day}" timed version2-generate uv run python -c '
 import os, sys
 from datetime import date
+from types import SimpleNamespace
 from open_data_platform.object_storage import client_from_env
+from open_data_platform.simulators.bioguardia.context import DayContext
 from open_data_platform.simulators.bioguardia.drop import BucketTarget, generate_drop
 from open_data_platform.simulators.bioguardia.world import WorldConfig, build_world
+usual = DayContext.correction_stream
+DayContext.correction_stream = lambda self, table: (
+    SimpleNamespace(random=lambda: 0.0) if table == "fire_hotspots" else usual(self, table)
+)
 client = client_from_env(os.environ)
 generate_drop(
     build_world(WorldConfig.from_env()), "bioguardia_ops", date.fromisoformat(sys.argv[1]), 2,
@@ -182,6 +199,11 @@ generate_drop(
   check "landed" land version2 "${day}" 2
   pre_gold version2
   tm_only_days "version 2 of ${day}" "${RISK}" "${day}" true
+  # The day's checksum holds day_build_id, which any new file changes.
+  after="$(frp_of "${day}" "${RISK}" event_day hotspot_frp_mw)"
+  check "the radiative power of ${day} was above 0" grep -q '[1-9]' <<< "${before}"
+  check "it changed" test "${before}" != "${after}"
+  same "it is Silver's" "$(frp_of "${day}" silver.bioguardia_ops__fire_hotspots _event_day frp_mw)" "${after}"
   same "the calendar names version 2" "${day}:2" "$(drops_in_force | tr ',' '\n' | grep "^${day}:")"
 }
 
@@ -219,7 +241,7 @@ late() {
   tm_only_days "the late telemetry" "${RISK}" "${changed}" true
 }
 
-(($#)) || { sed -n '2,31p' "$0"; exit 2; }
+(($#)) || { sed -n '2,30p' "$0"; exit 2; }
 for name in "$@"; do
   SCENARIO="${name}"
   case "${name}" in
