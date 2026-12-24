@@ -92,6 +92,7 @@ None recorded yet.
   - A day in the record of loaded days does not say its telemetry is complete; R2 does.
   - When a mart is new and its first build finds telemetry unchecked or partly missing, the days already named stay named without it until the next good build.
   - After a gateway stop of more than 2 hours, an accepted reading or alert can sit up to 2 hours late (ODP-191), so in the wrong hour or on the next local day. Backfilled history is not affected.
+  - A first build or a full refresh over more than 100 local days can fail on Trino's limit of 100 open partitions per writer. It was not tried: the live check had eight days.
   - The drought index uses one soil type for every zone, and the generated data has no dry spells: the index differs between zones and barely moves over time.
 
 ## Risks
