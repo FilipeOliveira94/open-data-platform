@@ -2,14 +2,20 @@
 # ODP-205 live evidence: the hourly refresh of the watershed marts, on the DAG
 # watershed_gold_hourly with the live telemetry producer.
 #
-#   ENV_FILE=<main checkout>/.env COMPOSE_PROJECT_NAME=odp-205 \
-#     scripts/odp_205_hourly_check.sh setup hourly idle open kill drop final
+#   export ENV_FILE=<main checkout>/.env COMPOSE_PROJECT_NAME=odp-205
+#   scripts/odp_205_hourly_check.sh setup hourly idle open kill   # the day
+#   scripts/odp_205_hourly_check.sh resume drop final             # the day after
 #
-# Both are required. The project is a new one: `setup` needs empty volumes, and
-# they are kept afterwards. Run the steps in this order; the script stops at the
-# first step with a failure.
+# Both variables are required. The project is a new one: `setup` needs empty
+# volumes, and they are kept afterwards. Run the steps in this order; the script
+# stops at the first step with a failure.
 #
-#   setup   Ops and finance drops of the two days before today, to Silver. The
+# It takes two days because Bronze lands a drop only once it is released, and
+# "the day"'s drops are released at 02:00 (ops) and 06:00 (finance) local time
+# of the day after. So `setup` starts after 06:00 local (09:00 UTC), and `drop`
+# after 06:00 local of the next day. The stack may be stopped in between.
+#
+#   setup  Ops and finance drops of the two days before today, to Silver. The
 #           refresh is skipped: Gold was never built. The first Gold build; the
 #           refresh is skipped again: there is no telemetry yet. Then a planted
 #           Gold mark, the live producer, the Bronze stream and Airflow.
@@ -22,6 +28,7 @@
 #           a telemetry Silver check is open; the next run catches up.
 #   kill    A refresh whose MERGE is killed in Trino fails and commits nothing;
 #           the next DAG run catches up. Once per mart.
+#   resume  Starts the services again, after a stop or another project's stack.
 #   drop    The hourly-built rows equal a full refresh. Then the ops drop of
 #           the day through transform_lakehouse: three Asset events while it
 #           holds the pool wait for it, no two pooled tasks overlap, the day is
@@ -43,7 +50,10 @@ mkdir -p "${OUT}"
 # After live_check.sh, which loads the env files: this world, not theirs.
 export ODP_BIOGUARDIA_SEED=7 ODP_BIOGUARDIA_SCALE=0.1 ODP_TELEMETRY_RATE_SCALE=1
 
-if [[ ! -s "${OUT}/day" ]]; then date -u -d '-3 hours' +%F > "${OUT}/day"; fi
+project_volumes() { docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" | wc -l; }
+# A new `setup` starts a new day; one refused over its volumes must not move it.
+if [[ "${1:-}" == setup && "$(project_volumes)" == 0 ]]; then date -u -d '-3 hours' +%F > "${OUT}/day"; fi
+[[ -s "${OUT}/day" ]] || { echo "no ${OUT}/day: run setup first, on empty volumes" >&2; exit 2; }
 DAY="$(cat "${OUT}/day")"
 DROPS=("$(date -u -d "${DAY} - 2 day" +%F)" "$(date -u -d "${DAY} - 1 day" +%F)")
 ODP_BIOGUARDIA_HISTORY_START="$(date -u -d "${DAY} - 7 day" +%F)"
@@ -73,6 +83,23 @@ need() {  # need <check|same> <its arguments...>: stops the script when it fails
   log "stopped: the rest needs this"
   exit 1
 }
+
+released() {  # released <export date>: both of its drops are out (09:00 UTC the day after)
+  (( $(date +%s) >= $(date -u -d "$1 + 1 day 09:00" +%s) ))
+}
+# The helpers reach PostgreSQL by its fixed container name, which another
+# checkout's stack may hold: no step writes there unless it is this project's.
+own_stack() {
+  [[ "$(docker container inspect -f '{{index .Config.Labels "com.docker.compose.project"}} {{.State.Running}}' odp-postgres 2> /dev/null)" == "${COMPOSE_PROJECT_NAME} true" ]]
+}
+PLANTED_CHECK=""  # the kind of check `open` holds open now
+restore_check() {
+  [[ -z "${PLANTED_CHECK}" ]] && return
+  log "interrupted: closing the planted ${PLANTED_CHECK} check"
+  plant "${PLANTED_CHECK}" passed > /dev/null
+}
+trap restore_check EXIT
+trap 'exit 130' INT TERM
 
 # --- Runs -------------------------------------------------------------------
 
@@ -183,10 +210,13 @@ minutes() { echo $(( ($(date -d "$2" +%s) - $(date -d "$1" +%s)) / 60 )); }  # m
 
 # --- Steps ------------------------------------------------------------------
 
+start_stream() { "${TELEMETRY[@]}" up -d kafka kafka-init bioguardia-telemetry telemetry-bronze; }
+start_airflow() { "${COMPOSE[@]}" --profile orchestration up -d --wait airflow-apiserver airflow-scheduler airflow-dag-processor; }
+
 setup() {
   room 8
-  need same "the project has no volume yet" 0 \
-    "$(docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" | wc -l)"
+  need same "the project has no volume yet" 0 "$(project_volumes)"
+  need check "the drops of ${DROPS[1]} are released (06:00 local)" released "${DROPS[1]}"
   log "    the day is ${DAY}; drops of ${DROPS[*]}"
   # What `make stack-names trino-auth spark-ivy-warm` does, with ENV_FILE's values.
   need check "the container names are free" timed setup-names scripts/stack_names.sh
@@ -212,8 +242,8 @@ for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "O
   # A pending mark that no refresh may read or complete.
   pgq "${CATALOG_DB}" "INSERT INTO ${STATE}.pending_layers (layer, source_id, dataset, marked_by_run, marked_at) VALUES ('gold', 'bioguardia_finance', 'fine_payments', 'odp205-planted', now())" > /dev/null
   need same "a Gold mark is planted" 1 "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM ${STATE}.pending_layers WHERE ${PLANTED}")"
-  need check "the live producer and the Bronze stream" timed setup-stream "${TELEMETRY[@]}" up -d kafka kafka-init bioguardia-telemetry telemetry-bronze
-  need check "Airflow" timed setup-airflow "${COMPOSE[@]}" --profile orchestration up -d --wait airflow-apiserver airflow-scheduler airflow-dag-processor
+  need check "the live producer and the Bronze stream" timed setup-stream start_stream
+  need check "Airflow" timed setup-airflow start_airflow
   local waited=0
   while (( waited < 300 )) && [[ "$(afq "SELECT count(*) FROM dag WHERE dag_id = '${WATERSHED}'")" != 1 ]]; do sleep 5; waited=$((waited + 5)); done
   same "the DAG is paused at creation" t "$(afq "SELECT is_paused FROM dag WHERE dag_id = '${WATERSHED}'")"
@@ -264,13 +294,21 @@ hourly() {
   tm_days | awk '{ print $1, $2, $3 " rows" }' | lines
 }
 
-quiet() {  # the steps below compare rows: telemetry Silver must stand still
+resume() {
+  need check "the container names are free" timed resume-names scripts/stack_names.sh
+  need check "services" timed resume-services "${COMPOSE[@]}" --profile lakehouse up -d --wait postgres minio trino
+  need check "the live producer and the Bronze stream" timed resume-stream start_stream
+  need check "Airflow" timed resume-airflow start_airflow
+}
+
+quiet() {  # quiet <step>: the steps below compare rows, so telemetry Silver must
+  # stand still, and the marts must hold what it wrote since the last refresh
   need check "the hourly DAGs are paused and idle" hourly_dags pause
+  dag_run "catch-up-$1" success
 }
 idle() {
   local before
-  quiet
-  dag_run catch-up success  # what Silver wrote since the last refresh, if anything
+  quiet idle
   before="$(mart_snapshots)"
   others > "${OUT}/others-idle.txt"
   dag_run idle success
@@ -278,28 +316,39 @@ idle() {
   same_others "idle" "${OUT}/others-idle.txt"
 }
 
+BATCH_CHECK="layer = 'silver' AND source_id = 'bioguardia_ops' AND dataset = 'devices'"
+TELEMETRY_CHECK="finished_at = (SELECT max(finished_at) FROM ${STATE}.telemetry_silver_runs)"
 plant() {  # plant <batch|telemetry> <failed|passed>: prints the rows changed
-  local where
   if [[ "$1" == batch ]]; then
-    pgq "${CATALOG_DB}" "WITH u AS (UPDATE ${STATE}.layer_checks SET status = '$2' WHERE layer = 'silver' AND source_id = 'bioguardia_ops' AND dataset = 'devices' RETURNING 1) SELECT count(*) FROM u"
+    pgq "${CATALOG_DB}" "WITH u AS (UPDATE ${STATE}.layer_checks SET status = '$2' WHERE ${BATCH_CHECK} RETURNING 1) SELECT count(*) FROM u"
   else
-    where="finished_at = (SELECT max(finished_at) FROM ${STATE}.telemetry_silver_runs)"
-    pgq "${CATALOG_DB}" "WITH u AS (UPDATE ${STATE}.telemetry_silver_runs SET check_status = '$2' WHERE ${where} RETURNING 1) SELECT count(*) FROM u"
+    pgq "${CATALOG_DB}" "WITH u AS (UPDATE ${STATE}.telemetry_silver_runs SET check_status = '$2' WHERE ${TELEMETRY_CHECK} RETURNING 1) SELECT count(*) FROM u"
+  fi
+}
+planted_status() {  # planted_status <batch|telemetry>
+  if [[ "$1" == batch ]]; then
+    pgq "${CATALOG_DB}" "SELECT status FROM ${STATE}.layer_checks WHERE ${BATCH_CHECK}"
+  else
+    pgq "${CATALOG_DB}" "SELECT check_status FROM ${STATE}.telemetry_silver_runs WHERE ${TELEMETRY_CHECK}"
   fi
 }
 open_checks() {
   local before held kind
-  quiet
+  quiet open
   before="$(tm_days)"
   for kind in batch telemetry; do
+    # So that closing it again is also restoring it.
+    need same "${kind}: the check has passed so far" passed "$(planted_status "${kind}")"
     forget_day
     same "${kind}: ${DAY} is gone from the river mart" 0 "$(rows_of_day "${RIVER}")"
     same "${kind}: ${DAY} is gone from the soil mart" 0 "$(rows_of_day "${SOIL}")"
     held="$(mart_snapshots)"
+    PLANTED_CHECK="${kind}"
     same "${kind}: one check is open" 1 "$(plant "${kind}" failed)"
     dag_run "${kind}-open" skipped
     same "${kind}: no mart has a new snapshot" "${held}" "$(mart_snapshots)"
     same "${kind}: the check is closed again" 1 "$(plant "${kind}" passed)"
+    PLANTED_CHECK=""
     dag_run "${kind}-closed" success
     same "${kind}: every mart is as before" "${before}" "$(tm_days)"
   done
@@ -307,7 +356,7 @@ open_checks() {
 
 kill_refresh() {
   local before held mart killer attempt name killed
-  quiet
+  quiet kill
   before="$(tm_days)"
   for mart in "${MARTS[@]}"; do
     killed=""
@@ -355,12 +404,13 @@ EOF
 drop() {
   room 6
   local before since run="odp205-drop-${TAG}" waited=0 mart
-  quiet
+  need check "the drops of ${DAY} are released (06:00 local of the day after)" released "${DAY}"
+  quiet drop
   before="$(tm_days)"
   check "a full refresh" whole whole-before-drop
   same "the hourly-built rows equal the full refresh" "${before}" "$(tm_days)"
 
-  need check "the drop of ${DAY}" generate_land "${DAY}" "${DAY}" --allow-future
+  need check "the drop of ${DAY}" generate_land "${DAY}" "${DAY}"
   airflow dags unpause "${TRANSFORM}" > /dev/null
   since="$(now)"
   trigger "${TRANSFORM}" "${run}"
@@ -382,6 +432,8 @@ drop() {
   same "every event was consumed" 3 \
     "$(afq "SELECT count(DISTINCT e.event_id) FROM dagrun_asset_event e JOIN dag_run r ON r.id = e.dag_run_id WHERE r.dag_id = '${WATERSHED}' AND r.created_at >= '${since}'")"
   check "in one run, or one and its follow-up" test "$(runs_since "${WATERSHED}" "${since}")" -le 2
+  same "each of them ended success or skipped" 0 \
+    "$(afq "SELECT count(*) FROM dag_run r LEFT JOIN task_instance t USING (dag_id, run_id) WHERE r.dag_id = '${WATERSHED}' AND r.created_at >= '${since}' AND coalesce(t.state, 'none') NOT IN ('success', 'skipped')")"
 
   for mart in "${MARTS[@]}"; do
     check "${mart#*.} still has rows of ${DAY}" test "$(rows_of_day "${mart}")" -gt 0
@@ -393,7 +445,7 @@ drop() {
 
 final() {
   local before run="odp205-final-${TAG}" since
-  quiet
+  quiet final-before
   # The drop's devices change and the hours since: Silver, then the Asset.
   since="$(now)"
   airflow dags unpause "${SILVER_DAG}" > /dev/null
@@ -404,7 +456,7 @@ final() {
   need check "its Asset started a refresh" test -n "${run}"
   wait_run "${WATERSHED}" "${run}" 1800
   same "the refresh ran" success "$(ti_state "${WATERSHED}" "${run}" "${TASK}" | cut -d' ' -f1)"
-  quiet
+  quiet final-after
   same "no row of ${DAY} is provisional" 0 "$(rows_of_day "${RIVER}" provisional)"
   before="$(tm_days)"
   check "a full refresh" whole whole-final
@@ -415,15 +467,18 @@ final() {
 }
 
 LAKEHOUSE_POOL=lakehouse_gold
-(( $# > 0 )) || { echo "usage: $0 setup|hourly|idle|open|kill|drop|final ..." >&2; exit 2; }
+(( $# > 0 )) || { echo "usage: $0 setup|hourly|idle|open|kill|resume|drop|final ..." >&2; exit 2; }
 for name in "$@"; do
   if (( FAILURES > 0 )); then
     log "stopped before ${name}: each step starts from what the one before left"
     break
   fi
   SCENARIO="check-${name}"
+  if [[ "${name}" != setup && "${name}" != resume ]]; then
+    need check "odp-postgres runs in ${COMPOSE_PROJECT_NAME}" own_stack
+  fi
   case "${name}" in
-    setup | hourly | idle | drop | final) "${name}" ;;
+    setup | hourly | idle | resume | drop | final) "${name}" ;;
     open) open_checks ;;
     kill) kill_refresh ;;
     *) echo "unknown step ${name}" >&2; exit 2 ;;

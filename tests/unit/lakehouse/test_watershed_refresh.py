@@ -7,6 +7,7 @@ dbt at all.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from open_data_platform.lakehouse.promotion_registry import (
     InMemoryPromotionRegistry,
     RegistryError,
 )
+from open_data_platform.lakehouse.run_log import DATASET_FAILED, DATASET_RAN
 
 REPO = Path(__file__).resolve().parents[3]
 MODELS = REPO / "dbt" / "models"
@@ -45,12 +47,13 @@ class _Dbt:
 class _RunLog:
     def __init__(self) -> None:
         self.steps: list[str] = []
+        self.datasets: list[tuple[str, str, str]] = []
 
     def record_step(self, run) -> None:
         self.steps.append(run.status)
 
     def record_datasets(self, run_label, runs) -> None:
-        del run_label, runs
+        self.datasets += [(run_label, item.dataset, item.status) for item in runs]
 
 
 @pytest.fixture(autouse=True)
@@ -207,6 +210,39 @@ def test_a_failed_dbt_build_fails_it(tmp_path: Path) -> None:
         _refresh(registry, tmp_path, _Dbt(1), run_log=log)
     assert log.steps == ["failed"]
     assert refresh.gold_marks(registry) == before
+
+
+@pytest.mark.parametrize("status", [0, 1])
+def test_each_mart_is_recorded_in_the_run_log(tmp_path: Path, status: int) -> None:
+    """dbt writes its results on a failure too, and the run log keeps them."""
+    outcomes = ["success", "error" if status else "success"]
+    target = tmp_path / "dbt-target"
+    target.mkdir()
+    (target / "run_results.json").write_text(
+        json.dumps(
+            {
+                "results": [
+                    {
+                        "unique_id": f"model.odp.{mart}",
+                        "status": outcome,
+                        "relation_name": f'"iceberg"."bioguardia_watershed"."{mart}"',
+                    }
+                    for mart, outcome in zip(MARTS, outcomes, strict=True)
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    log = _RunLog()
+    if status:
+        with pytest.raises(MedallionBuildError, match="status 1"):
+            _refresh(_registry(), tmp_path, _Dbt(1), run_log=log)
+    else:
+        assert _refresh(_registry(), tmp_path, _Dbt(), run_log=log)
+    assert log.datasets == [
+        (tmp_path.name, MARTS[0], DATASET_RAN),
+        (tmp_path.name, MARTS[1], DATASET_FAILED if status else DATASET_RAN),
+    ]
 
 
 def test_a_full_rebuild_is_refused(tmp_path: Path) -> None:

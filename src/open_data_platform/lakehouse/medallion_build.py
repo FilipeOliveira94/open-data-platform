@@ -1077,7 +1077,9 @@ def _run_step(
         if full_rebuild:
             msg = "gold-watershed takes no --full-rebuild; use dbt-build"
             raise MedallionBuildError(msg)
-        return _gold_watershed(work, env, run_command, registry or _registry(env))
+        return _gold_watershed(
+            work, env, run_command, registry or _registry(env), run_log
+        )
     if step == "prune-work":
         return _prune_work(work, env)
     if step == "storage":
@@ -1407,6 +1409,7 @@ def _gold_watershed(
     env: Mapping[str, str],
     run_command: ProcessRunner,
     registry: PromotionRegistry,
+    run_log: RunLog | None,
 ) -> bool:
     """Build the two watershed marts between ops drops (ODP-205).
 
@@ -1421,12 +1424,19 @@ def _gold_watershed(
     check does not fail it. The marts compare file fingerprints, so the next
     run or ``dbt-build`` catches up whatever a run left out.
     """
+    from open_data_platform.lakehouse import refresh
+
     held = _watershed_held(env, registry)
     if held:
         print(f"gold-watershed: {held}; no model built", flush=True)
         return False
     command = dbt_command("build", work, env, WATERSHED_MARTS)
     status = run_command(command, dbt_env(env))
+    if run_log is not None:
+        run_log.record_datasets(
+            work.name,
+            refresh.read_dbt_runs(work / "dbt-target" / "run_results.json"),
+        )
     if status != 0:
         msg = f"gold-watershed: dbt build exited with status {status}"
         raise MedallionBuildError(msg)

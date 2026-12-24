@@ -528,6 +528,7 @@ Each write task of the transform after `bronze` uses the trigger rule `none_fail
 | Nothing new | The task runs dbt, finds no changed day and commits nothing |
 | Missed, failed or killed run | The marts compare the fingerprints of their input files, so the next run or `dbt_build` catches up. There is no window to backfill |
 | Beside other writers | Never: it takes the one slot of the `lakehouse_gold` pool. A long daily refresh delays it, and the events queued meanwhile make one follow-up run |
+| What a run leaves behind | One scratch folder under `/opt/odp/work`. Only the `prune_work` task of `transform_lakehouse` deletes old ones ([retention](#work-directory-retention-p3-10)), so with that DAG paused they add up, about 24 a day |
 
 Run it:
 

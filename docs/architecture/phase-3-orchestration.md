@@ -24,7 +24,6 @@ All DAGs run on local Airflow 3.4.0 (LocalExecutor, D-006) in the runtime image 
 | `ingest_olist`, `ingest_demo_storefront`, `ingest_olist_synth_cdc` | Manual | Fixed release, demo generator, ad hoc window | — | Same |
 | `transform_lakehouse` | Any raw Asset event (`AssetAny`), `max_active_runs=1`, events coalesced | Bronze → checks → Silver → checks → quarantine staging → `dbt_build`, only for new raw objects | — | [Refresh trigger (P3-13)](airflow-local.md#lakehouse-refresh-trigger-p3-13), [ADR-0024](../decisions/0024-incremental-lakehouse-refresh.md) |
 | `reconcile_gold` | Weekly | Gold reconciliation checks | — | [Transform DAGs (P3-03)](airflow-local.md#transform-dags-p3-03) |
-| `watershed_gold_hourly` | The telemetry Silver Asset, about hourly, `max_active_runs=1`, events coalesced | The two BioGuardia watershed marts, by changed local day | — | [Hourly watershed refresh (ODP-205)](airflow-local.md#hourly-watershed-refresh-odp-205) |
 
 Only a successful extract emits the raw Asset, so a failed extract never starts a refresh. The update pattern of each source, and what a new run of the same data means, are in [data contracts](data-contracts.md#update-patterns-p3-12).
 
