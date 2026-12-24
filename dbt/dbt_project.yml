@@ -15,6 +15,23 @@ clean-targets: ["target", "dbt_packages"]
 vars:
   warehouse_bucket: "odp-warehouse"
   gold_location_prefix: "gold"
+  # Hours a device keeps its messages while offline (the producer's
+  # ODP_TELEMETRY_BUFFER_HOURS). R2 compares a day once the stream is past it
+  # (ODP-142); a stack that changes the producer's value changes this one.
+  bioguardia_stream_buffer_hours: 12
+  # Limits of the soil drought index (ODP-204), volumetric water content in
+  # percent: the midpoints of FAO-56 Table 19 for clay (0.32 to 0.40 and 0.20
+  # to 0.24). Changing one needs a full refresh of
+  # mart_bioguardia_soil_drought.
+  bioguardia_soil_field_capacity_pct: 36
+  bioguardia_soil_wilting_point_pct: 22
+  # Wildfire (ODP-102): signals of one zone further apart than this are two
+  # fires, and the hourly values from which a day counts as a fire signal.
+  # Changing one needs a full refresh of mart_bioguardia_zone_fire_risk.
+  bioguardia_fire_gap_hours: 10
+  bioguardia_fire_smoke_ppm: 100
+  bioguardia_fire_heat_c: 35
+  bioguardia_fire_wind_ms: 8
   # BioGuardia Gold boundary (ODP-103, docs/BIOGUARDIA.md): columns no
   # BioGuardia Gold table may have. `names` holds every `classification: pii`
   # field of the BioGuardia contracts (tests/unit/lakehouse/
@@ -118,8 +135,12 @@ models:
       +schema: bioguardia_operations
     bioguardia_restoration:
       +schema: bioguardia_restoration
+    bioguardia_watershed:
+      +schema: bioguardia_watershed
     bioguardia_reconciliation:
       +schema: bioguardia_reconciliation
+    bioguardia_wildfire:
+      +schema: bioguardia_wildfire
 
 # `make dbt-build` and `make live-gold` pass `--exclude tag:reconciliation`.
 # Run the suite with `make dbt-test-reconciliation`. A plain `dbt build` still includes it.
@@ -152,8 +173,12 @@ tests:
         +tags: ["reconciliation", "bioguardia_operations"]
       bioguardia_restoration:
         +tags: ["reconciliation", "bioguardia_restoration"]
+      bioguardia_watershed:
+        +tags: ["reconciliation", "bioguardia_watershed"]
       bioguardia_reconciliation:
         +tags: ["reconciliation", "bioguardia_reconciliation"]
+      bioguardia_wildfire:
+        +tags: ["reconciliation", "bioguardia_wildfire"]
       reconciliation_internal:
         +tags: ["reconciliation", "bioguardia_reconciliation"]
     # Positive controls of generic tests on planted values (ODP-166): fixture

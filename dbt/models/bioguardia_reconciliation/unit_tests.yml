@@ -372,3 +372,528 @@ unit_tests:
     - {check_name: r3_fines, reason: partial, source_dataset: bioguardia_ops.infraction_notices, export_date: null, export_version: null, business_key: N08, field: null, records: 1}
     - {check_name: r3_fines, reason: overpaid, source_dataset: bioguardia_ops.infraction_notices, export_date: null, export_version: null, business_key: N09, field: null, records: 2}
     - {check_name: r3_fines, reason: unmatched_payment, source_dataset: bioguardia_finance.fine_payments, export_date: null, export_version: null, business_key: P99, field: null, records: 1}
+
+# R2 (ODP-142). Telemetry sources are SQL fixtures, because a batch-only stack
+# has no such table to take column types from. bioguardia_stream_changes reads
+# Iceberg metadata, so each test fixes its answer: the clock dates to read and
+# the file state of each.
+- name: stream_landed_counts_events_on_their_generation_day
+  description: >-
+    Device A on 10-01: 3 distinct readings (one with 2 extra copies), one of
+    them dated 10-02 by a clock 2 minutes ahead, and one quarantined for a
+    clock at 2000-01-01: all four count on 10-01, in three clock dates. Its
+    id holds a hyphen (site-A). Health with an invalid payload landed but is
+    not a clock finding. Two quarantine records without a time and one id are
+    one event and one copy. Ids of another shape are 'unidentified'. Alerts:
+    3 Bronze records, 2 ids.
+  model: mart_bioguardia_stream_landed
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_stream_ready: true
+      bioguardia_stream_changes:
+        dates: ['1970-01-01', '2000-01-01', '2026-10-01', '2026-10-02']
+        states:
+        - ['1970-01-01', health, '1']
+        - ['2000-01-01', readings, '2']
+        - ['2026-10-01', readings, '3']
+        - ['2026-10-01', health, '4']
+        - ['2026-10-01', alerts, '5']
+        - ['2026-10-02', readings, '6']
+  given:
+  - input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows: []
+  - input: source('silver_telemetry', 'bioguardia_telemetry__readings')
+    format: sql
+    rows: &readings_landed |
+      select date_trunc('hour', event_time) as event_hour, event_id, _copies, kafka_partition, kafka_offset, kafka_ts, event_time
+      from (values
+        ('site-A-20261001-R000000', 3, 2, bigint '10', timestamp '2026-10-01 08:00:01.000000 UTC', timestamp '2026-10-01 08:00:00.000000 UTC'),
+        ('site-A-20261001-R000001', 1, 2, bigint '11', timestamp '2026-10-01 08:10:01.000000 UTC', timestamp '2026-10-01 08:10:00.000000 UTC'),
+        ('site-A-20261001-R000003', 1, 2, bigint '19', timestamp '2026-10-01 23:59:31.000000 UTC', timestamp '2026-10-02 00:01:30.000000 UTC'),
+        ('no-shape', 1, 0, bigint '5', timestamp '2026-10-01 09:00:00.000000 UTC', timestamp '2026-10-01 09:00:00.000000 UTC'),
+        ('B-20261399-R000001', 1, 0, bigint '6', timestamp '2026-10-01 09:00:01.000000 UTC', timestamp '2026-10-01 09:00:00.000000 UTC')
+      ) as t (event_id, _copies, kafka_partition, kafka_offset, kafka_ts, event_time)
+  - input: source('silver_telemetry', 'bioguardia_telemetry__readings_quarantine')
+    format: sql
+    rows: &readings_quarantined |
+      select date_trunc('hour', event_time) as event_hour, reason, event_id, _copies, kafka_partition, kafka_offset, kafka_ts, event_time
+      from (values
+        ('clock_behind', 'site-A-20261001-R000002', 2, 2, bigint '12', timestamp '2026-10-01 08:20:01.000000 UTC', timestamp '2000-01-01 00:00:05.000000 UTC')
+      ) as t (reason, event_id, _copies, kafka_partition, kafka_offset, kafka_ts, event_time)
+  - input: source('silver_telemetry', 'bioguardia_telemetry__health')
+    format: sql
+    rows: &health_landed |
+      select date_trunc('hour', event_time) as event_hour, event_id, _copies, kafka_partition, kafka_offset, kafka_ts, event_time
+      from (values
+        ('site-A-20261001-H000000', 1, 1, bigint '0', timestamp '2026-10-01 08:00:02.000000 UTC', timestamp '2026-10-01 08:00:00.000000 UTC')
+      ) as t (event_id, _copies, kafka_partition, kafka_offset, kafka_ts, event_time)
+  - input: source('silver_telemetry', 'bioguardia_telemetry__health_quarantine')
+    format: sql
+    rows: &health_quarantined |
+      select date_trunc('hour', event_time) as event_hour, reason, event_id, _copies, kafka_partition, kafka_offset, kafka_ts, event_time
+      from (values
+        ('invalid_payload', 'site-A-20261001-H000001', 1, 1, bigint '1', timestamp '2026-10-01 08:05:02.000000 UTC', timestamp '2026-10-01 08:05:00.000000 UTC'),
+        ('event_time_invalid', 'site-A-20261001-H000002', 1, 1, bigint '2', timestamp '2026-10-01 08:06:02.000000 UTC', cast(null as timestamp(6) with time zone)),
+        ('event_time_invalid', 'site-A-20261001-H000002', 1, 1, bigint '3', timestamp '2026-10-01 08:06:03.000000 UTC', cast(null as timestamp(6) with time zone))
+      ) as t (reason, event_id, _copies, kafka_partition, kafka_offset, kafka_ts, event_time)
+  - input: source('bronze_telemetry', 'bioguardia_telemetry__alerts')
+    format: sql
+    rows: &alerts_landed |
+      select event_day, event_id, kafka_partition, kafka_offset, kafka_ts
+      from (values
+        (date '2026-10-01', 'site-A-20261001-A000000', 0, bigint '0', timestamp '2026-10-01 10:00:00.000000 UTC'),
+        (date '2026-10-01', 'site-A-20261001-A000000', 0, bigint '1', timestamp '2026-10-01 10:00:09.000000 UTC'),
+        (date '2026-10-01', 'site-A-20261001-A000001', 0, bigint '2', timestamp '2026-10-01 11:00:00.000000 UTC')
+      ) as t (event_day, event_id, kafka_partition, kafka_offset, kafka_ts)
+  expect:
+    rows:
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: readings, device_id: site-A, events: 2, copies: 2, clock_skew_events: 0, last_position: 1, kafka_partition: 2, first_offset: 10, source_state: 3}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-01, stream: readings, device_id: site-A, events: 1, copies: 0, clock_skew_events: 0, last_position: 3, kafka_partition: 2, first_offset: 19, source_state: 6}
+    - {clock_date: 2000-01-01, utc_date: 2026-10-01, stream: readings, device_id: site-A, events: 1, copies: 1, clock_skew_events: 1, last_position: 2, kafka_partition: 2, first_offset: 12, source_state: 2}
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: readings, device_id: unidentified, events: 2, copies: 0, clock_skew_events: 0, last_position: null, kafka_partition: 0, first_offset: 5, source_state: 3}
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: health, device_id: site-A, events: 2, copies: 0, clock_skew_events: 0, last_position: 1, kafka_partition: 1, first_offset: 0, source_state: 4}
+    - {clock_date: 1970-01-01, utc_date: 2026-10-01, stream: health, device_id: site-A, events: 1, copies: 1, clock_skew_events: 0, last_position: 2, kafka_partition: 1, first_offset: 2, source_state: 1}
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: alerts, device_id: site-A, events: 2, copies: 1, clock_skew_events: 0, last_position: 1, kafka_partition: 0, first_offset: 0, source_state: 5}
+
+- name: stream_landed_reads_only_the_changed_dates
+  description: >-
+    Only 10-02 changed: the rows of 10-01, 2000-01-01, the quarantine without
+    a time and the alerts of 10-01 are not read.
+  model: mart_bioguardia_stream_landed
+  overrides:
+    macros:
+      is_incremental: true
+      bioguardia_stream_ready: true
+      bioguardia_stream_changes:
+        dates: ['2026-10-02']
+        states:
+        - ['2026-10-02', readings, '7']
+  given: &landed_inputs
+  - input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows: []
+  - input: source('silver_telemetry', 'bioguardia_telemetry__readings')
+    format: sql
+    rows: *readings_landed
+  - input: source('silver_telemetry', 'bioguardia_telemetry__readings_quarantine')
+    format: sql
+    rows: *readings_quarantined
+  - input: source('silver_telemetry', 'bioguardia_telemetry__health')
+    format: sql
+    rows: *health_landed
+  - input: source('silver_telemetry', 'bioguardia_telemetry__health_quarantine')
+    format: sql
+    rows: *health_quarantined
+  - input: source('bronze_telemetry', 'bioguardia_telemetry__alerts')
+    format: sql
+    rows: *alerts_landed
+  expect:
+    rows:
+    - {clock_date: 2026-10-02, utc_date: 2026-10-01, stream: readings, device_id: site-A, events: 1, last_position: 3, source_state: 7}
+
+- name: stream_landed_is_empty_without_telemetry_tables
+  description: A batch-only stack (ODP-187) has no telemetry table; the model is empty.
+  model: mart_bioguardia_stream_landed
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_stream_ready: false
+      bioguardia_stream_changes: {dates: [], states: []}
+  given: *landed_inputs
+  expect:
+    rows: []
+
+# The completeness fixtures share one stream: it starts on 10-01 10:00Z at
+# offset 0, and readings and health have both reached 10-03 15:00Z (the P
+# rows), which is exactly when 10-02 closes: 24:00 + 12 h buffer + 3 h.
+- name: stream_completeness_classifies_the_loss_of_each_device
+  description: >-
+    On 10-02: A nothing missing (one event landed under clock date 2000-01-01,
+    2 copies do not count as events); B 3 missing, 3 dropped; C 4 missing, 4
+    skipped in two stops (the detail record landed twice in Bronze, and a
+    second restart from the same checkpoint reports the first stop again: each
+    counts once); D 3 readings and 2 health missing, 2 dropped, 2 skipped, 1
+    unexplained, which a stop counted twice would hide;
+    E 1 missing, 4 reported skipped: 1 skipped, 3 above the loss; F landed
+    nothing at all: 5 unexplained; G landed one reading above its count, which
+    does not hide its missing health event; H has no counters row.
+  model: mart_bioguardia_stream_completeness
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_stream_ready: true
+      bioguardia_stream_checked: true
+  given:
+  - input: ref('mart_bioguardia_stream_landed')
+    rows:
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: readings, device_id: P, events: 1, copies: 0, clock_skew_events: 0, last_position: 0, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-10-01 10:00:00 UTC', last_event_time: '2026-10-01 10:00:00 UTC'}
+    - {clock_date: 2026-10-03, utc_date: 2026-10-03, stream: readings, device_id: P, events: 1, copies: 0, clock_skew_events: 0, last_position: 0, kafka_partition: 0, first_offset: 90, first_kafka_ts: '2026-10-03 00:00:01 UTC', last_event_time: '2026-10-03 15:00:00 UTC'}
+    - {clock_date: 2026-10-03, utc_date: 2026-10-03, stream: health, device_id: P, events: 1, copies: 0, clock_skew_events: 0, last_position: 0, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-10-01 10:00:01 UTC', last_event_time: '2026-10-03 15:00:00 UTC'}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: readings, device_id: A, events: 9, copies: 2, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 20, first_kafka_ts: '2026-10-02 00:00:01 UTC', last_event_time: '2026-10-02 23:00:00 UTC'}
+    - {clock_date: 2000-01-01, utc_date: 2026-10-02, stream: readings, device_id: A, events: 1, copies: 0, clock_skew_events: 1, last_position: 4, kafka_partition: 0, first_offset: 30, first_kafka_ts: '2026-10-02 05:00:01 UTC', last_event_time: null}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: health, device_id: A, events: 10, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 20, first_kafka_ts: '2026-10-02 00:00:01 UTC', last_event_time: '2026-10-02 23:00:00 UTC'}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: alerts, device_id: A, events: 1, copies: 1, clock_skew_events: 0, last_position: 0, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-10-02 04:00:01 UTC', last_event_time: null}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: readings, device_id: B, events: 7, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 21, first_kafka_ts: '2026-10-02 00:00:01 UTC', last_event_time: '2026-10-02 23:00:00 UTC'}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: readings, device_id: C, events: 6, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 22, first_kafka_ts: '2026-10-02 00:00:01 UTC', last_event_time: '2026-10-02 23:00:00 UTC'}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: readings, device_id: D, events: 7, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 23, first_kafka_ts: '2026-10-02 00:00:01 UTC', last_event_time: '2026-10-02 23:00:00 UTC'}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: health, device_id: D, events: 8, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 24, first_kafka_ts: '2026-10-02 00:00:01 UTC', last_event_time: '2026-10-02 23:00:00 UTC'}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: readings, device_id: E, events: 9, copies: 0, clock_skew_events: 0, last_position: 8, kafka_partition: 0, first_offset: 25, first_kafka_ts: '2026-10-02 00:00:01 UTC', last_event_time: '2026-10-02 23:00:00 UTC'}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: readings, device_id: G, events: 11, copies: 0, clock_skew_events: 0, last_position: 10, kafka_partition: 0, first_offset: 26, first_kafka_ts: '2026-10-02 00:00:01 UTC', last_event_time: '2026-10-02 23:00:00 UTC'}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: health, device_id: G, events: 9, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 27, first_kafka_ts: '2026-10-02 00:00:01 UTC', last_event_time: '2026-10-02 23:00:00 UTC'}
+    - {clock_date: 2026-10-02, utc_date: 2026-10-02, stream: health, device_id: H, events: 4, copies: 0, clock_skew_events: 0, last_position: 3, kafka_partition: 0, first_offset: 28, first_kafka_ts: '2026-10-02 00:00:01 UTC', last_event_time: '2026-10-02 23:00:00 UTC'}
+  - input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows:
+    - {device_id: A, utc_date: 2026-10-02, readings_generated: 10, health_generated: 10, alerts_generated: 1, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-02-v1}
+    - {device_id: B, utc_date: 2026-10-02, readings_generated: 10, health_generated: 0, alerts_generated: 0, messages_dropped: 3, outage_seconds: 50000, execution_id: 2026-10-02-v1}
+    - {device_id: C, utc_date: 2026-10-02, readings_generated: 10, health_generated: 0, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-02-v1}
+    - {device_id: D, utc_date: 2026-10-02, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 2, outage_seconds: 50000, execution_id: 2026-10-02-v1}
+    - {device_id: E, utc_date: 2026-10-02, readings_generated: 10, health_generated: 0, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-02-v1}
+    - {device_id: F, utc_date: 2026-10-02, readings_generated: 3, health_generated: 1, alerts_generated: 1, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-02-v1}
+    - {device_id: G, utc_date: 2026-10-02, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-02-v1}
+  - input: source('bronze_telemetry', 'bioguardia_telemetry__gateway')
+    format: sql
+    rows: |
+      select record_id, to_utf8(payload) as payload, kafka_offset
+      from (values
+        ('gw-1', '{"record_type":"restart","restart_at":"2026-10-03T09:00:00.000Z","last_checkpoint":"2026-10-02T01:00:00.000Z"}', bigint '0'),
+        ('gw-1-2026-10-02-0', '{"record_type":"skipped_detail","restart_at":"2026-10-03T09:00:00.000Z","utc_date":"2026-10-02","devices":{"C":3,"D":2}}', bigint '1'),
+        ('gw-1-2026-10-02-0', '{"record_type":"skipped_detail","restart_at":"2026-10-03T09:00:00.000Z","utc_date":"2026-10-02","devices":{"C":3,"D":2}}', bigint '2'),
+        ('gw-1-2026-10-02-1', '{"record_type":"skipped_detail","restart_at":"2026-10-03T09:00:00.000Z","utc_date":"2026-10-02","devices":{"E":3}}', bigint '3'),
+        ('gw-2', '{"record_type":"restart","restart_at":"2026-10-03T09:01:00.000Z","last_checkpoint":"2026-10-02T01:00:00.000Z"}', bigint '4'),
+        ('gw-2-2026-10-02-0', '{"record_type":"skipped_detail","restart_at":"2026-10-03T09:01:00.000Z","utc_date":"2026-10-02","devices":{"C":3,"D":2,"E":4}}', bigint '5'),
+        ('gw-3', '{"record_type":"restart","restart_at":"2026-10-04T09:00:00.000Z","last_checkpoint":"2026-10-03T20:00:00.000Z"}', bigint '6'),
+        ('gw-3-2026-10-02-0', '{"record_type":"skipped_detail","restart_at":"2026-10-04T09:00:00.000Z","utc_date":"2026-10-02","devices":{"C":1}}', bigint '7'),
+        ('gw-4', 'not json', bigint '8')
+      ) as t (record_id, payload, kafka_offset)
+  expect:
+    rows:
+    - {utc_date: 2026-10-01, device_id: P, day_status: stream_partial, missing_events: null, device_dropped: null, gateway_skipped: null, unexplained: null, explained_above_missing: null, above_generated: null, clock_skew_events: 0}
+    - {utc_date: 2026-10-02, device_id: A, day_status: compared, missing_events: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 1}
+    - {utc_date: 2026-10-02, device_id: B, day_status: compared, missing_events: 3, device_dropped: 3, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0}
+    - {utc_date: 2026-10-02, device_id: C, day_status: compared, missing_events: 4, device_dropped: 0, gateway_skipped: 4, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0}
+    - {utc_date: 2026-10-02, device_id: D, day_status: compared, missing_events: 5, device_dropped: 2, gateway_skipped: 2, unexplained: 1, explained_above_missing: 0, above_generated: false, clock_skew_events: 0}
+    - {utc_date: 2026-10-02, device_id: E, day_status: compared, missing_events: 1, device_dropped: 0, gateway_skipped: 1, unexplained: 0, explained_above_missing: 3, above_generated: false, clock_skew_events: 0}
+    - {utc_date: 2026-10-02, device_id: F, day_status: compared, missing_events: 5, device_dropped: 0, gateway_skipped: 0, unexplained: 5, explained_above_missing: 0, above_generated: false, clock_skew_events: 0}
+    - {utc_date: 2026-10-02, device_id: G, day_status: compared, missing_events: 1, device_dropped: 0, gateway_skipped: 0, unexplained: 1, explained_above_missing: 0, above_generated: true, clock_skew_events: 0}
+    - {utc_date: 2026-10-02, device_id: H, day_status: compared, missing_events: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0}
+    - {utc_date: 2026-10-03, device_id: P, day_status: no_counters, missing_events: null, device_dropped: null, gateway_skipped: null, unexplained: null, explained_above_missing: null, above_generated: null, clock_skew_events: 0}
+
+- name: stream_completeness_day_status_boundaries
+  description: >-
+    The first event lands at 10-01 00:00Z exactly: 09-30 is not_streamed and
+    10-01 is whole. Health reached 10-02 15:00Z and readings one microsecond
+    less: 10-01 is still open, although its counters are in and a device lost
+    events. 10-02 has counters too and is open; 10-03 has none.
+  model: mart_bioguardia_stream_completeness
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_stream_ready: true
+      bioguardia_stream_checked: true
+  given:
+  - input: ref('mart_bioguardia_stream_landed')
+    rows:
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: readings, device_id: A, events: 5, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-10-01 00:00:00 UTC', last_event_time: '2026-10-02 14:59:59.999999 UTC'}
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: health, device_id: A, events: 5, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 1, first_offset: 0, first_kafka_ts: '2026-10-01 00:00:09 UTC', last_event_time: '2026-10-02 15:00:00 UTC'}
+    - {clock_date: 2026-10-03, utc_date: 2026-10-03, stream: health, device_id: A, events: 1, copies: 0, clock_skew_events: 0, last_position: 0, kafka_partition: 1, first_offset: 50, first_kafka_ts: '2026-10-03 00:00:09 UTC', last_event_time: null}
+  - input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows: &counters_of_three_days
+    - {device_id: A, utc_date: 2026-09-30, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-09-30-v1}
+    - {device_id: A, utc_date: 2026-10-01, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-01-v1}
+    - {device_id: A, utc_date: 2026-10-02, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-02-v1}
+  - input: source('bronze_telemetry', 'bioguardia_telemetry__gateway')
+    format: sql
+    rows: &no_gateway |
+      select cast(null as varchar) as record_id, cast(null as varbinary) as payload, cast(null as bigint) as kafka_offset where false
+  expect:
+    rows:
+    - {utc_date: 2026-09-30, device_id: A, day_status: not_streamed, missing_events: null, unexplained: null}
+    - {utc_date: 2026-10-01, device_id: A, day_status: open, missing_events: null, unexplained: null}
+    - {utc_date: 2026-10-02, device_id: A, day_status: open, missing_events: null, unexplained: null}
+    - {utc_date: 2026-10-03, device_id: A, day_status: no_counters, missing_events: null, unexplained: null}
+
+- name: stream_completeness_an_expired_partition_head_moves_the_start
+  description: >-
+    Readings start at offset 0 on 10-01 00:00Z, but the first health offset
+    that landed is 500, on 10-01 06:00Z: Kafka had expired the ones before, so
+    10-01 is stream_partial and its missing health events are not a loss.
+  model: mart_bioguardia_stream_completeness
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_stream_ready: true
+      bioguardia_stream_checked: true
+  given:
+  - input: ref('mart_bioguardia_stream_landed')
+    rows:
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: readings, device_id: A, events: 10, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-10-01 00:00:00 UTC', last_event_time: '2026-10-05 00:00:00 UTC'}
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: health, device_id: A, events: 5, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 1, first_offset: 500, first_kafka_ts: '2026-10-01 06:00:00 UTC', last_event_time: '2026-10-05 00:00:00 UTC'}
+  - input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows: *counters_of_three_days
+  - input: source('bronze_telemetry', 'bioguardia_telemetry__gateway')
+    format: sql
+    rows: *no_gateway
+  expect:
+    rows:
+    - {utc_date: 2026-09-30, device_id: A, day_status: not_streamed, unexplained: null}
+    - {utc_date: 2026-10-01, device_id: A, day_status: stream_partial, unexplained: null}
+    - {utc_date: 2026-10-02, device_id: A, day_status: compared, unexplained: 20}
+
+- name: stream_completeness_without_telemetry_measures_nothing
+  description: A batch-only stack (ODP-187) has counters and no stream; no day shows a loss or a zero.
+  model: mart_bioguardia_stream_completeness
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_stream_ready: false
+      bioguardia_stream_checked: true
+  given:
+  - input: ref('mart_bioguardia_stream_landed')
+    rows: []
+  - input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows: *counters_of_three_days
+  - input: source('bronze_telemetry', 'bioguardia_telemetry__gateway')
+    format: sql
+    rows: *no_gateway
+  expect:
+    rows:
+    - {utc_date: 2026-09-30, device_id: A, day_status: not_streamed, missing_events: null, device_dropped: null, gateway_skipped: null, unexplained: null, explained_above_missing: null}
+    - {utc_date: 2026-10-01, device_id: A, day_status: not_streamed, missing_events: null, device_dropped: null, gateway_skipped: null, unexplained: null, explained_above_missing: null}
+    - {utc_date: 2026-10-02, device_id: A, day_status: not_streamed, missing_events: null, device_dropped: null, gateway_skipped: null, unexplained: null, explained_above_missing: null}
+
+- name: stream_completeness_first_build_on_unchecked_silver_compares_no_day
+  description: >-
+    The telemetry Silver checks have not passed. A first build still fills the
+    table, and the day that would be compared stays open.
+  model: mart_bioguardia_stream_completeness
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_stream_ready: true
+      bioguardia_stream_checked: false
+  given: &completeness_one_closed_day
+  - input: ref('mart_bioguardia_stream_landed')
+    rows:
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: readings, device_id: A, events: 8, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-10-01 00:00:00 UTC', last_event_time: '2026-10-05 00:00:00 UTC'}
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: health, device_id: A, events: 10, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-10-01 00:00:00 UTC', last_event_time: '2026-10-05 00:00:00 UTC'}
+  - input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows:
+    - {device_id: A, utc_date: 2026-10-01, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 1, outage_seconds: 50000, execution_id: 2026-10-01-v2}
+  - input: source('bronze_telemetry', 'bioguardia_telemetry__gateway')
+    format: sql
+    rows: *no_gateway
+  - input: this
+    rows: []
+  expect:
+    rows:
+    - {utc_date: 2026-10-01, device_id: A, day_status: open, missing_events: null, unexplained: null}
+
+- name: stream_completeness_unchecked_silver_changes_nothing_later
+  description: The same inputs on an incremental build return no row, so the table stays as it was.
+  model: mart_bioguardia_stream_completeness
+  overrides:
+    macros:
+      is_incremental: true
+      bioguardia_stream_ready: true
+      bioguardia_stream_checked: false
+  given: *completeness_one_closed_day
+  expect:
+    rows: []
+
+- name: stream_completeness_a_new_counters_version_redoes_the_day
+  description: >-
+    The stored day came from version 1 (another day_build_id) and had device
+    Z, which version 2 no longer has. The day is computed again from version
+    2: Z is not returned, so the strategy deletes its row.
+  model: mart_bioguardia_stream_completeness
+  overrides:
+    macros:
+      is_incremental: true
+      bioguardia_stream_ready: true
+      bioguardia_stream_checked: true
+  given:
+  - input: ref('mart_bioguardia_stream_landed')
+    rows:
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: readings, device_id: A, events: 8, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-10-01 00:00:00 UTC', last_event_time: '2026-10-05 00:00:00 UTC'}
+    - {clock_date: 2026-10-01, utc_date: 2026-10-01, stream: health, device_id: A, events: 10, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-10-01 00:00:00 UTC', last_event_time: '2026-10-05 00:00:00 UTC'}
+  - input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows:
+    - {device_id: A, utc_date: 2026-10-01, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 1, outage_seconds: 50000, execution_id: 2026-10-01-v2}
+  - input: source('bronze_telemetry', 'bioguardia_telemetry__gateway')
+    format: sql
+    rows: *no_gateway
+  - input: this
+    rows:
+    - {utc_date: 2026-10-01, device_id: A, day_status: compared, unexplained: 0, day_build_id: from-version-1}
+    - {utc_date: 2026-10-01, device_id: Z, day_status: compared, unexplained: 0, day_build_id: from-version-1}
+  expect:
+    rows:
+    - {utc_date: 2026-10-01, device_id: A, day_status: compared, missing_events: 2, device_dropped: 1, unexplained: 1, counters_execution_id: 2026-10-01-v2}
+
+- name: stream_completeness_a_compared_day_stays_compared
+  description: >-
+    The three days were compared. Then the stream lost everything before 10-03
+    06:00Z (its first landed offset is now above 0) and after 10-03 07:00Z:
+    by the rules of a new day, 09-30 to 10-02 are not_streamed. They stay
+    compared and their loss shows. 10-04 was open and is judged as new.
+  model: mart_bioguardia_stream_completeness
+  overrides:
+    macros:
+      is_incremental: true
+      bioguardia_stream_ready: true
+      bioguardia_stream_checked: true
+  given:
+  - input: ref('mart_bioguardia_stream_landed')
+    rows:
+    - {clock_date: 2026-10-03, utc_date: 2026-10-03, stream: readings, device_id: A, events: 1, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 700, first_kafka_ts: '2026-10-03 06:00:00 UTC', last_event_time: '2026-10-03 07:00:00 UTC'}
+    - {clock_date: 2026-10-03, utc_date: 2026-10-03, stream: health, device_id: A, events: 1, copies: 0, clock_skew_events: 0, last_position: 9, kafka_partition: 0, first_offset: 700, first_kafka_ts: '2026-10-03 06:00:00 UTC', last_event_time: '2026-10-03 07:00:00 UTC'}
+    - {clock_date: 2026-10-04, utc_date: 2026-10-04, stream: health, device_id: A, events: 1, copies: 0, clock_skew_events: 0, last_position: 0, kafka_partition: 0, first_offset: 900, first_kafka_ts: '2026-10-04 06:00:00 UTC', last_event_time: null}
+  - input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows:
+    - {device_id: A, utc_date: 2026-09-30, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-09-30-v1}
+    - {device_id: A, utc_date: 2026-10-01, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-01-v1}
+    - {device_id: A, utc_date: 2026-10-02, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-02-v1}
+    - {device_id: A, utc_date: 2026-10-04, readings_generated: 10, health_generated: 10, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-04-v1}
+  - input: source('bronze_telemetry', 'bioguardia_telemetry__gateway')
+    format: sql
+    rows: *no_gateway
+  - input: this
+    rows:
+    - {utc_date: 2026-09-30, device_id: A, day_status: compared, unexplained: 0, day_build_id: before-the-loss}
+    - {utc_date: 2026-10-01, device_id: A, day_status: compared, unexplained: 0, day_build_id: before-the-loss}
+    - {utc_date: 2026-10-02, device_id: A, day_status: compared, unexplained: 0, day_build_id: before-the-loss}
+    - {utc_date: 2026-10-04, device_id: A, day_status: open, unexplained: null, day_build_id: before-the-loss}
+  expect:
+    rows:
+    - {utc_date: 2026-09-30, device_id: A, day_status: compared, unexplained: 20}
+    - {utc_date: 2026-10-01, device_id: A, day_status: compared, unexplained: 20}
+    - {utc_date: 2026-10-02, device_id: A, day_status: compared, unexplained: 20}
+    - {utc_date: 2026-10-03, device_id: A, day_status: stream_partial, unexplained: null}
+    - {utc_date: 2026-10-04, device_id: A, day_status: open, unexplained: null}
+
+- name: stream_completeness_names_a_gateway_stop_without_counts
+  description: >-
+    gap_too_long from 10-02 06:00Z to 10-03 09:00Z touches 10-01 (12 h of
+    buffered uploads before it), 10-02 and 10-03. checkpoint_unreadable on
+    10-06 touches 10-05 and 10-06. The loss stays unexplained.
+  model: mart_bioguardia_stream_completeness
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_stream_ready: true
+      bioguardia_stream_checked: true
+  given:
+  - input: ref('mart_bioguardia_stream_landed')
+    rows:
+    - {clock_date: 2026-09-30, utc_date: 2026-09-30, stream: readings, device_id: P, events: 1, copies: 0, clock_skew_events: 0, last_position: 0, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-09-30 00:00:00 UTC', last_event_time: '2026-10-09 00:00:00 UTC'}
+    - {clock_date: 2026-09-30, utc_date: 2026-09-30, stream: health, device_id: P, events: 1, copies: 0, clock_skew_events: 0, last_position: 0, kafka_partition: 0, first_offset: 0, first_kafka_ts: '2026-09-30 00:00:00 UTC', last_event_time: '2026-10-09 00:00:00 UTC'}
+  - input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows:
+    - {device_id: P, utc_date: 2026-09-30, readings_generated: 1, health_generated: 1, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-09-30-v1}
+    - {device_id: P, utc_date: 2026-10-01, readings_generated: 2, health_generated: 0, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-01-v1}
+    - {device_id: P, utc_date: 2026-10-02, readings_generated: 2, health_generated: 0, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-02-v1}
+    - {device_id: P, utc_date: 2026-10-04, readings_generated: 2, health_generated: 0, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-04-v1}
+    - {device_id: P, utc_date: 2026-10-05, readings_generated: 2, health_generated: 0, alerts_generated: 0, messages_dropped: 0, outage_seconds: 0, execution_id: 2026-10-05-v1}
+  - input: source('bronze_telemetry', 'bioguardia_telemetry__gateway')
+    format: sql
+    rows: |
+      select record_id, to_utf8(payload) as payload, kafka_offset
+      from (values
+        ('gw-1', '{"record_type":"gap_too_long","restart_at":"2026-10-03T09:00:00.000Z","last_checkpoint":"2026-10-02T06:00:00.000Z"}', bigint '0'),
+        ('gw-2', '{"record_type":"checkpoint_unreadable","restart_at":"2026-10-06T09:00:00.000Z"}', bigint '1')
+      ) as t (record_id, payload, kafka_offset)
+  expect:
+    rows:
+    - {utc_date: 2026-09-30, device_id: P, unexplained: 0, gateway_gap: null}
+    - {utc_date: 2026-10-01, device_id: P, unexplained: 2, gateway_gap: gap_too_long}
+    - {utc_date: 2026-10-02, device_id: P, unexplained: 2, gateway_gap: gap_too_long}
+    - {utc_date: 2026-10-04, device_id: P, unexplained: 2, gateway_gap: null}
+    - {utc_date: 2026-10-05, device_id: P, unexplained: 2, gateway_gap: checkpoint_unreadable}
+
+- name: stream_findings_one_per_device_and_reason
+  description: >-
+    One device per reason on a compared day. The smoke_heat median is 100
+    (100, 100, 100, 100, 200, 201): 200 is not a burst, 201 is, although BURST
+    changed its type on 10-05 (the version of the day counts). NOTYPE1 and
+    NOTYPE2 have no version, so 900 against 10 is no burst. An outage with
+    drops is device_dropped only. The unidentified row gives event_unidentified
+    and no device finding. 10-03 is open: one finding, 2 devices, whatever its
+    rows say.
+  model: fct_bioguardia_stream_findings
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_stream_checked: true
+  given:
+  - input: ref('mart_bioguardia_stream_landed')
+    rows: []
+  - input: ref('mart_bioguardia_stream_completeness')
+    rows: &completeness_reasons
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: CLEAN, day_status: compared, readings_generated: 100, readings_landed: 100, readings_copies: 2, health_copies: 1, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: LOST, day_status: compared, readings_generated: 100, readings_landed: 91, readings_copies: 3, health_copies: 0, alerts_copies: 0, device_dropped: 4, gateway_skipped: 3, unexplained: 2, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 60000, counters_execution_id: v1}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: OUT, day_status: compared, readings_generated: 100, readings_landed: 100, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 5, above_generated: true, clock_skew_events: 7, outage_seconds: 60, counters_execution_id: v1}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: TWICE, day_status: compared, readings_generated: 200, readings_landed: 200, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: BURST, day_status: compared, readings_generated: 201, readings_landed: 201, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: FLAT, day_status: compared, readings_generated: 100, readings_landed: 100, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: NOTYPE1, day_status: compared, readings_generated: 10, readings_landed: 10, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: NOTYPE2, day_status: compared, readings_generated: 900, readings_landed: 900, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: NOROW, day_status: compared, readings_generated: null, readings_landed: 4, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: null, counters_execution_id: null}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: unidentified, day_status: compared, readings_generated: null, readings_landed: 6, health_landed: 0, alerts_landed: 0, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: null, counters_execution_id: null}
+    - {utc_date: 2026-10-03, day_build_id: b3, device_id: LOST, day_status: open, readings_generated: 100, readings_landed: 1, readings_copies: 9, health_copies: 0, alerts_copies: 0, clock_skew_events: 3, outage_seconds: 60, counters_execution_id: v1}
+    - {utc_date: 2026-10-03, day_build_id: b3, device_id: OUT, day_status: open, readings_generated: 100, readings_landed: 1, readings_copies: 0, health_copies: 0, alerts_copies: 0, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
+  - &stream_devices_manifest
+    input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: devices, change_type: snapshot, export_date: "2026-10-05", export_version: 1}
+  - &stream_devices_applied
+    input: source('silver_audit', 'scd2_applied')
+    rows:
+    - {source_id: bioguardia_ops, dataset: devices, execution_id: 2026-10-05-v1, outcome: applied}
+  - &stream_devices
+    input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: CLEAN, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: LOST, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: OUT, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: TWICE, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: BURST, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-05 00:00:00.000000 -03:00"}
+    - {device_id: BURST, device_type: weather_station, valid_from: "2026-10-05 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: FLAT, device_type: smoke_heat, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+  expect:
+    rows:
+    - {reason: unexplained_loss, source_dataset: bioguardia_telemetry, utc_date: 2026-10-02, business_key: LOST/2026-10-02, records: 2, day_build_id: b2}
+    - {reason: device_dropped, source_dataset: bioguardia_ops.device_daily_counters, utc_date: 2026-10-02, business_key: LOST/2026-10-02, records: 4, day_build_id: b2}
+    - {reason: gateway_skipped, source_dataset: bioguardia_telemetry.gateway, utc_date: 2026-10-02, business_key: LOST/2026-10-02, records: 3, day_build_id: b2}
+    - {reason: explained_above_missing, source_dataset: bioguardia_telemetry, utc_date: 2026-10-02, business_key: OUT/2026-10-02, records: 5, day_build_id: b2}
+    - {reason: unexpected_event, source_dataset: bioguardia_telemetry, utc_date: 2026-10-02, business_key: OUT/2026-10-02, records: 1, day_build_id: b2}
+    - {reason: device_outage, source_dataset: bioguardia_ops.device_daily_counters, utc_date: 2026-10-02, business_key: OUT/2026-10-02, records: 1, day_build_id: b2}
+    - {reason: clock_skew, source_dataset: bioguardia_telemetry, utc_date: 2026-10-02, business_key: OUT/2026-10-02, records: 7, day_build_id: b2}
+    - {reason: reading_burst, source_dataset: bioguardia_ops.device_daily_counters, utc_date: 2026-10-02, business_key: BURST/2026-10-02, records: 201, day_build_id: b2}
+    - {reason: counters_missing, source_dataset: bioguardia_ops.device_daily_counters, utc_date: 2026-10-02, business_key: NOROW/2026-10-02, records: 1, day_build_id: b2}
+    - {reason: duplicate_events, source_dataset: bioguardia_telemetry.readings, utc_date: 2026-10-02, business_key: 2026-10-02/readings, records: 5, day_build_id: b2}
+    - {reason: duplicate_events, source_dataset: bioguardia_telemetry.health, utc_date: 2026-10-02, business_key: 2026-10-02/health, records: 1, day_build_id: b2}
+    - {reason: event_unidentified, source_dataset: bioguardia_telemetry.readings, utc_date: 2026-10-02, business_key: 2026-10-02/readings, records: 6, day_build_id: b2}
+    - {reason: open, source_dataset: bioguardia_telemetry, utc_date: 2026-10-03, business_key: 2026-10-03, records: 2, day_build_id: b3}
+
+- name: stream_findings_only_of_the_days_built_again
+  description: The stored findings of 10-02 carry its current build id; only 10-03 is returned.
+  model: fct_bioguardia_stream_findings
+  overrides:
+    macros:
+      is_incremental: true
+      bioguardia_stream_checked: true
+  given:
+  - input: ref('mart_bioguardia_stream_landed')
+    rows: []
+  - input: ref('mart_bioguardia_stream_completeness')
+    rows: *completeness_reasons
+  - *stream_devices_manifest
+  - *stream_devices_applied
+  - *stream_devices
+  - input: this
+    rows:
+    - {utc_date: 2026-10-02, finding_id: x, reason: device_dropped, day_build_id: b2}
+    - {utc_date: 2026-10-03, finding_id: y, reason: no_counters, day_build_id: older}
+  expect:
+    rows:
+    - {reason: open, utc_date: 2026-10-03, records: 2, day_build_id: b3}

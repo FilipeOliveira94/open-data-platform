@@ -8,6 +8,12 @@
 -- drop. A drop that failed its manifest checks landed nothing, so its date has
 -- no manifest row in Silver and shows here as drop_landed = false. Gold never
 -- fills that date (docs/BIOGUARDIA.md, "Data available").
+--
+-- telemetry_held, the same on every row: the build that wrote these days left
+-- a telemetry mart at its last result (ODP-204, macros/
+-- bioguardia_telemetry.sql), so the record of loaded days names none of them
+-- anew. The telemetry marts read this table, so a build that writes it also
+-- reaches them.
 with manifest as (
   select 'bioguardia_ops' as source_id, export_date, export_version, table_count, "rows"
   from {{ source('silver', 'bioguardia_ops__export_manifest') }}
@@ -47,7 +53,8 @@ select
   l.export_version,
   l.tables_in_drop,
   coalesce(l.tables_landed, 0) as tables_landed,
-  coalesce(l.rows_landed, 0) as rows_landed
+  coalesce(l.rows_landed, 0) as rows_landed,
+  {{ 'true' if bioguardia_telemetry_marts_held() else 'false' }} as telemetry_held
 from spine as s
 left join landed as l
   on l.source_id = s.source_id

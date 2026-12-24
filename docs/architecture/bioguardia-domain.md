@@ -26,7 +26,7 @@ The volumes in this document are the design targets at scale 1. P11-02 and P11-0
 | --- | --- | --- | --- | --- |
 | Early wildfire and illegal deforestation detection | Minutes | `fire_hotspots`, `deforestation_alerts`, `incidents`, `citizen_reports`, `acoustic_detections` (chainsaw, gunshot) | `readings` (smoke, heat, weather), `alerts` | ODP-102 (wildfire, Stage 2), ODP-138 (deforestation response, Stage 1) |
 | Wildlife biodiversity and acoustic monitoring | Daily, weekly | `acoustic_recordings`, `acoustic_detections`, `camera_trap_images`, `species` | `alerts` (human presence) | ODP-103 (Stage 1) |
-| Watershed flood and drought | Hourly | `zones`, `devices` | `readings` (river gauges, soil moisture, rain) | ODP-102 (Stage 2) |
+| Watershed flood and drought | Hourly | `zones`, `devices` | `readings` (river gauges, soil moisture, rain), `alerts` (high water) | ODP-204, ODP-205 (Stage 2) |
 | Reforestation and carbon | Monthly, seasonal | `planting_lots`, `soil_lab_results`, `canopy_surveys`, `species` | — | ODP-103 (Stage 1) |
 | Field operations and enforcement | Daily | `patrols`, `patrol_track_points`, `incidents`, `infraction_notices`, `fine_payments`, `staff` | — | ODP-103 (Stage 1) |
 
@@ -227,6 +227,6 @@ flowchart LR
   kafka -- ODP-98 streaming service --> tbronze[Telemetry Bronze]
   silver -- ODP-96 SCD2 --> tsilver
   tbronze -- ODP-99 --> tsilver[Telemetry Silver and hourly aggregates]
-  tsilver -- ODP-102 --> sgold[Stream Gold, Stage 2]
+  tsilver -- ODP-102, ODP-204 --> sgold[Stream Gold, Stage 2]
   tsilver -- ODP-142 R2 --> recon
 ```

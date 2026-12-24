@@ -6,7 +6,7 @@
 ARGS=…`` runs any mode.
 
 - ``run``: under a PostgreSQL advisory lock (one run at a time, DAG or
-  ``make``), read the current snapshot of the two Bronze tables and of the
+  ``make``), read the current snapshot of the Bronze tables and of the
   devices Type 2 table from the catalog, without Spark, and decide with
   :func:`telemetry_silver_rules.decide`. With nothing new it exits
   :data:`SKIP_EXIT_CODE` and starts no Spark. Otherwise it writes the plan,
@@ -83,6 +83,10 @@ DDL = (
             CHECK (check_status IN ('open', 'passed', 'failed')),
         checked_at timestamptz
     )""",
+    # The alerts stream came later (ODP-203). NULL in the runs before it, so
+    # the next run reads every alert in Bronze.
+    f"ALTER TABLE {SCHEMA}.telemetry_silver_runs"
+    " ADD COLUMN IF NOT EXISTS alerts_snapshot_id bigint",
     # A rebuild or backfill that started and did not finish: the next run
     # redoes it, so an unfinished one is never left behind silently.
     f"""CREATE TABLE IF NOT EXISTS {SCHEMA}.telemetry_silver_pending (
@@ -90,6 +94,13 @@ DDL = (
         hours_from text,
         hours_to text,
         run_label text NOT NULL,
+        started_at timestamptz NOT NULL
+    )""",
+    # A run whose Spark job started and that is not recorded yet: in flight, or
+    # killed between two table commits. checks_passed reads it (ODP-142). The
+    # next recorded run starts from the same snapshots, so it clears them all.
+    f"""CREATE TABLE IF NOT EXISTS {SCHEMA}.telemetry_silver_started (
+        run_label text PRIMARY KEY,
         started_at timestamptz NOT NULL
     )""",
 )
@@ -115,12 +126,14 @@ def _run_process(command: Sequence[str], env: Mapping[str, str]) -> int:
 def last_run(conn) -> LastRun | None:
     row = conn.execute(
         f"SELECT run_label, readings_snapshot_id, health_snapshot_id,"
-        f" devices_snapshot_id, watermark FROM {SCHEMA}.telemetry_silver_runs"
+        f" alerts_snapshot_id, devices_snapshot_id, watermark"
+        f" FROM {SCHEMA}.telemetry_silver_runs"
         " ORDER BY finished_at DESC LIMIT 1"
     ).fetchone()
     if row is None:
         return None
-    return LastRun(row[0], Snapshots(row[1], row[2], row[3]), row[4])
+    snapshots = Snapshots(readings=row[1], health=row[2], alerts=row[3], devices=row[4])
+    return LastRun(row[0], snapshots, row[5])
 
 
 def pending(conn) -> dict[str, tuple[str | None, str | None]]:
@@ -174,6 +187,7 @@ def current_snapshots(
     return Snapshots(
         readings=_snapshot(metadata_of(BRONZE_NAMESPACE, f"{SOURCE_ID}__readings")),
         health=_snapshot(metadata_of(BRONZE_NAMESPACE, f"{SOURCE_ID}__health")),
+        alerts=_snapshot(metadata_of(BRONZE_NAMESPACE, f"{SOURCE_ID}__alerts")),
         devices=_snapshot(metadata_of(devices_ns, devices_table)),
     )
 
@@ -188,20 +202,19 @@ def build_plan(
     full_rebuild: bool,
     backfill: tuple[str, str] | None,
 ) -> JobPlan:
-    """The Spark job's plan: from the last run's snapshots to the current."""
+    """The Spark job's plan: from the last run's snapshots to the current. A
+    stream the last run did not read starts from nothing."""
     fresh = full_rebuild or last is None
-    start = {
-        "readings": None if fresh else last.snapshots.readings,
-        "health": None if fresh else last.snapshots.health,
-        "devices": None if last is None else last.snapshots.devices,
-    }
-    end = {"readings": current.readings, "health": current.health, "devices": devices}
+    start = {s: None if fresh else getattr(last.snapshots, s) for s in STREAMS}
+    start["devices"] = None if last is None else last.snapshots.devices
+    end = {s: getattr(current, s) for s in STREAMS} | {"devices": devices}
     watermark = None if fresh or last.watermark is None else last.watermark.isoformat()
     return JobPlan(
         run_label=run_label,
         bucket=bucket,
         readings_table=bronze_table("readings"),
         health_table=bronze_table("health"),
+        alerts_table=bronze_table("alerts"),
         devices_table=DEVICES_TABLE,
         silver_namespace=SILVER_NAMESPACE,
         audit_namespace=AUDIT_NAMESPACE,
@@ -310,7 +323,8 @@ def _locked_run(
     )
     _say(
         f"{decision.action}: {decision.reason}; bronze readings {current.readings},"
-        f" health {current.health}; devices {decision.devices}"
+        f" health {current.health}, alerts {current.alerts};"
+        f" devices {decision.devices}"
         f" (current {current.devices}); last run"
         f" {'none' if last is None else last.run_label}"
     )
@@ -331,19 +345,24 @@ def _locked_run(
     plan_path.write_text(plan.to_json() + "\n", encoding="utf-8")
     result_path.unlink(missing_ok=True)
     kinds = ([REBUILD] if full_rebuild else []) + ([BACKFILL] if backfill else [])
-    if kinds:
-        with state_transaction(env, "telemetry silver") as conn:
-            for kind in kinds:
-                low, high = (None, None) if kind == REBUILD else backfill  # type: ignore[misc]
-                conn.execute(
-                    f"INSERT INTO {SCHEMA}.telemetry_silver_pending (kind, hours_from,"
-                    " hours_to, run_label, started_at) VALUES (%s, %s, %s, %s, %s)"
-                    " ON CONFLICT (kind) DO UPDATE SET"
-                    " hours_from = EXCLUDED.hours_from,"
-                    " hours_to = EXCLUDED.hours_to, run_label = EXCLUDED.run_label,"
-                    " started_at = EXCLUDED.started_at",
-                    (kind, low, high, run_label, started),
-                )
+    with state_transaction(env, "telemetry silver") as conn:
+        conn.execute(
+            f"INSERT INTO {SCHEMA}.telemetry_silver_started (run_label, started_at)"
+            " VALUES (%s, %s) ON CONFLICT (run_label) DO UPDATE SET"
+            " started_at = EXCLUDED.started_at",
+            (run_label, started),
+        )
+        for kind in kinds:
+            low, high = (None, None) if kind == REBUILD else backfill  # type: ignore[misc]
+            conn.execute(
+                f"INSERT INTO {SCHEMA}.telemetry_silver_pending (kind, hours_from,"
+                " hours_to, run_label, started_at) VALUES (%s, %s, %s, %s, %s)"
+                " ON CONFLICT (kind) DO UPDATE SET"
+                " hours_from = EXCLUDED.hours_from,"
+                " hours_to = EXCLUDED.hours_to, run_label = EXCLUDED.run_label,"
+                " started_at = EXCLUDED.started_at",
+                (kind, low, high, run_label, started),
+            )
     spark_dir = env.get("ODP_SPARK_DIR", "/opt/odp/spark")
     status = run_command(
         [
@@ -365,14 +384,16 @@ def _locked_run(
         conn.execute(
             f"INSERT INTO {SCHEMA}.telemetry_silver_runs (run_label, started_at,"
             " finished_at, readings_snapshot_id, health_snapshot_id,"
-            " devices_snapshot_id, full_rebuild, watermark, result, check_status)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " alerts_snapshot_id, devices_snapshot_id, full_rebuild, watermark,"
+            " result, check_status)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 run_label,
                 started,
                 now(),
                 current.readings,
                 current.health,
+                current.alerts,
                 decision.devices,
                 full_rebuild,
                 None if watermark is None else datetime.fromisoformat(watermark),
@@ -387,6 +408,7 @@ def _locked_run(
                 f"DELETE FROM {SCHEMA}.telemetry_silver_pending WHERE kind = ANY(%s)",
                 (done,),
             )
+        conn.execute(f"DELETE FROM {SCHEMA}.telemetry_silver_started")
     _say(f"recorded run {run_label}; check open")
     return 0
 
@@ -454,6 +476,10 @@ def check_statements(
     behind = int(BEHIND_LIMIT.total_seconds())
     out: list[tuple[str, str]] = []
     for stream in STREAMS:
+        if stream == "alerts" and snapshots is not None and snapshots.alerts is None:
+            # The last run predates ODP-203, or Bronze has no alerts table:
+            # Silver may not have the alerts tables, and no run wrote to them.
+            continue
         quarantine_ds, silver_ds = stream_tables(stream)[:2]
         hours = (
             f"SELECT DISTINCT event_hour FROM {audit} WHERE dataset = '{stream}'"
@@ -585,19 +611,51 @@ def _locked_check(
     return 1 if failed else 0
 
 
+def checks_passed(env: Mapping[str, str]) -> bool:
+    """Whether every run so far passed its checks and none left work undone:
+    no rebuild or backfill to redo, no run in flight or killed halfway.
+
+    True on a stack that never ran telemetry Silver. ``dbt-build`` asks this
+    before the stream reconciliation reads the tables (ODP-142).
+    """
+    with state_transaction(env, "telemetry silver") as conn:
+        found = conn.execute(
+            f"SELECT to_regclass('{SCHEMA}.telemetry_silver_runs'),"
+            f" to_regclass('{SCHEMA}.telemetry_silver_pending'),"
+            f" to_regclass('{SCHEMA}.telemetry_silver_started')"
+        ).fetchone()
+        if found is None or found[0] is None:
+            return True
+        undone = [
+            f"(SELECT count(*) FROM {SCHEMA}.{table})"
+            for table, held in (
+                ("telemetry_silver_pending", found[1]),
+                # Added by ODP-142: absent until the next Silver run.
+                ("telemetry_silver_started", found[2]),
+            )
+            if held is not None
+        ]
+        row = conn.execute(
+            f"SELECT (SELECT count(*) FROM {SCHEMA}.telemetry_silver_runs"
+            " WHERE check_status <> %s)" + "".join(f" + {count}" for count in undone),
+            (CHECK_PASSED,),
+        ).fetchone()
+    return row is not None and row[0] == 0
+
+
 def status(env: Mapping[str, str], limit: int = 10) -> int:
     with state_transaction(env, "telemetry silver") as conn:
         for statement in DDL:
             conn.execute(statement)
         rows = conn.execute(
             f"SELECT run_label, finished_at, readings_snapshot_id,"
-            f" health_snapshot_id, devices_snapshot_id, watermark, check_status,"
-            f" result FROM {SCHEMA}.telemetry_silver_runs"
+            f" health_snapshot_id, alerts_snapshot_id, devices_snapshot_id,"
+            f" watermark, check_status, result FROM {SCHEMA}.telemetry_silver_runs"
             " ORDER BY finished_at DESC LIMIT %s",
             (limit,),
         ).fetchall()
     for row in rows:
-        result = row[7] if isinstance(row[7], dict) else json.loads(row[7])
+        result = row[8] if isinstance(row[8], dict) else json.loads(row[8])
         streams = result.get("streams", {})
         parts = []
         for stream, stats in streams.items():
@@ -608,7 +666,8 @@ def status(env: Mapping[str, str], limit: int = 10) -> int:
             )
         _say(
             f"{row[0]} at {row[1]:%Y-%m-%dT%H:%M}Z: snapshots {row[2]}/{row[3]}/"
-            f"{row[4]}, watermark {row[5]}, check {row[6]}; " + "; ".join(parts)
+            f"{row[4]}/{row[5]}, watermark {row[6]}, check {row[7]}; "
+            + "; ".join(parts)
         )
     return 0
 

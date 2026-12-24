@@ -18,13 +18,29 @@
 # - --full-rebuild needs every source's raw data on this checkout's stack.
 # - Quarantine findings need the staged Olist CSVs (data/raw/olist_*, ignored
 #   by git): copy them from the main checkout or fetch them from Kaggle.
+#
+# A worktree has no .env. ENV_FILE=<path> loads another checkout's instead, and
+# then a COMPOSE_PROJECT_NAME given by the caller wins over the file's. A `make`
+# target reads .env.example again and not ENV_FILE, so a check that takes
+# ENV_FILE must not call one.
 # shellcheck shell=bash
 
+if [[ -n "${ENV_FILE:-}" ]] && ! [[ -f "${ENV_FILE}" && -r "${ENV_FILE}" ]]; then
+  echo "ENV_FILE is not a readable file: ${ENV_FILE}" >&2
+  exit 2
+fi
+_caller_project="${COMPOSE_PROJECT_NAME:-}"
 set -a
 # shellcheck disable=SC1091
 [[ -f .env.example ]] && . ./.env.example
-# shellcheck disable=SC1091
-[[ -f .env ]] && . ./.env
+if [[ -n "${ENV_FILE:-}" ]]; then
+  # shellcheck disable=SC1090
+  . "$(realpath "${ENV_FILE}")"
+  [[ -n "${_caller_project}" ]] && COMPOSE_PROJECT_NAME="${_caller_project}"
+elif [[ -f .env ]]; then
+  # shellcheck disable=SC1091
+  . ./.env
+fi
 set +a
 
 # No check may write to the BioGuardia Gold history (ODP-187,

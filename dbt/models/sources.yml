@@ -103,6 +103,46 @@ sources:
     tables:
       - name: bioguardia_ops__devices_scd2
 
+  - name: silver_telemetry
+    database: iceberg
+    schema: silver
+    description: >-
+      Telemetry Silver (ODP-99), in the silver schema but kept out of the
+      silver source: a stream table has no promotion record and no Gold mark.
+      Only reconciliation R2 reads it (ODP-142), and it checks which files
+      changed by itself. The tables are absent on a batch-only stack.
+    tables:
+      - name: bioguardia_telemetry__readings
+      - name: bioguardia_telemetry__readings_quarantine
+      - name: bioguardia_telemetry__health
+      - name: bioguardia_telemetry__health_quarantine
+
+  - name: silver_telemetry_marts
+    database: iceberg
+    schema: silver
+    description: >-
+      The telemetry Silver tables the watershed and wildfire marts read
+      (ODP-204, ODP-102), apart from the ones of R2, so that each side holds
+      its result for its own tables only. When a mart may read them:
+      macros/bioguardia_telemetry.sql. Absent on a batch-only stack.
+    tables:
+      - name: bioguardia_telemetry__readings_device_hour
+      - name: bioguardia_telemetry__readings_zone_hour
+      - name: bioguardia_telemetry__alerts
+
+  - name: bronze_telemetry
+    database: iceberg
+    schema: bronze
+    description: >-
+      Telemetry Bronze (ODP-96), one row per Kafka record. R2 reads the
+      gateway's records here, and the alerts, because it counts every landed
+      id. The tables are absent on a batch-only stack.
+    tables:
+      - name: bioguardia_telemetry__readings
+      - name: bioguardia_telemetry__health
+      - name: bioguardia_telemetry__alerts
+      - name: bioguardia_telemetry__gateway
+
   - name: silver_audit
     database: iceberg
     schema: silver_audit

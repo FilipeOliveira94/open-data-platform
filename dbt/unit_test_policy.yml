@@ -14,6 +14,9 @@ covered:
 - fct_bioguardia_operations_quality_findings
 - fct_bioguardia_restoration_quality_findings
 - fct_bioguardia_shared_quality_findings
+- fct_bioguardia_stream_findings
+- fct_bioguardia_watershed_findings
+- fct_bioguardia_wildfire_quality_findings
 - fct_catalog_quality_findings
 - fct_crm_quality_findings
 - fct_geography_quality_findings
@@ -30,12 +33,19 @@ covered:
 - mart_bioguardia_export_control
 - mart_bioguardia_export_lineage
 - mart_bioguardia_fine_reconciliation
+- mart_bioguardia_fire_detection
 - gold_bioguardia_export_days
+- mart_bioguardia_export_days
 - mart_bioguardia_incident_lifecycle
 - mart_bioguardia_patrol_coverage
 - mart_bioguardia_planting_survival
+- mart_bioguardia_river_gauge_hours
+- mart_bioguardia_soil_drought
 - mart_bioguardia_species_activity
+- mart_bioguardia_stream_completeness
+- mart_bioguardia_stream_landed
 - mart_bioguardia_zone_diversity
+- mart_bioguardia_zone_fire_risk
 - mart_catalog_review_patterns
 - mart_customer_geography
 - mart_customer_retention
@@ -83,7 +93,6 @@ exempt:
   fct_payments: cast and rename of one Silver row
   fct_reviews: cast and rename of one Silver row
   fct_storefront_events: cast and rename of one Silver row
-  mart_bioguardia_export_days: copy of gold_bioguardia_export_days, written after every model behind a metric; test_bioguardia_semantic_layer.py checks that list
   mart_catalog_prices: plain group by one key
   mart_olist_synth_buyer_geography: plain group by over a many-to-one join
   mart_olist_synth_order_milestones: plain counts per month

@@ -3,7 +3,7 @@
 ``docker/spark/telemetry_silver.py`` runs :func:`main` through
 ``run_spark_kafka.sh``; ``python -m open_data_platform.streaming.telemetry_silver
 run`` (``make telemetry-silver``, the ``telemetry_silver_hourly`` DAG) writes the
-plan and records the result. Per stream (readings, then health):
+plan and records the result. Per stream (readings, health, then alerts):
 
 1. Read the Bronze rows appended between the plan's two snapshots (an
    Iceberg incremental append scan). Their event hours are the new-data
@@ -54,6 +54,7 @@ from open_data_platform.streaming.telemetry_silver_rules import (
     INVALID_PAYLOAD,
     LOCAL_OFFSET,
     METRICS,
+    PAYLOAD_FIELDS,
     PRIMARY,
     REASONS,
     TIME_PATTERN,
@@ -256,17 +257,14 @@ def payload_schema(stream: str) -> Any:
                 StructField("rssi_dbm", IntegerType()),
             ]
         )
-    return StructType(
-        [
-            *common,
-            StructField("battery_pct", IntegerType()),
-            StructField("solar_w", DoubleType()),
-            StructField("rssi_dbm", IntegerType()),
-            StructField("uptime_s", LongType()),
-            StructField("storage_free_mb", IntegerType()),
-            StructField("enclosure_temp_c", DoubleType()),
-        ]
-    )
+    types = {
+        "INT": IntegerType(),
+        "BIGINT": LongType(),
+        "DOUBLE": DoubleType(),
+        "STRING": StringType(),
+    }
+    fields = [StructField(name, types[t]) for name, t in PAYLOAD_FIELDS[stream]]
+    return StructType([*common, *fields])
 
 
 def parsed(frame: Any, stream: str) -> Any:
@@ -402,22 +400,13 @@ def _kafka_columns(run_label: str, F: Any) -> list[Any]:
     ]
 
 
-def health_rows(frame: Any, run_label: str) -> Any:
+def payload_rows(frame: Any, stream: str, run_label: str) -> Any:
+    """Accepted health or alert events: the payload's fields as they are."""
     from pyspark.sql import functions as F
 
     return frame.select(
         *_event_columns(F),
-        *(
-            F.col(f"_p.{c}").alias(c)
-            for c in (
-                "battery_pct",
-                "solar_w",
-                "rssi_dbm",
-                "uptime_s",
-                "storage_free_mb",
-                "enclosure_temp_c",
-            )
-        ),
+        *(F.col(f"_p.{name}").alias(name) for name, _type in PAYLOAD_FIELDS[stream]),
         *_kafka_columns(run_label, F),
     )
 
@@ -660,7 +649,7 @@ def run_stream(
 ) -> dict[str, object]:
     from pyspark import StorageLevel
 
-    table = plan.readings_table if stream == "readings" else plan.health_table
+    table = plan.table(stream)
     start, end = plan.start.get(stream), plan.end.get(stream)
     if end is None:
         say(f"{stream}: no Bronze table; skipped")
@@ -691,7 +680,7 @@ def _run_stream(
     from pyspark import StorageLevel
     from pyspark.sql import functions as F
 
-    table = plan.readings_table if stream == "readings" else plan.health_table
+    table = plan.table(stream)
     end = plan.end[stream]
     new_hours = _hours_of(new)
     backfill: set[datetime] = set()
@@ -717,7 +706,14 @@ def _run_stream(
     # Watermark and late arrivals, from the new rows only.
     seen = parsed(new.where(F.col("event_time").isNotNull()), stream)
     accepted = seen.where(F.col("reason").isNull())
-    before = None if plan.watermark is None else datetime.fromisoformat(plan.watermark)
+    # A stream read for the first time (alerts, on a stack from before ODP-203)
+    # has no earlier read that its rows could be late for.
+    first_read = plan.start.get(stream) is None
+    before = (
+        None
+        if plan.watermark is None or first_read
+        else datetime.fromisoformat(plan.watermark)
+    )
     after_watermark = (
         F.lit(0) if before is None else F.count_if(F.col("event_time") < F.lit(before))
     )
@@ -761,7 +757,7 @@ def _run_stream(
                     StorageLevel.DISK_ONLY
                 )
             else:
-                silver = health_rows(good, plan.run_label)
+                silver = payload_rows(good, stream, plan.run_label)
             writer.hours(silver_ds, silver, hours)
             if stream == "readings":
                 per_device = device_hour_rows(silver, plan.run_label).persist(

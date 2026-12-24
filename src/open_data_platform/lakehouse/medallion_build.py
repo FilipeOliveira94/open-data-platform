@@ -389,6 +389,9 @@ def dbt_command(
     work: Path,
     env: Mapping[str, str],
     select: Sequence[str] | None = None,
+    *,
+    telemetry_checked: bool = True,
+    telemetry_tables: str = "ready",
 ) -> list[str]:
     """Return the dbt argument vector for a ``parse``, ``build``, ``reconcile``,
     or ``unit`` action.
@@ -396,7 +399,11 @@ def dbt_command(
     ``build`` excludes reconciliation and dbt unit tests: a logic test on a
     fixture does not gate promotion of live Gold. ``unit`` runs them alone.
     ``select`` (``build`` only) limits the build to those dbt selectors;
-    ``None`` builds every model.
+    ``None`` builds every model. ``telemetry_checked`` (``build`` only) is
+    false while a telemetry Silver run has not passed its checks: the stream
+    reconciliation then changes nothing (ODP-142, bioguardia_stream.sql), and
+    neither do the telemetry marts (ODP-204, bioguardia_telemetry.sql).
+    ``telemetry_tables`` is the answer of :func:`telemetry_mart_tables`.
     """
     if select is not None and action != "build":
         msg = f"dbt {action} takes no selection"
@@ -423,6 +430,9 @@ def dbt_command(
             *base,
             "build",
             *tail,
+            *_dbt_vars(
+                telemetry_checked=telemetry_checked, telemetry_tables=telemetry_tables
+            ),
             *(("--select", *select) if select is not None else ()),
             "--exclude",
             "tag:reconciliation",
@@ -1026,8 +1036,25 @@ def _run_step(
             + ("every model" if select is None else " ".join(select)),
             flush=True,
         )
+        checked = telemetry_checked(env)
+        tables = telemetry_mart_tables(env)
+        if not checked:
+            print(
+                "dbt-build: a telemetry Silver run has not passed its checks; "
+                "the stream reconciliation (R2) and the telemetry marts keep "
+                "their last result",
+                flush=True,
+            )
         try:
-            _run_dbt(step, work, env, run_command, select)
+            _run_dbt(
+                step,
+                work,
+                env,
+                run_command,
+                select,
+                telemetry_checked=checked,
+                telemetry_tables=tables,
+            )
         finally:
             if run_log is not None:
                 run_log.record_datasets(
@@ -1314,6 +1341,60 @@ def _gold_select(
     return selection.select
 
 
+def telemetry_checked(env: Mapping[str, str]) -> bool:
+    """Whether Gold (R2, ODP-142, and the telemetry marts, ODP-204) can read
+    the telemetry Silver tables."""
+    from open_data_platform.streaming.telemetry_silver import checks_passed
+
+    return checks_passed(env)
+
+
+# The telemetry Silver tables the Gold marts read: the dbt source
+# silver_telemetry_marts (ODP-204).
+TELEMETRY_MART_TABLES = (
+    "bioguardia_telemetry__readings_device_hour",
+    "bioguardia_telemetry__readings_zone_hour",
+    "bioguardia_telemetry__alerts",
+)
+TELEMETRY_READY = "ready"
+
+
+def telemetry_mart_tables(env: Mapping[str, str]) -> str:
+    """``ready``, ``partial`` or ``absent``: how many of
+    :data:`TELEMETRY_MART_TABLES` exist.
+
+    Asked once per build, and passed to dbt: the marts and the record of
+    loaded days must agree on it, although telemetry Silver may create a table
+    while the build runs. A Trino error fails the step before dbt runs.
+    """
+    names = ", ".join(f"'{name}'" for name in TELEMETRY_MART_TABLES)
+    found = trino_scalar(
+        "SELECT count(*) FROM iceberg.information_schema.tables "
+        f"WHERE table_schema = 'silver' AND table_name IN ({names})",
+        env,
+    )
+    if found == str(len(TELEMETRY_MART_TABLES)):
+        return TELEMETRY_READY
+    if found == "0":
+        return "absent"
+    print(
+        f"dbt-build: {found} of {len(TELEMETRY_MART_TABLES)} telemetry Silver "
+        "tables exist; the telemetry marts keep their last result",
+        flush=True,
+    )
+    return "partial"
+
+
+def _dbt_vars(*, telemetry_checked: bool, telemetry_tables: str) -> tuple[str, ...]:
+    """The ``--vars`` of a build that cannot read telemetry Silver as usual."""
+    given: dict[str, object] = {}
+    if not telemetry_checked:
+        given["bioguardia_stream_checked"] = False
+    if telemetry_tables != TELEMETRY_READY:
+        given["bioguardia_telemetry_tables"] = telemetry_tables
+    return ("--vars", json.dumps(given)) if given else ()
+
+
 DBT_TRINO_PASSWORD_ENV = "DBT_ENV_SECRET_TRINO_PASSWORD"
 
 
@@ -1343,8 +1424,18 @@ def _run_dbt(
     env: Mapping[str, str],
     run_command: ProcessRunner,
     select: Sequence[str] | None = None,
+    *,
+    telemetry_checked: bool = True,
+    telemetry_tables: str = "ready",
 ) -> None:
-    command = dbt_command(step.removeprefix("dbt-"), work, env, select)
+    command = dbt_command(
+        step.removeprefix("dbt-"),
+        work,
+        env,
+        select,
+        telemetry_checked=telemetry_checked,
+        telemetry_tables=telemetry_tables,
+    )
     status = run_command(command, dbt_env(env))
     if status != 0:
         msg = f"{step} exited with status {status}"

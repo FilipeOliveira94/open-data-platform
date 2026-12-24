@@ -354,6 +354,19 @@ def compare_end_offsets(
     return problems
 
 
+def head_problems(landed: Iterable[PartitionOffsets]) -> list[str]:
+    """Partitions whose first landed offset is not 0.
+
+    On topics that Bronze reads from their first message, such as a backfill's
+    (ODP-199), a later start means Kafka expired records before they were read.
+    """
+    return [
+        f"partition {p.partition}: first landed {p.first_offset}, not 0"
+        for p in landed
+        if p.first_offset != 0
+    ]
+
+
 def progress_record(
     progress: Mapping[str, object], written_at: str
 ) -> dict[str, object]:

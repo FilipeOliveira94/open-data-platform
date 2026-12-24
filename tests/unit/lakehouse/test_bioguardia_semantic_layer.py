@@ -9,6 +9,7 @@ description and its grain. Values against the live marts:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -89,6 +90,17 @@ EXPECTED_METRICS = frozenset(
         "bioguardia_total_carbon_stock_mg",
         "bioguardia_canopy_surveys",
         "bioguardia_soil_samples",
+        # mart_bioguardia_river_gauge_hours
+        "bioguardia_max_river_level_cm",
+        "bioguardia_flood_alerts",
+        # mart_bioguardia_soil_drought
+        "bioguardia_drought_zone_days",
+        # mart_bioguardia_fire_detection
+        "bioguardia_fires",
+        "bioguardia_mean_alert_lead_over_report_minutes",
+        "bioguardia_mean_alert_lead_over_hotspot_minutes",
+        # mart_bioguardia_zone_fire_risk
+        "bioguardia_high_fire_risk_zone_days",
     }
 )
 
@@ -106,6 +118,10 @@ TIME_GRAINS = {
     "mart_bioguardia_enforcement_outcomes": ("issued_month", "month"),
     "mart_bioguardia_planting_survival": ("planted_month", "month"),
     "mart_bioguardia_carbon_stock": ("month_start", "month"),
+    "mart_bioguardia_river_gauge_hours": ("hour_start", "hour"),
+    "mart_bioguardia_soil_drought": ("event_day", "day"),
+    "mart_bioguardia_fire_detection": ("first_signal_day", "day"),
+    "mart_bioguardia_zone_fire_risk": ("event_day", "day"),
 }
 
 CARBON_STOCK_METRICS = frozenset(
@@ -216,6 +232,52 @@ def test_carbon_stock_metrics_state_the_measured_month_rule(name: str) -> None:
         assert phrase in metric.grain, phrase
     assert "no measured month in the period adds nothing" in metric.description
     assert "need not add up to the total" in metric.grain
+
+
+def test_every_metric_of_a_mart_with_provisional_days_leaves_them_out(
+    declared: dict[str, ModelColumns],
+) -> None:
+    # ODP-204: a provisional day may be unfinished, and the record of loaded
+    # days never names it.
+    models: list[dict] = []
+    metrics: list[dict] = []
+    for path in semantic_files(MODELS):
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        models += document.get("semantic_models") or []
+        metrics += document.get("metrics") or []
+    wanted: dict[str, str] = {}  # measure -> the filter its metrics need
+    for model in models:
+        [mart] = model_refs("{{ " + model["model"] + " }}")
+        if "provisional" in declared[mart].declared:
+            entity = model["primary_entity"]
+            for measure in model["measures"]:
+                wanted[measure["name"]] = (
+                    f"{{{{ Dimension('{entity}__provisional') }}}} = false"
+                )
+    checked = set()
+    for metric in metrics:
+        measure = metric["type_params"].get("measure")
+        if measure in wanted:
+            terms = re.split(r"\s+and\s+", (metric.get("filter") or "").strip())
+            assert wanted[measure] in terms, metric["name"]
+            assert "rovisional days" in metric["description"], metric["name"]
+            checked.add(measure)
+    assert checked == set(wanted)
+    assert {
+        "river_gauge_max_level_cm",
+        "river_gauge_flood_alerts",
+        "soil_drought_zone_days",
+    } <= checked
+
+
+def test_only_the_zones_dimension_reads_the_zone_code() -> None:
+    # Two zones may share a code (ODP-200): a mart that groups by it adds them.
+    readers = {
+        path.stem
+        for path in MODELS.rglob("*.sql")
+        if "zone_code" in re.sub(r"--[^\n]*", "", path.read_text(encoding="utf-8"))
+    }
+    assert readers == {"dim_bioguardia_zones"}
 
 
 # --- the record of loaded days (ODP-201) -----------------------------------

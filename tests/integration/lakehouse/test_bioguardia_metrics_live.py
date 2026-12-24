@@ -54,6 +54,10 @@ BIO = f"{RO}.bioguardia_biodiversity"
 OPS = f"{RO}.bioguardia_operations"
 RES = f"{RO}.bioguardia_restoration"
 SHARED = f"{RO}.bioguardia_shared"
+WATER = f"{RO}.bioguardia_watershed"
+GAUGES = f"{WATER}.mart_bioguardia_river_gauge_hours"
+DROUGHT = f"{WATER}.mart_bioguardia_soil_drought"
+NO_TELEMETRY = "a stack without telemetry Silver has empty watershed marts"
 ACTIVITY = f"{BIO}.mart_bioguardia_species_activity"
 DIVERSITY = f"{BIO}.mart_bioguardia_zone_diversity"
 EFFORT = f"{BIO}.mart_bioguardia_camera_effort"
@@ -67,6 +71,8 @@ CARBON = f"{RES}.mart_bioguardia_carbon_stock"
 EXPORTS = f"{SHARED}.mart_bioguardia_export_days"
 ZONES = f"{SHARED}.dim_bioguardia_zones"
 SPECIES = f"{SHARED}.dim_bioguardia_species"
+FIRES = f"{RO}.bioguardia_wildfire.mart_bioguardia_fire_detection"
+FIRE_RISK = f"{RO}.bioguardia_wildfire.mart_bioguardia_zone_fire_risk"
 
 
 @dataclass(frozen=True)
@@ -168,6 +174,39 @@ CHECKS = (
         f"select month_start, sum(total_carbon_stock_mg) from {CARBON} "
         "where total_carbon_stock_mg is not null group by 1",
         exact=False,
+    ),
+    Check(
+        "fire_detection",
+        "bioguardia_fires",
+        ("metric_time__day", "zone__reserve_id", "fire__first_detected_by"),
+        "select f.first_signal_day, z.reserve_id, f.first_detected_by, count(*) "
+        f"from {FIRES} as f left join {ZONES} as z on f.zone_id = z.zone_id "
+        "group by 1, 2, 3",
+    ),
+    Check(
+        "fire_detection lead over the report",
+        "bioguardia_mean_alert_lead_over_report_minutes",
+        ("fire__sensor_status",),
+        f"select sensor_status, avg(alert_lead_minutes_over_report) from {FIRES} "
+        "group by 1",
+        exact=False,
+        sparse="no fire has both a ground alert and a report",
+    ),
+    Check(
+        "fire_detection lead over the hotspot",
+        "bioguardia_mean_alert_lead_over_hotspot_minutes",
+        (),
+        f"select avg(alert_lead_minutes_over_hotspot) from {FIRES}",
+        exact=False,
+        sparse="no fire has both a ground alert and a hotspot",
+    ),
+    Check(
+        "zone_fire_risk",
+        "bioguardia_high_fire_risk_zone_days",
+        ("metric_time__day", "zone"),
+        f"select event_day, zone_id, count(*) from {FIRE_RISK} "
+        "where fire_risk_level in ('high', 'very_high', 'extreme') group by 1, 2",
+        sparse="no zone-day has two fire signals",
     ),
 )
 
@@ -392,6 +431,32 @@ COVERAGE_CHECKS = (
         (),
         f"select sum(soil_samples) from {CARBON}",
     ),
+    Check(
+        "river_gauge_hours",
+        "bioguardia_max_river_level_cm",
+        ("metric_time__day", "zone"),
+        "select cast(hour_start as date), zone_id, max(level_cm_max) "
+        f"from {GAUGES} where not provisional group by 1, 2",
+        sparse=NO_TELEMETRY,
+    ),
+    Check(
+        "flood alerts by gauge",
+        "bioguardia_flood_alerts",
+        ("river_gauge_hour__device_id",),
+        "select device_id, sum(high_alerts) + sum(critical_alerts) "
+        f"from {GAUGES} where not provisional group by 1",
+        sparse=NO_TELEMETRY,
+    ),
+    Check(
+        "soil_drought",
+        "bioguardia_drought_zone_days",
+        ("metric_time__day", "zone__reserve_id"),
+        "select d.event_day, z.reserve_id, "
+        "count_if(d.drought_level = 'moderate_or_worse') "
+        f"from {DROUGHT} as d left join {ZONES} as z on d.zone_id = z.zone_id "
+        "where not d.provisional group by 1, 2",
+        sparse=NO_TELEMETRY,
+    ),
 )
 
 ALL_CHECKS = CHECKS + EXTRA_CHECKS + COVERAGE_CHECKS
@@ -403,11 +468,15 @@ TIME_COLUMNS = (
     (OCCUPANCY, "week_start", "week"),
     (PATROL, "hour_start", "hour"),
     (EXPORTS, "export_date", "day"),
+    (FIRES, "first_signal_day", "day"),
+    (FIRE_RISK, "event_day", "day"),
     (ALERTS, "detected_on", "day"),
     (INCIDENTS, "reported_day", "day"),
     (NOTICES, "issued_month", "month"),
     (SURVIVAL, "planted_month", "month"),
     (CARBON, "month_start", "month"),
+    (GAUGES, "hour_start", "hour"),
+    (DROUGHT, "event_day", "day"),
 )
 
 
@@ -703,6 +772,9 @@ def test_time_columns_sit_on_their_grain_inside_the_spine(
     # NULL times compare as unknown above; the column must hold values at all.
     present = _mcp(f"select count({column}) from {table}")
     assert (misaligned, outside) == ("0", "0")
+    if present == "0" and table in (GAUGES, DROUGHT):
+        print(f"\nNOT VERIFIED BY VALUE: {table}.{column}: {NO_TELEMETRY}")
+        return
     assert int(present) > 0
 
 

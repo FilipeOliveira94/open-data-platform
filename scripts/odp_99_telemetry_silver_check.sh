@@ -128,7 +128,7 @@ step_rebuild() {
   timed_run rebuild --full-rebuild || fail "rebuild"
   reference --fingerprint | tee "${OUT}/fingerprint-after.txt"
   if diff -q "${OUT}/fingerprint-before.txt" "${OUT}/fingerprint-after.txt" >/dev/null; then
-    log "rebuild equals the incremental tables: 6 of 6"
+    log "rebuild equals the incremental tables: $(wc -l <"${OUT}/fingerprint-after.txt")"
   else
     fail "rebuild differs from the incremental tables"
   fi

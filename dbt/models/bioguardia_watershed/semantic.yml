@@ -1,0 +1,101 @@
+# Semantic models and metrics of BioGuardia watershed Gold (ODP-204). Rules:
+# docs/architecture/semantic-layer.md. Every metric leaves out provisional
+# days, which come after the last day in the record of loaded days.
+semantic_models:
+  - name: bioguardia_river_gauge_hours
+    description: >-
+      River level and flood alerts per gauge and local (-03:00) hour.
+    model: ref('mart_bioguardia_river_gauge_hours')
+    primary_entity: river_gauge_hour
+    defaults:
+      agg_time_dimension: hour_start
+    entities:
+      - name: zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: hour_start
+        type: time
+        type_params:
+          time_granularity: hour
+      - name: device_id
+        type: categorical
+      - name: provisional
+        type: categorical
+    measures:
+      - name: river_gauge_max_level_cm
+        agg: max
+        expr: level_cm_max
+      - name: river_gauge_flood_alerts
+        agg: sum
+        expr: high_alerts + critical_alerts
+
+  - name: bioguardia_soil_drought
+    description: >-
+      Soil-moisture drought level per zone and local (-03:00) day.
+    model: ref('mart_bioguardia_soil_drought')
+    primary_entity: soil_drought
+    defaults:
+      agg_time_dimension: event_day
+    entities:
+      - name: zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: event_day
+        type: time
+        type_params:
+          time_granularity: day
+      - name: drought_level
+        type: categorical
+      - name: provisional
+        type: categorical
+    measures:
+      - name: soil_drought_zone_days
+        agg: sum
+        expr: case when drought_level = 'moderate_or_worse' then 1 else 0 end
+
+metrics:
+  - name: bioguardia_max_river_level_cm
+    label: Maximum river level
+    description: >-
+      Highest calibrated water level in cm of any gauge in the group. Gauges
+      have different usual levels, so follow one gauge or zone over time.
+      Provisional days are left out.
+    type: simple
+    type_params:
+      measure: river_gauge_max_level_cm
+    filter: |
+      {{ Dimension('river_gauge_hour__provisional') }} = false
+    config:
+      meta:
+        grain: "Mart grain: gauge, local hour. A maximum: valid at any grouping, not a sum."
+
+  - name: bioguardia_flood_alerts
+    label: Flood alerts
+    description: >-
+      High and critical water-level alerts, summed. A flood that turns critical
+      raises one alert of each type. Provisional days are left out.
+    type: simple
+    type_params:
+      measure: river_gauge_flood_alerts
+    filter: |
+      {{ Dimension('river_gauge_hour__provisional') }} = false
+    config:
+      meta:
+        grain: "Mart grain: gauge, local hour. Adds up over gauges, zones and hours."
+
+  - name: bioguardia_drought_zone_days
+    label: Zone-days in moderate drought or worse
+    description: >-
+      Zone and day pairs with a Soil Water Deficit Index below -2. A zone-day
+      without a soil reading is in no group and is not counted. Provisional
+      days are left out.
+    type: simple
+    type_params:
+      measure: soil_drought_zone_days
+    filter: |
+      {{ Dimension('soil_drought__provisional') }} = false
+    config:
+      meta:
+        grain: "Mart grain: zone, local day. Adds up over zones and days."

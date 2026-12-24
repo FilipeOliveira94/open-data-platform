@@ -70,17 +70,30 @@ def test_a_restart_skips_events_older_than_the_buffer_and_records_them() -> None
     now = schedule.plan(DAY).start + 15 * 3600
     checkpoint = now - 3 * 3600
     records, replayed, skipped = gateway_records(schedule, checkpoint, now)
-    expected_skipped = 0
+    lost: Counter[tuple[str, str]] = Counter()
+    skipped_copies = 0
     expected_replayed = 0
     lo = checkpoint
     while lo < now:
         for delivery in schedule.deliveries(lo, min(now, lo + 3600)):
-            if delivery.emitted < now - 3600:
-                expected_skipped += 1
-            else:
+            if delivery.emitted >= now - 3600:
                 expected_replayed += 1
+            elif delivery.duplicate:
+                skipped_copies += 1
+            else:
+                lost[
+                    (delivery.day.isoformat(), delivery.device_day.device.device_id)
+                ] += 1
         lo += 3600
-    assert (replayed, skipped) == (expected_replayed, expected_skipped)
+    # The window must hold skipped copies, or the count of events is untested.
+    assert skipped_copies > 0
+    assert (replayed, skipped) == (expected_replayed, lost.total())
+    reported = {
+        (record["utc_date"], device): count
+        for record in records[1:]
+        for device, count in record["devices"].items()
+    }
+    assert reported == dict(lost)
     summary, *details = records
     assert summary["record_type"] == "restart"
     assert summary["events_skipped"] == skipped

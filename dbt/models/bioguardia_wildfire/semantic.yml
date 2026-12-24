@@ -1,0 +1,122 @@
+# Semantic models and metrics of wildfire Gold (ODP-102). Rules:
+# docs/architecture/semantic-layer.md;
+# tests/unit/lakehouse/test_bioguardia_semantic_layer.py checks the columns.
+semantic_models:
+  - name: bioguardia_fire_detection
+    description: >-
+      One fire, derived from the alerts, hotspots and wildfire incidents of one
+      zone, with the lead of each signal over the next.
+    model: ref('mart_bioguardia_fire_detection')
+    defaults:
+      agg_time_dimension: first_signal_day
+    entities:
+      - name: fire
+        type: primary
+        expr: fire_id
+      - name: zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: first_signal_day
+        type: time
+        type_params:
+          time_granularity: day
+      - name: first_detected_by
+        type: categorical
+      - name: sensor_status
+        type: categorical
+      - name: observation_open
+        type: categorical
+    measures:
+      - name: fire_detection_fires
+        agg: sum
+        expr: "1"
+      - name: fire_detection_mean_alert_lead_over_report
+        agg: average
+        expr: alert_lead_minutes_over_report
+      - name: fire_detection_mean_alert_lead_over_hotspot
+        agg: average
+        expr: alert_lead_minutes_over_hotspot
+
+  - name: bioguardia_zone_fire_risk
+    description: >-
+      One zone and local (-03:00) day with its observed fire signals and the
+      risk level they give.
+    model: ref('mart_bioguardia_zone_fire_risk')
+    primary_entity: zone_fire_risk
+    defaults:
+      agg_time_dimension: event_day
+    entities:
+      - name: zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: event_day
+        type: time
+        type_params:
+          time_granularity: day
+      - name: fire_risk_level
+        type: categorical
+      - name: ops_drop_landed
+        type: categorical
+    measures:
+      - name: zone_fire_risk_zone_days
+        agg: sum
+        expr: "1"
+
+metrics:
+  - name: bioguardia_fires
+    label: Fires
+    description: >-
+      Fires seen by a ground alert, a satellite hotspot or a wildfire incident
+      report, on the local day of their first signal. A fire is the signals of
+      one zone with no gap above 10 hours; unauthorized_fire incidents are not
+      fires here.
+    type: simple
+    type_params:
+      measure: fire_detection_fires
+    config:
+      meta:
+        grain: "Mart grain: one fire. Adds up over every dimension."
+
+  - name: bioguardia_mean_alert_lead_over_report_minutes
+    label: Mean alert lead over the first report (minutes)
+    description: >-
+      Average of minutes from the first ground alert to the first incident
+      report, over the fires that have both; negative when reports came first.
+      Fires without an alert are left out, so read it next to
+      sensor_status.
+    type: simple
+    type_params:
+      measure: fire_detection_mean_alert_lead_over_report
+    config:
+      meta:
+        grain: "Mart grain: one fire. An average over fires: valid at any grouping."
+
+  - name: bioguardia_mean_alert_lead_over_hotspot_minutes
+    label: Mean alert lead over the first hotspot (minutes)
+    description: >-
+      Average of minutes from the first ground alert to the first satellite
+      hotspot, over the fires that have both; negative when the satellite came
+      first.
+    type: simple
+    type_params:
+      measure: fire_detection_mean_alert_lead_over_hotspot
+    config:
+      meta:
+        grain: "Mart grain: one fire. An average over fires: valid at any grouping."
+
+  - name: bioguardia_high_fire_risk_zone_days
+    label: Zone-days at high fire risk or above
+    description: >-
+      Zone-days with two or more of four observed signals: smoke, heat,
+      satellite hotspot, and strong wind next to another signal. An observation
+      of the day, not the zone's monthly fire_risk_class.
+    type: simple
+    type_params:
+      measure: zone_fire_risk_zone_days
+    filter: |
+      {{ Dimension('zone_fire_risk__fire_risk_level') }} in ('high', 'very_high', 'extreme')
+    config:
+      meta:
+        grain: "Mart grain: zone, local day. Adds up over zones and days."

@@ -40,7 +40,12 @@ Milestone: [v0.4.0 BioGuardia telemetry in Gold](https://github.com/FilipeOlivei
 | 1 | ODP-98 | Telemetry stream to Bronze | - |
 | 2 | ODP-99 | Telemetry Silver and hourly aggregates | 96, 98 |
 | 3 | ODP-142 | Reconciliation of stream completeness (R2) | 99 |
-| 4 | ODP-102 | Gold: wildfire and watershed | 99, 142 |
+| 4 | ODP-203 | Telemetry alerts in Silver, and the build-mode measurement for the telemetry marts | 142, 199 |
+| 5 | ODP-204 | Gold: watershed (river level and flood alerts, soil-moisture drought) | 142, 201, 203 |
+| 6 | ODP-102 | Gold: wildfire (zone fire risk, fire detection) | 99, 142, 203, 204 |
+| 6 | ODP-205 | Gold: hourly refresh of the watershed marts | 204 |
+
+ODP-102 was split at planning (Filipe, 2026-12-23) into ODP-203, ODP-204, ODP-205 and itself, now wildfire only ([decision](epics/bioguardia-gold.md#decisions)).
 
 ## Data available
 

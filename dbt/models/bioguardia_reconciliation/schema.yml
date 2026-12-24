@@ -286,3 +286,214 @@ models:
     data_tests:
     - not_null
     - gold_boundary_keys
+
+# Reconciliation R2, stream completeness (ODP-142): docs/architecture/
+# gold-layer.md#stream-completeness-odp-142. Incremental by day (strategy
+# replace_days); macros/bioguardia_stream.sql.
+
+- name: mart_bioguardia_stream_landed
+  description: >-
+    R2 step 1: telemetry events that landed, per device, UTC day of
+    generation, stream and clock date. events are distinct (accepted or
+    quarantined), copies the extra ones. source_state fingerprints the files
+    read, so the next build knows which clock dates to read again.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          clock_date: date
+          utc_date: date
+          stream: varchar
+          device_id: varchar
+          events: bigint
+          copies: bigint
+          clock_skew_events: bigint
+          last_position: bigint
+          kafka_partition: bigint
+          first_offset: bigint
+          first_kafka_ts: timestamp
+          last_event_time: timestamp
+          source_state: bigint
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - clock_date
+        - utc_date
+        - stream
+        - device_id
+  columns:
+  - name: clock_date
+    data_tests:
+    - not_null
+  - name: utc_date
+    data_tests:
+    - not_null
+  - name: stream
+    data_tests:
+    - not_null
+    - accepted_values:
+        arguments:
+          values:
+          - readings
+          - health
+          - alerts
+  - name: device_id
+    data_tests:
+    - not_null
+  - name: events
+    data_tests:
+    - not_null
+    - accepted_range:
+        arguments:
+          min_value: 1
+  - name: copies
+    data_tests:
+    - not_null
+    - accepted_range:
+        arguments:
+          min_value: 0
+  - name: source_state
+    data_tests:
+    - not_null
+
+- name: mart_bioguardia_stream_completeness
+  description: >-
+    R2 step 2: generated against landed events per device and UTC day.
+    missing_events = device_dropped + gateway_skipped + unexplained on every
+    compared day; those columns are NULL on a day with another day_status
+    (not_streamed, stream_partial, no_counters, open), which is not measured.
+    A device_id 'unidentified' holds the events whose id names no device.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          utc_date: date
+          device_id: varchar
+          day_status: varchar
+          readings_generated: bigint
+          readings_landed: bigint
+          readings_missing: bigint
+          readings_copies: bigint
+          health_generated: bigint
+          health_landed: bigint
+          health_missing: bigint
+          health_copies: bigint
+          alerts_generated: bigint
+          alerts_landed: bigint
+          alerts_missing: bigint
+          alerts_copies: bigint
+          missing_events: bigint
+          messages_dropped: bigint
+          gateway_skipped_reported: bigint
+          device_dropped: bigint
+          gateway_skipped: bigint
+          unexplained: bigint
+          explained_above_missing: bigint
+          above_generated: boolean
+          clock_skew_events: bigint
+          outage_seconds: bigint
+          gateway_gap: varchar
+          counters_execution_id: varchar
+          day_build_id: varchar
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - utc_date
+        - device_id
+  columns:
+  - name: utc_date
+    data_tests:
+    - not_null
+  - name: device_id
+    data_tests:
+    - not_null
+  - name: day_status
+    data_tests:
+    - not_null
+    - accepted_values:
+        arguments:
+          values:
+          - not_streamed
+          - stream_partial
+          - no_counters
+          - open
+          - compared
+  - name: unexplained
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+  - name: day_build_id
+    data_tests:
+    - not_null
+
+- name: fct_bioguardia_stream_findings
+  description: >-
+    R2 findings, keys and counts only. On a compared day, one per device and
+    reason, and one per stream for duplicates and unidentified ids; on any
+    other day, one finding with the day's status and its number of devices.
+    An unexplained_loss fails the weekly reconciliation, not the Gold build.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          check_name: varchar
+          finding_id: varchar
+          reason: varchar
+          source_dataset: varchar
+          utc_date: date
+          business_key: varchar
+          records: bigint
+          detail: varchar
+          day_build_id: varchar
+  - gold_boundary
+  columns:
+  - name: finding_id
+    data_tests:
+    - not_null
+    - unique
+  - name: check_name
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - r2_stream
+  - name: reason
+    data_tests:
+    - not_null
+    - accepted_values:
+        arguments:
+          values:
+          - unexplained_loss
+          - device_dropped
+          - gateway_skipped
+          - explained_above_missing
+          - unexpected_event
+          - counters_missing
+          - device_outage
+          - clock_skew
+          - reading_burst
+          - duplicate_events
+          - event_unidentified
+          - not_streamed
+          - stream_partial
+          - no_counters
+          - open
+  - name: utc_date
+    data_tests:
+    - not_null
+  - name: business_key
+    data_tests:
+    - not_null
+    - gold_boundary_keys
+  - name: records
+    data_tests:
+    - not_null
+  - name: detail
+    data_tests:
+    - not_null

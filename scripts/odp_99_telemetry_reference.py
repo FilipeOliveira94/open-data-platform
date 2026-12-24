@@ -6,7 +6,8 @@ devices Type 2 table at the snapshots of the last recorded run (or
 
 - ``<stream>``: one row per event (first valid copy by Kafka time), its
   hour, Kafka coordinates and copies; for readings also the calibrated
-  primary metric, from the version valid at ``event_time``;
+  primary metric, from the version valid at ``event_time``; for alerts also
+  both times, type, severity and confidence;
 - ``<stream>_quarantine``: the same for quarantined events and their reason,
   plus one row per Bronze row without ``event_time``;
 - ``readings_device_hour`` and ``readings_zone_hour``: counts and sums per
@@ -244,7 +245,28 @@ def checks(snapshots: dict, part: Slice) -> list[tuple[str, str]]:
             ),
         )
     )
+    if snapshots["alerts"] is not None:
+        out.append(
+            (
+                "alerts",
+                f"WITH {events('alerts', snapshots['alerts'], part)} "
+                + _both_ways(
+                    "SELECT event_hour, event_id, device_id, device_type, event_time,"
+                    " gateway_time, json_extract_scalar(j, '$.alert_type'),"
+                    " CAST(json_extract_scalar(j, '$.severity') AS integer),"
+                    " CAST(json_extract_scalar(j, '$.confidence') AS double),"
+                    " kafka_partition, kafka_offset, CAST(copies AS integer)"
+                    f" FROM s WHERE reason IS NULL AND {_hours('event_hour', part)}",
+                    "SELECT event_hour, event_id, device_id, device_type, event_time,"
+                    " gateway_time, alert_type, severity, confidence,"
+                    f" kafka_partition, kafka_offset, _copies FROM {_silver('alerts')}"
+                    f" WHERE {_hours('event_hour', part)}",
+                ),
+            )
+        )
     for stream in r.STREAMS:
+        if snapshots[stream] is None:
+            continue  # main() names it
         untimed = (
             f"SELECT CAST(NULL AS timestamp(6) with time zone), '{r.EVENT_TIME_INVALID}',"
             " event_id, kafka_partition, kafka_offset, 1"
@@ -385,11 +407,13 @@ def skew(env: dict[str, str]) -> dict[str, int]:
     }
 
 
-def fingerprints() -> list[str]:
+def fingerprints(datasets: list[str]) -> list[str]:
     """Rows and an order-free checksum of every column but the write lineage,
-    per table: equal before and after a rebuild of the same Bronze."""
+    per table (all without ``datasets``): equal before and after a rebuild of
+    the same Bronze."""
     out = []
-    for dataset, columns in r.COLUMNS.items():
+    for dataset in datasets or r.COLUMNS:
+        columns = r.COLUMNS[dataset]
         names = ", ".join(c.name for c in columns if c.name != r.WRITTEN_RUN[0])
         row = trino(
             f"SELECT count(*), to_hex(checksum(ROW({names}))) FROM {_silver(dataset)}"
@@ -414,13 +438,15 @@ def last_run(env: dict[str, str], label: str | None) -> tuple[str, dict]:
         where = "WHERE run_label = %s" if label else ""
         row = conn.execute(
             f"SELECT run_label, readings_snapshot_id, health_snapshot_id,"
-            f" devices_snapshot_id FROM {SCHEMA}.telemetry_silver_runs {where}"
+            f" alerts_snapshot_id, devices_snapshot_id"
+            f" FROM {SCHEMA}.telemetry_silver_runs {where}"
             " ORDER BY finished_at DESC LIMIT 1",
             (label,) if label else (),
         ).fetchone()
     if row is None:
         raise SystemExit("no telemetry Silver run recorded")
-    return row[0], {"readings": row[1], "health": row[2], "devices": row[3]}
+    names = ("readings", "health", "alerts", "devices")
+    return row[0], dict(zip(names, row[1:], strict=True))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -434,10 +460,12 @@ def main(argv: list[str] | None = None) -> int:
         help="hours per query; one query over a day passes Trino's memory limit",
     )
     parser.add_argument("--no-skew", action="store_true")
-    parser.add_argument("--fingerprint", action="store_true")
+    parser.add_argument(
+        "--fingerprint", nargs="*", choices=list(r.COLUMNS), metavar="DATASET"
+    )
     args = parser.parse_args(argv)
-    if args.fingerprint:
-        print("\n".join(fingerprints()))
+    if args.fingerprint is not None:
+        print("\n".join(fingerprints(args.fingerprint)))
         return 0
     if args.since is not None:
         r.parse_hour(args.since)
@@ -447,10 +475,13 @@ def main(argv: list[str] | None = None) -> int:
     label, snapshots = last_run(env, args.label)
     print(
         f"reference: run {label}; snapshots readings {snapshots['readings']},"
-        f" health {snapshots['health']}, devices {snapshots['devices']};"
+        f" health {snapshots['health']}, alerts {snapshots['alerts']},"
+        f" devices {snapshots['devices']};"
         f" hours {'all' if args.since is None else 'from ' + args.since}",
         flush=True,
     )
+    if snapshots["alerts"] is None:
+        print("reference: NOT compared: alerts (the run did not read them)")
     failed = 0
     parts = slices(args.since, *held_hours(), args.slice_hours)
     differing: dict[str, int] = defaultdict(int)

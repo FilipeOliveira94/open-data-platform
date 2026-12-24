@@ -1,0 +1,400 @@
+version: 2
+
+# Wildfire (ODP-102). Telemetry sources are SQL fixtures, because a stack
+# without telemetry has no such table to take column types from. Times are
+# written in UTC or with the local -03:00 offset; a local day starts at 03:00Z.
+unit_tests:
+- name: fire_detection_first_signals_and_leads
+  description: >-
+    z1 burns on 10-02: alert 10:00, report 11:30, hotspot 13:30 local, so the
+    alert leads the report by 90 minutes and the hotspot by 210, and the
+    hotspot leads the report by -120. A second alert, a heat spike and a
+    flagged hotspot count in it; a low_battery alert and an unauthorized_fire
+    do not. z2 is seen by the satellite and reported at the same minute: the
+    hotspot counts as first. Its smoke sensor reported that hour, so it is
+    silent. z3 has a report only, its smoke sensor sent no value in that hour
+    and the one value is two hours earlier: no_sensor_data.
+  model: mart_bioguardia_fire_detection
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_telemetry_readable: true
+  given:
+  - &calendar
+    input: ref('gold_bioguardia_export_days')
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-03", drop_landed: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-04", drop_landed: false}
+    - {source_id: bioguardia_ops, export_date: "2026-10-05", drop_landed: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-06", drop_landed: true}
+    - {source_id: bioguardia_finance, export_date: "2026-10-20", drop_landed: true}
+  - &devices_drop
+    input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: devices, change_type: snapshot, export_date: "2026-10-06", export_version: 1}
+  - &devices_applied
+    input: source('silver_audit', 'scd2_applied')
+    rows:
+    - {source_id: bioguardia_ops, dataset: devices, execution_id: 2026-10-06-v1, outcome: applied}
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: s1, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__alerts')
+    format: sql
+    rows: |
+      select event_id, device_id, alert_type, event_time
+      from (values
+        ('a1', 's1', 'smoke_alarm', timestamp '2026-10-02 13:00:00.000000 UTC'),
+        ('a2', 's1', 'smoke_alarm', timestamp '2026-10-02 13:20:00.000000 UTC'),
+        ('a3', 's1', 'heat_spike', timestamp '2026-10-02 13:15:00.000000 UTC'),
+        ('a4', 's1', 'low_battery', timestamp '2026-10-02 12:00:00.000000 UTC')
+      ) as t (event_id, device_id, alert_type, event_time)
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__readings_zone_hour')
+    format: sql
+    rows: |
+      select event_hour, zone_id, device_type, metric, value_count, value_max, value_mean
+      from (values
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z1', 'smoke_heat', 'smoke_ppm', bigint '9', double '800', double '300'),
+        (timestamp '2026-10-02 16:00:00.000000 UTC', 'z2', 'smoke_heat', 'smoke_ppm', bigint '9', double '12', double '10'),
+        (timestamp '2026-10-02 14:00:00.000000 UTC', 'z3', 'smoke_heat', 'smoke_ppm', bigint '9', double '12', double '10'),
+        (timestamp '2026-10-02 16:00:00.000000 UTC', 'z3', 'smoke_heat', 'smoke_ppm', bigint '0', cast(null as double), cast(null as double)),
+        (timestamp '2026-10-02 16:00:00.000000 UTC', 'z3', 'smoke_heat', 'temp_c', bigint '9', double '25', double '24')
+      ) as t (event_hour, zone_id, device_type, metric, value_count, value_max, value_mean)
+  # In UTC, as Trino returns Silver's times: dbt compares the text of a time.
+  - input: source('silver', 'bioguardia_ops__fire_hotspots')
+    rows:
+    - {hotspot_id: h1, zone_id: z1, detected_at: "2026-10-02 16:30:00 UTC", _event_day: "2026-10-02", _quarantined: true}
+    - {hotspot_id: h2, zone_id: z1, detected_at: "2026-10-02 16:30:00 UTC", _event_day: "2026-10-02", _quarantined: false}
+    - {hotspot_id: h3, zone_id: z2, detected_at: "2026-10-02 16:30:00 UTC", _event_day: "2026-10-02", _quarantined: null}
+  # Planted personal values: no output column carries them (Gold boundary).
+  - input: source('silver', 'bioguardia_ops__incidents')
+    rows:
+    - {incident_id: i1, incident_type: wildfire, zone_id: z1, reported_at: "2026-10-02 14:30:00 UTC", _event_day: "2026-10-02", _quarantined: false, notes: "PLANTED-NOTE", lat: -3.123456, lon: -60.123456}
+    - {incident_id: i2, incident_type: unauthorized_fire, zone_id: z1, reported_at: "2026-10-02 11:00:00 UTC", _event_day: "2026-10-02", _quarantined: false, notes: null, lat: null, lon: null}
+    - {incident_id: i3, incident_type: wildfire, zone_id: z2, reported_at: "2026-10-02 16:30:00 UTC", _event_day: "2026-10-02", _quarantined: false, notes: null, lat: null, lon: null}
+    - {incident_id: i4, incident_type: wildfire, zone_id: z3, reported_at: "2026-10-02 16:30:00 UTC", _event_day: "2026-10-02", _quarantined: false, notes: null, lat: null, lon: null}
+  expect:
+    rows:
+    - {fire_id: z1-20261002T1300, zone_id: z1, first_signal_day: "2026-10-02", first_signal_at: "2026-10-02 13:00:00.000000 UTC", last_signal_at: "2026-10-02 16:30:00.000000 UTC", first_alert_at: "2026-10-02 13:00:00.000000 UTC", first_hotspot_at: "2026-10-02 16:30:00.000000 UTC", first_report_at: "2026-10-02 14:30:00.000000 UTC", first_detected_by: alert, alert_lead_minutes_over_report: 90, alert_lead_minutes_over_hotspot: 210, hotspot_lead_minutes_over_report: -120, alert_count: 3, hotspot_count: 2, report_count: 1, sensor_status: alerted, observation_open: false, export_gap_days: 0, flagged_signal_count: 1}
+    - {fire_id: z2-20261002T1630, zone_id: z2, first_signal_day: "2026-10-02", first_signal_at: "2026-10-02 16:30:00.000000 UTC", last_signal_at: "2026-10-02 16:30:00.000000 UTC", first_alert_at: null, first_hotspot_at: "2026-10-02 16:30:00.000000 UTC", first_report_at: "2026-10-02 16:30:00.000000 UTC", first_detected_by: hotspot, alert_lead_minutes_over_report: null, alert_lead_minutes_over_hotspot: null, hotspot_lead_minutes_over_report: 0, alert_count: 0, hotspot_count: 1, report_count: 1, sensor_status: silent, observation_open: false, export_gap_days: 0, flagged_signal_count: 0}
+    - {fire_id: z3-20261002T1630, zone_id: z3, first_signal_day: "2026-10-02", first_signal_at: "2026-10-02 16:30:00.000000 UTC", last_signal_at: "2026-10-02 16:30:00.000000 UTC", first_alert_at: null, first_hotspot_at: null, first_report_at: "2026-10-02 16:30:00.000000 UTC", first_detected_by: report, alert_lead_minutes_over_report: null, alert_lead_minutes_over_hotspot: null, hotspot_lead_minutes_over_report: null, alert_count: 0, hotspot_count: 0, report_count: 1, sensor_status: no_sensor_data, observation_open: false, export_gap_days: 0, flagged_signal_count: 0}
+
+- name: fire_detection_splits_fires_at_ten_hours
+  description: >-
+    Gaps of 9 h 59 min and of 10 h stay inside one fire; 10 h and 1 second, and
+    11 h, start another. Without telemetry tables the fires come from the
+    satellite and the reports, and every status is no_sensor_data. The same
+    hours in another zone are another fire.
+  model: mart_bioguardia_fire_detection
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_telemetry_readable: false
+  given:
+  - *calendar
+  # Both hold a row that would change the result if the model read it.
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__alerts')
+    format: sql
+    rows: |
+      select 'a1' as event_id, 's1' as device_id, 'smoke_alarm' as alert_type, timestamp '2026-10-01 23:30:00.000000 UTC' as event_time
+  - &unread_zone_hours
+    input: source('silver_telemetry_marts', 'bioguardia_telemetry__readings_zone_hour')
+    format: sql
+    rows: |
+      select timestamp '2026-10-02 13:00:00.000000 UTC' as event_hour, 'z1' as zone_id, 'smoke_heat' as device_type, 'smoke_ppm' as metric, bigint '9' as value_count, double '900' as value_max, double '900' as value_mean
+  - input: source('silver', 'bioguardia_ops__fire_hotspots')
+    rows:
+    - {hotspot_id: h1, zone_id: z1, detected_at: "2026-10-01 03:00:00 UTC", _event_day: "2026-10-01", _quarantined: false}
+    - {hotspot_id: h2, zone_id: z1, detected_at: "2026-10-01 12:59:00 UTC", _event_day: "2026-10-01", _quarantined: false}
+    - {hotspot_id: h3, zone_id: z1, detected_at: "2026-10-02 09:59:00 UTC", _event_day: "2026-10-02", _quarantined: false}
+    - {hotspot_id: h4, zone_id: z2, detected_at: "2026-10-01 03:00:00 UTC", _event_day: "2026-10-01", _quarantined: false}
+    - {hotspot_id: h5, zone_id: z2, detected_at: "2026-10-01 13:00:01 UTC", _event_day: "2026-10-01", _quarantined: false}
+  - input: source('silver', 'bioguardia_ops__incidents')
+    rows:
+    - {incident_id: i1, incident_type: wildfire, zone_id: z1, reported_at: "2026-10-01 22:59:00 UTC", _event_day: "2026-10-01", _quarantined: false}
+  expect:
+    rows:
+    - {fire_id: z1-20261001T0300, last_signal_at: "2026-10-01 22:59:00.000000 UTC", hotspot_count: 2, report_count: 1, alert_count: 0, sensor_status: no_sensor_data}
+    - {fire_id: z1-20261002T0959, last_signal_at: "2026-10-02 09:59:00.000000 UTC", hotspot_count: 1, report_count: 0, alert_count: 0, sensor_status: no_sensor_data}
+    - {fire_id: z2-20261001T0300, last_signal_at: "2026-10-01 03:00:00.000000 UTC", hotspot_count: 1, report_count: 0, alert_count: 0, sensor_status: no_sensor_data}
+    - {fire_id: z2-20261001T1300, last_signal_at: "2026-10-01 13:00:01.000000 UTC", hotspot_count: 1, report_count: 0, alert_count: 0, sensor_status: no_sensor_data}
+
+- name: fire_detection_zones_and_reported_days
+  description: >-
+    Device mov changes zone at midnight on 10-02 local: its alert of 23:00 on
+    10-01 is a fire of z1 and that of 01:00 on 10-02 a fire of z2. A device
+    without a version joins no fire. The reported days are 10-01 to 10-06: an
+    alert on 09-30 at 23:59 local (02:59Z on 10-01) and one at 00:00 local on
+    10-07 are left out, and so are hotspots without a time or a zone. A fire
+    of the last day at 14:00 is open (its 10 h end at midnight), one at 13:59
+    is not. The drop of 10-04 did not land: the fire of 10-05 at 09:00 and the
+    one of 10-03 at 14:00 have one gap day, that of 10-05 at 10:00 none.
+  model: mart_bioguardia_fire_detection
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_telemetry_readable: true
+  given:
+  - *calendar
+  - *devices_drop
+  - *devices_applied
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: mov, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-02 00:00:00.000000 -03:00"}
+    - {device_id: mov, zone_id: z2, valid_from: "2026-10-02 00:00:00.000000 -03:00", valid_to: null}
+    - {device_id: s3, zone_id: z3, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__alerts')
+    format: sql
+    rows: |
+      select event_id, device_id, alert_type, event_time
+      from (values
+        ('a1', 'mov', 'smoke_alarm', timestamp '2026-10-02 02:00:00.000000 UTC'),
+        ('a2', 'mov', 'smoke_alarm', timestamp '2026-10-02 04:00:00.000000 UTC'),
+        ('a3', 'ghost', 'smoke_alarm', timestamp '2026-10-02 04:00:00.000000 UTC'),
+        ('a4', 's3', 'smoke_alarm', timestamp '2026-10-01 02:59:00.000000 UTC'),
+        ('a5', 's3', 'smoke_alarm', timestamp '2026-10-07 03:00:00.000000 UTC')
+      ) as t (event_id, device_id, alert_type, event_time)
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__readings_zone_hour')
+    format: sql
+    rows: &no_zone_hours |
+      select cast(null as timestamp(6) with time zone) as event_hour, cast(null as varchar) as zone_id, cast(null as varchar) as device_type, cast(null as varchar) as metric, cast(null as bigint) as value_count, cast(null as double) as value_max, cast(null as double) as value_mean
+      where false
+  - input: source('silver', 'bioguardia_ops__fire_hotspots')
+    rows:
+    - {hotspot_id: h1, zone_id: z4, detected_at: null, _event_day: null, _quarantined: true}
+    - {hotspot_id: h2, zone_id: null, detected_at: "2026-10-02 13:30:00 -03:00", _event_day: "2026-10-02", _quarantined: false}
+    - {hotspot_id: h3, zone_id: z5, detected_at: "2026-10-06 14:00:00 -03:00", _event_day: "2026-10-06", _quarantined: false}
+    - {hotspot_id: h4, zone_id: z6, detected_at: "2026-10-06 13:59:00 -03:00", _event_day: "2026-10-06", _quarantined: false}
+    - {hotspot_id: h5, zone_id: z7, detected_at: "2026-10-05 09:00:00 -03:00", _event_day: "2026-10-05", _quarantined: false}
+    - {hotspot_id: h6, zone_id: z8, detected_at: "2026-10-05 10:00:00 -03:00", _event_day: "2026-10-05", _quarantined: false}
+    - {hotspot_id: h7, zone_id: z9, detected_at: "2026-10-03 14:00:00 -03:00", _event_day: "2026-10-03", _quarantined: false}
+  - input: source('silver', 'bioguardia_ops__incidents')
+    rows: []
+  expect:
+    rows:
+    - {fire_id: z1-20261002T0200, zone_id: z1, first_signal_day: "2026-10-01", alert_count: 1, hotspot_count: 0, observation_open: false, export_gap_days: 0}
+    - {fire_id: z2-20261002T0400, zone_id: z2, first_signal_day: "2026-10-02", alert_count: 1, hotspot_count: 0, observation_open: false, export_gap_days: 0}
+    - {fire_id: z5-20261006T1700, zone_id: z5, first_signal_day: "2026-10-06", alert_count: 0, hotspot_count: 1, observation_open: true, export_gap_days: 0}
+    - {fire_id: z6-20261006T1659, zone_id: z6, first_signal_day: "2026-10-06", alert_count: 0, hotspot_count: 1, observation_open: false, export_gap_days: 0}
+    - {fire_id: z7-20261005T1200, zone_id: z7, first_signal_day: "2026-10-05", alert_count: 0, hotspot_count: 1, observation_open: false, export_gap_days: 1}
+    - {fire_id: z8-20261005T1300, zone_id: z8, first_signal_day: "2026-10-05", alert_count: 0, hotspot_count: 1, observation_open: false, export_gap_days: 0}
+    - {fire_id: z9-20261003T1700, zone_id: z9, first_signal_day: "2026-10-03", alert_count: 0, hotspot_count: 1, observation_open: false, export_gap_days: 1}
+
+- name: zone_fire_risk_signals_and_levels
+  description: >-
+    On 10-02, z1 has all four signals (extreme): smoke exactly at 100 ppm in
+    one hour, heat exactly at 35, wind exactly at 8 m/s and two hotspots. z2
+    has smoke, heat and a hotspot (very_high), z3 smoke and heat (high), z4
+    heat alone (moderate). z5 is windy with nothing else: wind is no signal
+    and the level is low. z6 is just below every limit. Zone unknown keeps its
+    measures and has no level. The maximum is the hour's maximum for smoke and
+    heat and the hour's mean for wind. The hour 02:00Z belongs to the local
+    day before.
+  model: mart_bioguardia_zone_fire_risk
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_telemetry_readable: true
+      gold_local_day_changes:
+        days: ['2026-10-01', '2026-10-02']
+        states: [['2026-10-01', b01, 'false'], ['2026-10-02', b02, 'false']]
+  given:
+  - *calendar
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__readings_zone_hour')
+    format: sql
+    rows: |
+      select event_hour, zone_id, device_type, metric, value_count, value_max, value_mean
+      from (values
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z1', 'smoke_heat', 'smoke_ppm', bigint '9', double '100', double '40'),
+        (timestamp '2026-10-02 14:00:00.000000 UTC', 'z1', 'smoke_heat', 'smoke_ppm', bigint '9', double '99.9', double '40'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z1', 'smoke_heat', 'temp_c', bigint '9', double '35', double '30'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z1', 'weather', 'wind_speed_ms', bigint '9', double '14', double '8'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z1', 'weather', 'air_temp_c', bigint '9', double '50', double '50'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z2', 'smoke_heat', 'smoke_ppm', bigint '9', double '800', double '40'),
+        (timestamp '2026-10-02 14:00:00.000000 UTC', 'z2', 'smoke_heat', 'smoke_ppm', bigint '9', double '850', double '40'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z2', 'smoke_heat', 'temp_c', bigint '9', double '60', double '30'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z3', 'smoke_heat', 'smoke_ppm', bigint '9', double '800', double '40'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z3', 'smoke_heat', 'temp_c', bigint '9', double '60', double '30'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z4', 'smoke_heat', 'smoke_ppm', bigint '9', double '15', double '10'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z4', 'smoke_heat', 'temp_c', bigint '9', double '36', double '30'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z5', 'weather', 'wind_speed_ms', bigint '9', double '20', double '12'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z6', 'smoke_heat', 'smoke_ppm', bigint '9', double '99.9', double '10'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z6', 'smoke_heat', 'temp_c', bigint '9', double '34.9', double '30'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'z6', 'weather', 'wind_speed_ms', bigint '9', double '20', double '7.9'),
+        (timestamp '2026-10-02 02:00:00.000000 UTC', 'z6', 'smoke_heat', 'smoke_ppm', bigint '9', double '12', double '10'),
+        (timestamp '2026-10-02 13:00:00.000000 UTC', 'unknown', 'smoke_heat', 'smoke_ppm', bigint '9', double '800', double '40')
+      ) as t (event_hour, zone_id, device_type, metric, value_count, value_max, value_mean)
+  - input: source('silver', 'bioguardia_ops__fire_hotspots')
+    rows:
+    - {hotspot_id: h1, zone_id: z1, _event_day: "2026-10-02", frp_mw: 10.50, _quarantined: true}
+    - {hotspot_id: h2, zone_id: z1, _event_day: "2026-10-02", frp_mw: 4.25, _quarantined: false}
+    - {hotspot_id: h3, zone_id: z2, _event_day: "2026-10-02", frp_mw: 1.00, _quarantined: false}
+  expect:
+    rows:
+    - {zone_id: z1, event_day: "2026-10-02", smoke_ppm_max: 100, heat_c_max: 35, smoke_alert_hours: 1, wind_speed_ms_peak_hour: 8, hotspot_count: 2, hotspot_frp_mw: 14.75, smoke_signal: true, heat_signal: true, hotspot_signal: true, wind_signal: true, fire_signals: 4, fire_risk_level: extreme, smoke_hours_observed: 2, wind_hours_observed: 1, ops_drop_landed: true, day_build_id: b02}
+    - {zone_id: z2, event_day: "2026-10-02", smoke_ppm_max: 850, heat_c_max: 60, smoke_alert_hours: 2, wind_speed_ms_peak_hour: null, hotspot_count: 1, hotspot_frp_mw: 1, smoke_signal: true, heat_signal: true, hotspot_signal: true, wind_signal: null, fire_signals: 3, fire_risk_level: very_high, smoke_hours_observed: 2, wind_hours_observed: 0, ops_drop_landed: true, day_build_id: b02}
+    - {zone_id: z3, event_day: "2026-10-02", smoke_ppm_max: 800, heat_c_max: 60, smoke_alert_hours: 1, wind_speed_ms_peak_hour: null, hotspot_count: 0, hotspot_frp_mw: 0, smoke_signal: true, heat_signal: true, hotspot_signal: false, wind_signal: null, fire_signals: 2, fire_risk_level: high, smoke_hours_observed: 1, wind_hours_observed: 0, ops_drop_landed: true, day_build_id: b02}
+    - {zone_id: z4, event_day: "2026-10-02", smoke_ppm_max: 15, heat_c_max: 36, smoke_alert_hours: 0, wind_speed_ms_peak_hour: null, hotspot_count: 0, hotspot_frp_mw: 0, smoke_signal: false, heat_signal: true, hotspot_signal: false, wind_signal: null, fire_signals: 1, fire_risk_level: moderate, smoke_hours_observed: 1, wind_hours_observed: 0, ops_drop_landed: true, day_build_id: b02}
+    - {zone_id: z5, event_day: "2026-10-02", smoke_ppm_max: null, heat_c_max: null, smoke_alert_hours: null, wind_speed_ms_peak_hour: 12, hotspot_count: 0, hotspot_frp_mw: 0, smoke_signal: null, heat_signal: null, hotspot_signal: false, wind_signal: false, fire_signals: 0, fire_risk_level: low, smoke_hours_observed: 0, wind_hours_observed: 1, ops_drop_landed: true, day_build_id: b02}
+    - {zone_id: z6, event_day: "2026-10-02", smoke_ppm_max: 99.9, heat_c_max: 34.9, smoke_alert_hours: 0, wind_speed_ms_peak_hour: 7.9, hotspot_count: 0, hotspot_frp_mw: 0, smoke_signal: false, heat_signal: false, hotspot_signal: false, wind_signal: false, fire_signals: 0, fire_risk_level: low, smoke_hours_observed: 1, wind_hours_observed: 1, ops_drop_landed: true, day_build_id: b02}
+    - {zone_id: z6, event_day: "2026-10-01", smoke_ppm_max: 12, heat_c_max: null, smoke_alert_hours: 0, wind_speed_ms_peak_hour: null, hotspot_count: 0, hotspot_frp_mw: 0, smoke_signal: false, heat_signal: null, hotspot_signal: false, wind_signal: null, fire_signals: 0, fire_risk_level: low, smoke_hours_observed: 1, wind_hours_observed: 0, ops_drop_landed: true, day_build_id: b01}
+    - {zone_id: unknown, event_day: "2026-10-02", smoke_ppm_max: 800, heat_c_max: null, smoke_alert_hours: 1, wind_speed_ms_peak_hour: null, hotspot_count: 0, hotspot_frp_mw: 0, smoke_signal: true, heat_signal: null, hotspot_signal: false, wind_signal: null, fire_signals: 1, fire_risk_level: null, smoke_hours_observed: 1, wind_hours_observed: 0, ops_drop_landed: true, day_build_id: b02}
+
+- name: zone_fire_risk_tells_unobserved_from_quiet
+  description: >-
+    The drop of 10-04 did not land. z1 has a smoke sensor that day: hotspots
+    are unknown, the level comes from smoke. z2 has wind only: neither smoke
+    nor the satellite was observed, so no level. z3 has a smoke sensor whose
+    hour holds no value on 10-05, an outage: no row, never "no smoke". A
+    hotspot of z4 on the missing day still counts. Hours just before 10-01 and
+    after 10-06, and hotspots of a day that is not built, give no row.
+  model: mart_bioguardia_zone_fire_risk
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_telemetry_readable: true
+      gold_local_day_changes:
+        days: ['2026-10-01', '2026-10-04', '2026-10-05', '2026-10-06']
+        states: [['2026-10-01', b01, 'false'], ['2026-10-04', b04, 'false'], ['2026-10-05', b05, 'false'], ['2026-10-06', b06, 'false']]
+  given:
+  - *calendar
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__readings_zone_hour')
+    format: sql
+    rows: |
+      select event_hour, zone_id, device_type, metric, value_count, value_max, value_mean
+      from (values
+        (timestamp '2026-10-04 13:00:00.000000 UTC', 'z1', 'smoke_heat', 'smoke_ppm', bigint '9', double '15', double '10'),
+        (timestamp '2026-10-04 13:00:00.000000 UTC', 'z2', 'weather', 'wind_speed_ms', bigint '9', double '20', double '12'),
+        (timestamp '2026-10-05 13:00:00.000000 UTC', 'z3', 'smoke_heat', 'smoke_ppm', bigint '0', cast(null as double), cast(null as double)),
+        (timestamp '2026-10-01 02:00:00.000000 UTC', 'z1', 'smoke_heat', 'smoke_ppm', bigint '9', double '900', double '10'),
+        (timestamp '2026-10-07 03:00:00.000000 UTC', 'z1', 'smoke_heat', 'smoke_ppm', bigint '9', double '900', double '10')
+      ) as t (event_hour, zone_id, device_type, metric, value_count, value_max, value_mean)
+  - input: source('silver', 'bioguardia_ops__fire_hotspots')
+    rows:
+    - {hotspot_id: h1, zone_id: z4, _event_day: "2026-10-04", frp_mw: 3.00, _quarantined: false}
+    - {hotspot_id: h2, zone_id: z5, _event_day: "2026-09-30", frp_mw: 3.00, _quarantined: true}
+    - {hotspot_id: h3, zone_id: z5, _event_day: null, frp_mw: 3.00, _quarantined: true}
+    - {hotspot_id: h4, zone_id: null, _event_day: "2026-10-05", frp_mw: 3.00, _quarantined: false}
+  expect:
+    rows:
+    - {zone_id: z1, event_day: "2026-10-04", smoke_ppm_max: 15, hotspot_count: null, hotspot_frp_mw: null, hotspot_signal: null, wind_signal: null, fire_signals: 0, fire_risk_level: low, smoke_hours_observed: 1, wind_hours_observed: 0, ops_drop_landed: false, day_build_id: b04}
+    - {zone_id: z2, event_day: "2026-10-04", smoke_ppm_max: null, hotspot_count: null, hotspot_frp_mw: null, hotspot_signal: null, wind_signal: false, fire_signals: 0, fire_risk_level: null, smoke_hours_observed: 0, wind_hours_observed: 1, ops_drop_landed: false, day_build_id: b04}
+    - {zone_id: z4, event_day: "2026-10-04", smoke_ppm_max: null, hotspot_count: 1, hotspot_frp_mw: 3, hotspot_signal: true, wind_signal: null, fire_signals: 1, fire_risk_level: moderate, smoke_hours_observed: 0, wind_hours_observed: 0, ops_drop_landed: false, day_build_id: b04}
+
+- name: zone_fire_risk_reads_only_the_changed_days
+  description: >-
+    Only 10-02 changed and 10-03 left the inputs: the hours and hotspots of
+    10-01 and 10-03 are not read, and the last hour of 10-02 local (02:00Z on
+    10-03) is.
+  model: mart_bioguardia_zone_fire_risk
+  overrides:
+    macros:
+      is_incremental: true
+      bioguardia_telemetry_readable: true
+      gold_local_day_changes:
+        days: ['2026-10-02', '2026-10-03']
+        states: [['2026-10-02', new, 'false']]
+  given:
+  - *calendar
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__readings_zone_hour')
+    format: sql
+    rows: |
+      select event_hour, zone_id, device_type, metric, value_count, value_max, value_mean
+      from (values
+        (timestamp '2026-10-02 02:00:00.000000 UTC', 'z1', 'smoke_heat', 'smoke_ppm', bigint '9', double '900', double '10'),
+        (timestamp '2026-10-02 03:00:00.000000 UTC', 'z1', 'smoke_heat', 'smoke_ppm', bigint '9', double '15', double '10'),
+        (timestamp '2026-10-03 02:00:00.000000 UTC', 'z1', 'smoke_heat', 'smoke_ppm', bigint '9', double '16', double '10'),
+        (timestamp '2026-10-03 03:00:00.000000 UTC', 'z1', 'smoke_heat', 'smoke_ppm', bigint '9', double '900', double '10')
+      ) as t (event_hour, zone_id, device_type, metric, value_count, value_max, value_mean)
+  - input: source('silver', 'bioguardia_ops__fire_hotspots')
+    rows:
+    - {hotspot_id: h1, zone_id: z1, _event_day: "2026-10-01", frp_mw: 3.00, _quarantined: false}
+    - {hotspot_id: h2, zone_id: z1, _event_day: "2026-10-03", frp_mw: 3.00, _quarantined: false}
+  expect:
+    rows:
+    - {zone_id: z1, event_day: "2026-10-02", smoke_ppm_max: 16, smoke_hours_observed: 2, hotspot_count: 0, fire_risk_level: low, day_build_id: new}
+
+- name: zone_fire_risk_without_telemetry
+  description: >-
+    A stack with no telemetry tables: only zone-days with a hotspot, ground
+    measures NULL with 0 observed hours.
+  model: mart_bioguardia_zone_fire_risk
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_telemetry_readable: false
+      gold_local_day_changes:
+        days: ['2026-10-02']
+        states: [['2026-10-02', b02, 'false']]
+  given:
+  - *calendar
+  - *unread_zone_hours
+  - input: source('silver', 'bioguardia_ops__fire_hotspots')
+    rows:
+    - {hotspot_id: h1, zone_id: z1, _event_day: "2026-10-02", frp_mw: 3.00, _quarantined: false}
+  expect:
+    rows:
+    - {zone_id: z1, event_day: "2026-10-02", smoke_ppm_max: null, heat_c_max: null, smoke_alert_hours: null, wind_speed_ms_peak_hour: null, hotspot_count: 1, hotspot_frp_mw: 3, smoke_signal: null, heat_signal: null, hotspot_signal: true, wind_signal: null, fire_signals: 1, fire_risk_level: moderate, smoke_hours_observed: 0, wind_hours_observed: 0, ops_drop_landed: true, day_build_id: b02}
+
+- name: wildfire_findings_cover_what_the_marts_leave_out
+  description: >-
+    A flagged hotspot latitude is one contract violation; the incidents one
+    belongs to the operations findings. Hotspot row 7 has no time and no staged
+    finding on it: event_time_unparsed. Row 8 has a staged finding on
+    detected_at, so it is the contract violation only. A fire alert of a device
+    without a version is device_unknown, its low_battery alert and the one
+    before the reported days are not. A wildfire without a zone is
+    fire_signal_without_zone; an unauthorized_fire without one is not.
+  model: fct_bioguardia_wildfire_quality_findings
+  overrides:
+    macros:
+      is_incremental: false
+      bioguardia_telemetry_readable: true
+  given:
+  - *calendar
+  - input: source('gold_staging', 'quarantine_findings')
+    rows:
+    - {source_id: bioguardia_ops, dataset: fire_hotspots, source_dataset: bioguardia_ops.fire_hotspots, reason: out_of_range, field_name: lat, record_index: 4, quarantine_object_key: 'quarantine/bioguardia_ops/fire_hotspots/dt=2026-10-02/execution_id=2026-10-02-v1/p.csv.gz.jsonl', detail: 'out_of_range at record_index=4', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: fire_hotspots, source_dataset: bioguardia_ops.fire_hotspots, reason: type_mismatch, field_name: detected_at, record_index: 8, quarantine_object_key: 'quarantine/bioguardia_ops/fire_hotspots/dt=2026-10-02/execution_id=2026-10-02-v1/p.csv.gz.jsonl', detail: 'type_mismatch at record_index=8', silver_action: flagged}
+    - {source_id: bioguardia_ops, dataset: incidents, source_dataset: bioguardia_ops.incidents, reason: invalid_value, field_name: severity, record_index: 1, quarantine_object_key: 'quarantine/bioguardia_ops/incidents/dt=2026-10-02/execution_id=2026-10-02-v1/p.csv.gz.jsonl', detail: 'invalid_value at record_index=1', silver_action: flagged}
+  - input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: devices, change_type: snapshot, export_date: "2026-10-02", export_version: 1}
+    - {table: fire_hotspots, change_type: append, export_date: "2026-10-02", export_version: 1}
+    - {table: incidents, change_type: change, export_date: "2026-10-02", export_version: 1}
+  - input: source('silver', 'bioguardia_finance__export_manifest')
+    rows:
+    - {table: fine_payments, change_type: append, export_date: "2026-10-02", export_version: 1}
+  - *devices_applied
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: s1, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__alerts')
+    format: sql
+    rows: |
+      select event_id, device_id, alert_type, event_time
+      from (values
+        ('a1', 's1', 'smoke_alarm', timestamp '2026-10-02 13:00:00.000000 UTC'),
+        ('a2', 'ghost', 'heat_spike', timestamp '2026-10-02 13:00:00.000000 UTC'),
+        ('a3', 'ghost', 'low_battery', timestamp '2026-10-02 13:00:00.000000 UTC'),
+        ('a4', 'ghost', 'smoke_alarm', timestamp '2026-10-01 02:59:00.000000 UTC')
+      ) as t (event_id, device_id, alert_type, event_time)
+  - input: source('silver', 'bioguardia_ops__fire_hotspots')
+    rows:
+    - {raw_object_key: 'raw/bioguardia_ops/fire_hotspots/dt=2026-10-02/execution_id=2026-10-02-v1/p.csv.gz', record_index: 4, _event_day: "2026-10-02"}
+    - {raw_object_key: 'raw/bioguardia_ops/fire_hotspots/dt=2026-10-02/execution_id=2026-10-02-v1/p.csv.gz', record_index: 7, _event_day: null}
+    - {raw_object_key: 'raw/bioguardia_ops/fire_hotspots/dt=2026-10-02/execution_id=2026-10-02-v1/p.csv.gz', record_index: 8, _event_day: null}
+  - input: source('silver', 'bioguardia_ops__incidents')
+    rows:
+    - {incident_id: i1, incident_type: wildfire, zone_id: null, _event_day: "2026-10-02"}
+    - {incident_id: i2, incident_type: wildfire, zone_id: z1, _event_day: "2026-10-02"}
+    - {incident_id: i3, incident_type: unauthorized_fire, zone_id: null, _event_day: "2026-10-02"}
+  expect:
+    rows:
+    - {issue_class: contract_violation, reason: out_of_range, source_dataset: bioguardia_ops.fire_hotspots, business_key: 'quarantine/bioguardia_ops/fire_hotspots/dt=2026-10-02/execution_id=2026-10-02-v1/p.csv.gz.jsonl#4', field: lat, silver_action: flagged}
+    - {issue_class: contract_violation, reason: type_mismatch, source_dataset: bioguardia_ops.fire_hotspots, business_key: 'quarantine/bioguardia_ops/fire_hotspots/dt=2026-10-02/execution_id=2026-10-02-v1/p.csv.gz.jsonl#8', field: detected_at, silver_action: flagged}
+    - {issue_class: business_anomaly, reason: event_time_unparsed, source_dataset: bioguardia_ops.fire_hotspots, business_key: 'raw/bioguardia_ops/fire_hotspots/dt=2026-10-02/execution_id=2026-10-02-v1/p.csv.gz#7', field: detected_at, silver_action: null}
+    - {issue_class: business_anomaly, reason: device_unknown, source_dataset: bioguardia_telemetry.alerts, business_key: a2, field: device_id, silver_action: null}
+    - {issue_class: business_anomaly, reason: fire_signal_without_zone, source_dataset: bioguardia_ops.incidents, business_key: i1, field: zone_id, silver_action: null}
