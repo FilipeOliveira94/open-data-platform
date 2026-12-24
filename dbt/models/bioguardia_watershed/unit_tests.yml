@@ -1,0 +1,249 @@
+version: 2
+
+# The days a build changes come from Iceberg metadata, which a fixture does
+# not have: each test gives them through gold_local_day_changes. How they are
+# found is in tests/unit/lakehouse/test_bioguardia_telemetry_marts.py and
+# scripts/odp_204_watershed_check.sh. The telemetry fixtures are SQL because
+# those tables do not exist on a batch-only stack.
+unit_tests:
+- name: river_gauge_hours_hold_levels_and_alerts_of_the_changed_days
+  description: >-
+    Local days 11-26 (landed) and 11-27 (provisional) changed. 02:00 UTC on
+    11-27 is 23:00 on 11-26. g1 has an hour with a reading and both alert
+    types, and an hour with an alert and no reading (NULL level). The gauge gx
+    has no devices version: zone unknown, no level. Readings of 11-28, water
+    temperature, another device type and a smoke alert are left out.
+  model: mart_bioguardia_river_gauge_hours
+  overrides:
+    macros: &two_days
+      bioguardia_telemetry_readable: true
+      gold_local_day_changes:
+        days: ["2026-11-26", "2026-11-27"]
+        states:
+        - ["2026-11-26", A1, "false"]
+        - ["2026-11-27", B2, "true"]
+  given:
+  - &no_calendar
+    input: ref('gold_bioguardia_export_days')
+    rows: []
+  - &no_counters
+    input: source('silver', 'bioguardia_ops__device_daily_counters')
+    rows: []
+  - &devices_drop_applied
+    input: source('silver', 'bioguardia_ops__export_manifest')
+    rows:
+    - {table: devices, change_type: snapshot, export_date: "2026-11-26", export_version: 1}
+  - &devices_scd2_caught_up
+    input: source('silver_audit', 'scd2_applied')
+    rows:
+    - {source_id: bioguardia_ops, dataset: devices, execution_id: 2026-11-26-v1, outcome: applied}
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: g1, zone_id: z1, valid_from: "2026-11-01 00:00:00.000000 -03:00", valid_to: null}
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__readings_device_hour')
+    format: sql
+    rows: |
+      select
+        cast(h as timestamp(6) with time zone) as event_hour, d as device_id, k as device_type, m as metric,
+        cast(n as bigint) as reading_count, cast(v as bigint) as value_count,
+        cast(low as double) as value_min, cast(mean as double) as value_mean, cast(high as double) as value_max
+      from (values
+        ('2026-11-26 03:00:00 UTC', 'g1', 'river_gauge', 'water_level_cm', 60, 59, 100.5, 101.5, 102.5),
+        ('2026-11-27 02:00:00 UTC', 'g1', 'river_gauge', 'water_level_cm', 60, 60, 110.0, 111.0, 112.0),
+        ('2026-11-27 03:00:00 UTC', 'g1', 'river_gauge', 'water_level_cm', 10, 10, 120.0, 121.0, 122.0),
+        ('2026-11-28 03:00:00 UTC', 'g1', 'river_gauge', 'water_level_cm', 60, 60, 900.0, 900.0, 900.0),
+        ('2026-11-26 02:00:00 UTC', 'g1', 'river_gauge', 'water_level_cm', 60, 60, 900.0, 900.0, 900.0),
+        ('2026-11-26 03:00:00 UTC', 'g1', 'river_gauge', 'water_temp_c', 60, 60, 900.0, 900.0, 900.0),
+        ('2026-11-26 03:00:00 UTC', 'gx', 'river_gauge', 'water_level_cm', 60, 0, null, null, null),
+        ('2026-11-26 03:00:00 UTC', 's1', 'soil_moisture', 'vwc_pct', 60, 60, 900.0, 900.0, 900.0)
+      ) as t (h, d, k, m, n, v, low, mean, high)
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__alerts')
+    format: sql
+    rows: |
+      select cast(h as timestamp(6) with time zone) as event_hour, e as event_id, d as device_id, k as alert_type
+      from (values
+        ('2026-11-27 02:00:00 UTC', 'e1', 'g1', 'water_level_high'),
+        ('2026-11-27 02:00:00 UTC', 'e2', 'g1', 'water_level_high'),
+        ('2026-11-27 02:00:00 UTC', 'e3', 'g1', 'water_level_critical'),
+        ('2026-11-26 15:00:00 UTC', 'e4', 'g1', 'water_level_critical'),
+        ('2026-11-26 15:00:00 UTC', 'e5', 'g1', 'tamper'),
+        ('2026-11-26 15:00:00 UTC', 'e6', 'h1', 'smoke_alarm'),
+        ('2026-11-28 15:00:00 UTC', 'e7', 'g1', 'water_level_high')
+      ) as t (h, e, d, k)
+  expect:
+    rows:
+    - {device_id: g1, zone_id: z1, hour_start: "2026-11-26 00:00:00.000000", event_day: "2026-11-26", reading_count: 60, value_count: 59, level_cm_min: 100.5, level_cm_mean: 101.5, level_cm_max: 102.5, high_alerts: 0, critical_alerts: 0, provisional: false, day_build_id: A1}
+    - {device_id: g1, zone_id: z1, hour_start: "2026-11-26 12:00:00.000000", event_day: "2026-11-26", reading_count: 0, value_count: 0, level_cm_min: null, level_cm_mean: null, level_cm_max: null, high_alerts: 0, critical_alerts: 1, provisional: false, day_build_id: A1}
+    - {device_id: g1, zone_id: z1, hour_start: "2026-11-26 23:00:00.000000", event_day: "2026-11-26", reading_count: 60, value_count: 60, level_cm_min: 110.0, level_cm_mean: 111.0, level_cm_max: 112.0, high_alerts: 2, critical_alerts: 1, provisional: false, day_build_id: A1}
+    - {device_id: g1, zone_id: z1, hour_start: "2026-11-27 00:00:00.000000", event_day: "2026-11-27", reading_count: 10, value_count: 10, level_cm_min: 120.0, level_cm_mean: 121.0, level_cm_max: 122.0, high_alerts: 0, critical_alerts: 0, provisional: true, day_build_id: B2}
+    - {device_id: gx, zone_id: unknown, hour_start: "2026-11-26 00:00:00.000000", event_day: "2026-11-26", reading_count: 60, value_count: 0, level_cm_min: null, level_cm_mean: null, level_cm_max: null, high_alerts: 0, critical_alerts: 0, provisional: false, day_build_id: A1}
+
+- name: river_gauge_hours_take_the_zone_at_the_end_of_each_day
+  description: >-
+    ODP-175. The gauge moves from z1 to z2 at 14:00 on 11-27: all of 11-26 is
+    z1, and all of 11-27 is z2, the alert-only hour before the move included.
+  model: mart_bioguardia_river_gauge_hours
+  overrides:
+    macros: *two_days
+  given:
+  - *no_calendar
+  - *no_counters
+  - *devices_drop_applied
+  - *devices_scd2_caught_up
+  - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows:
+    - {device_id: g1, zone_id: z1, valid_from: "2026-11-01 00:00:00.000000 -03:00", valid_to: "2026-11-27 14:00:00.000000 -03:00"}
+    - {device_id: g1, zone_id: z2, valid_from: "2026-11-27 14:00:00.000000 -03:00", valid_to: null}
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__readings_device_hour')
+    format: sql
+    rows: |
+      select
+        cast(h as timestamp(6) with time zone) as event_hour, 'g1' as device_id, 'river_gauge' as device_type,
+        'water_level_cm' as metric, bigint '60' as reading_count, bigint '60' as value_count,
+        1e0 as value_min, 2e0 as value_mean, 3e0 as value_max
+      from (values ('2026-11-27 02:00:00 UTC'), ('2026-11-27 03:00:00 UTC')) as t (h)
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__alerts')
+    format: sql
+    rows: |
+      select
+        timestamp '2026-11-27 13:00:00.000000 UTC' as event_hour, 'e1' as event_id, 'g1' as device_id,
+        'water_level_high' as alert_type
+  expect:
+    rows:
+    - {zone_id: z1, hour_start: "2026-11-26 23:00:00.000000", reading_count: 60}
+    - {zone_id: z2, hour_start: "2026-11-27 00:00:00.000000", reading_count: 60}
+    - {zone_id: z2, hour_start: "2026-11-27 10:00:00.000000", reading_count: 0}
+
+- name: river_gauge_hours_are_empty_without_a_gauge
+  description: >-
+    A stack whose telemetry has no river gauge: no row, not a normal level.
+  model: mart_bioguardia_river_gauge_hours
+  overrides:
+    macros: *two_days
+  given:
+  - *no_calendar
+  - *no_counters
+  - *devices_drop_applied
+  - *devices_scd2_caught_up
+  - &no_devices
+    input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
+    rows: []
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__readings_device_hour')
+    format: sql
+    rows: |
+      select
+        timestamp '2026-11-26 03:00:00.000000 UTC' as event_hour, 's1' as device_id, 'soil_moisture' as device_type,
+        'vwc_pct' as metric, bigint '60' as reading_count, bigint '60' as value_count,
+        1e0 as value_min, 2e0 as value_mean, 3e0 as value_max
+  - &no_alerts
+    input: source('silver_telemetry_marts', 'bioguardia_telemetry__alerts')
+    format: sql
+    rows: |
+      select
+        cast(null as timestamp(6) with time zone) as event_hour, cast(null as varchar) as event_id,
+        cast(null as varchar) as device_id, cast(null as varchar) as alert_type
+      where false
+  expect:
+    rows: []
+
+- name: river_gauge_hours_are_empty_on_a_batch_only_stack
+  description: Telemetry Silver may not be read, so the model does not touch it.
+  model: mart_bioguardia_river_gauge_hours
+  overrides:
+    macros: &no_telemetry
+      bioguardia_telemetry_readable: false
+      gold_local_day_changes: {days: [], states: []}
+  given:
+  - *no_calendar
+  - *no_counters
+  - *devices_drop_applied
+  - *devices_scd2_caught_up
+  - *no_devices
+  expect:
+    rows: []
+
+- name: soil_drought_indexes_the_mean_of_the_hourly_means
+  description: >-
+    Field capacity 36 and wilting point 22. wet is at field capacity: index 0,
+    none. edge averages 36.0 and 30.4 to 33.2: index -2, still mild; its third
+    hour is a sensor outage without a value and does not count. dry is just
+    below: moderate_or_worse. off has readings and no value: no index, not
+    none. unknown has a moisture and no index. dry at 02:00 UTC on 11-28 is
+    23:00 on the provisional 11-27. Another metric, another device type and
+    11-28 are left out.
+  model: mart_bioguardia_soil_drought
+  overrides:
+    macros: *two_days
+    vars: &clay
+      bioguardia_soil_field_capacity_pct: 36
+      bioguardia_soil_wilting_point_pct: 22
+  given:
+  - *no_calendar
+  - *no_counters
+  - input: source('silver_telemetry_marts', 'bioguardia_telemetry__readings_zone_hour')
+    format: sql
+    rows: |
+      select
+        cast(h as timestamp(6) with time zone) as event_hour, z as zone_id, k as device_type, m as metric,
+        cast(n as bigint) as device_count, cast(v as double) as value_mean
+      from (values
+        ('2026-11-26 03:00:00 UTC', 'wet', 'soil_moisture', 'vwc_pct', 2, 36.0),
+        ('2026-11-26 03:00:00 UTC', 'edge', 'soil_moisture', 'vwc_pct', 1, 36.0),
+        ('2026-11-26 04:00:00 UTC', 'edge', 'soil_moisture', 'vwc_pct', 3, 30.4),
+        ('2026-11-26 05:00:00 UTC', 'edge', 'soil_moisture', 'vwc_pct', 1, null),
+        ('2026-11-26 03:00:00 UTC', 'dry', 'soil_moisture', 'vwc_pct', 1, 33.1),
+        ('2026-11-28 02:00:00 UTC', 'dry', 'soil_moisture', 'vwc_pct', 1, 29.0),
+        ('2026-11-26 03:00:00 UTC', 'off', 'soil_moisture', 'vwc_pct', 1, null),
+        ('2026-11-26 03:00:00 UTC', 'unknown', 'soil_moisture', 'vwc_pct', 1, 22.0),
+        ('2026-11-26 03:00:00 UTC', 'wet', 'soil_moisture', 'soil_temp_c', 9, 19.0),
+        ('2026-11-26 03:00:00 UTC', 'wet', 'weather', 'vwc_pct', 9, 19.0),
+        ('2026-11-28 03:00:00 UTC', 'wet', 'soil_moisture', 'vwc_pct', 9, 22.0)
+      ) as t (h, z, k, m, n, v)
+  expect:
+    rows:
+    - {zone_id: wet, event_day: "2026-11-26", device_count: 2, observed_hours: 1, vwc_pct_mean: 36.0, swdi: 0.0, drought_level: none, provisional: false, day_build_id: A1}
+    - {zone_id: edge, event_day: "2026-11-26", device_count: 3, observed_hours: 2, vwc_pct_mean: 33.2, swdi: -2.0, drought_level: mild, provisional: false, day_build_id: A1}
+    - {zone_id: dry, event_day: "2026-11-26", device_count: 1, observed_hours: 1, vwc_pct_mean: 33.1, swdi: -2.071429, drought_level: moderate_or_worse, provisional: false, day_build_id: A1}
+    - {zone_id: dry, event_day: "2026-11-27", device_count: 1, observed_hours: 1, vwc_pct_mean: 29.0, swdi: -5.0, drought_level: moderate_or_worse, provisional: true, day_build_id: B2}
+    - {zone_id: "off", event_day: "2026-11-26", device_count: 1, observed_hours: 0, vwc_pct_mean: null, swdi: null, drought_level: null, provisional: false, day_build_id: A1}
+    - {zone_id: unknown, event_day: "2026-11-26", device_count: 1, observed_hours: 1, vwc_pct_mean: 22.0, swdi: null, drought_level: null, provisional: false, day_build_id: A1}
+
+- name: soil_drought_is_empty_on_a_batch_only_stack
+  description: Telemetry Silver may not be read, so the model does not touch it.
+  model: mart_bioguardia_soil_drought
+  overrides:
+    macros: *no_telemetry
+    vars: *clay
+  given:
+  - *no_calendar
+  - *no_counters
+  expect:
+    rows: []
+
+- name: watershed_findings_name_unknown_devices_and_zones
+  description: >-
+    g1 in zone z1 has no finding. gx has no version: one finding for its day,
+    not one per hour. g9 and the soil of z9 sit in a zone that zones lacks.
+    The soil sensors without a version are one finding per day.
+  model: fct_bioguardia_watershed_findings
+  given:
+  - input: ref('mart_bioguardia_river_gauge_hours')
+    rows:
+    - {device_id: g1, zone_id: z1, event_day: "2026-11-26", hour_start: "2026-11-26 00:00:00.000000"}
+    - {device_id: gx, zone_id: unknown, event_day: "2026-11-26", hour_start: "2026-11-26 00:00:00.000000"}
+    - {device_id: gx, zone_id: unknown, event_day: "2026-11-26", hour_start: "2026-11-26 01:00:00.000000"}
+    - {device_id: g9, zone_id: z9, event_day: "2026-11-26", hour_start: "2026-11-26 00:00:00.000000"}
+  - input: ref('mart_bioguardia_soil_drought')
+    rows:
+    - {zone_id: z1, event_day: "2026-11-26"}
+    - {zone_id: z9, event_day: "2026-11-26"}
+    - {zone_id: unknown, event_day: "2026-11-27"}
+  - input: ref('dim_bioguardia_zones')
+    rows:
+    - {zone_id: z1}
+  expect:
+    rows:
+    - {issue_class: business_anomaly, reason: device_unknown, source_dataset: bioguardia_telemetry.river_gauge, business_key: "2026-11-26|gx", field: device_id}
+    - {issue_class: business_anomaly, reason: zone_unknown, source_dataset: bioguardia_telemetry.river_gauge, business_key: "2026-11-26|g9", field: zone_id}
+    - {issue_class: business_anomaly, reason: zone_unknown, source_dataset: bioguardia_telemetry.soil_moisture, business_key: "2026-11-26|z9", field: zone_id}
+    - {issue_class: business_anomaly, reason: device_unknown, source_dataset: bioguardia_telemetry.soil_moisture, business_key: "2026-11-27|unknown", field: device_id}

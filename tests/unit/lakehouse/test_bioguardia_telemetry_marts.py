@@ -144,12 +144,22 @@ def test_a_first_build_without_readable_telemetry_starts_empty(given: dict) -> N
 
 def test_the_local_day_is_read_as_utc_hour_ranges() -> None:
     dbt = Dbt()
-    text = dbt.gold_local_hours("event_hour", ["2026-11-26", "2026-11-27"])
-    start = "timestamp '2026-11-26 00:00:00 -03:00'"
-    assert (
-        f"(event_hour >= {start} and event_hour < {start} + interval '1' day)" in text
+    # Two days in a row over a month end, one alone, one twice.
+    days = ["2026-12-01", "2026-11-30", "2026-12-05", "2026-12-05"]
+    text = str(dbt.gold_local_hours("event_hour", days))
+
+    def between(first: str, end: str) -> str:
+        return (
+            f"(event_hour >= timestamp '{first} 00:00:00 -03:00' "
+            f"and event_hour < timestamp '{end} 00:00:00 -03:00')"
+        )
+
+    first, second = (
+        between("2026-11-30", "2026-12-02"),
+        between("2026-12-05", "2026-12-06"),
     )
-    assert text.count(" or ") == 1
+    assert text == f"({first} or {second})"
+    assert dbt.gold_local_hours("event_hour", []) == "false"
 
 
 def test_a_fingerprint_covers_files_drop_and_zones() -> None:
