@@ -87,7 +87,7 @@ A live producer started later resumes from the end of the backfill. It replays t
 
 `scripts/odp_199_backfill_check.sh drops load compare r2 again week live`, on fresh volumes: 29 October to 1 November in two pieces, seed 7, scale 0.1. It kills the producer inside a day and a Silver run after a commit, and compares Bronze and Silver with the simulator per device and day.
 
-Run on 2026-12-24, 01:49 to 04:14 UTC: Compose project on fresh volumes, native Linux, 16 cores, 30 GB of memory, Spark at its default 2 GB heap, other projects running. All steps passed. The steps call `scripts/telemetry_backfill.sh`; `make telemetry-backfill`, which starts the services and then calls it, was not run. After the run, the checks for a missing result were made stricter; that version has run only against stubs.
+Run on 2026-12-24, 01:49 to 04:14 UTC: Compose project on fresh volumes, native Linux, 16 cores, 30 GB of memory, Spark at its default 2 GB heap, other projects running. All steps passed. The steps call `scripts/telemetry_backfill.sh`. `make telemetry-backfill` ran later that day with the unfinished day: it started the services, ensured the catalog and refused the day. After the run, the checks for a missing result were made stricter; the ones that need no reload then passed on the same volumes. The check of the killed stage and the one for the new gateway record have run only against this run's logs and stubs.
 
 | Step | Result |
 | --- | --- |
