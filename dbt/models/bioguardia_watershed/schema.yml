@@ -145,7 +145,7 @@ models:
           min_value: 0
           max_value: 24
   - name: vwc_pct_mean
-    description: Volumetric water content in percent, rounded to 6 decimals so a rebuild gives the same value.
+    description: Volumetric water content in percent, the exact mean rounded to 6 decimals so a rebuild gives the same value.
     data_tests:
     - finite
   - name: swdi

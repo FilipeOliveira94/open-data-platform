@@ -13,8 +13,9 @@
 -- SWDI = 10 x (moisture - field capacity) / (field capacity - wilting point),
 -- the Soil Water Deficit Index of Martinez-Fernandez et al. (2015); both
 -- limits are dbt vars. Zone 'unknown' mixes devices without a version, so it
--- has a moisture and no index. The mean is rounded because a sum of doubles
--- depends on its order, and a rebuild has to give the same row.
+-- has a moisture and no index. The mean is taken of decimals: a sum of doubles
+-- depends on its order, which moves a mean that is half way between two
+-- roundings, and a rebuild has to give the same row.
 {%- set field_capacity = var('bioguardia_soil_field_capacity_pct') %}
 {%- set wilting_point = var('bioguardia_soil_wilting_point_pct') %}
 {%- set changes = gold_local_day_changes(telemetry=['readings_zone_hour'], provisional_days=true) %}
@@ -50,7 +51,7 @@ zone_days as (
     event_day,
     max(device_count) as device_count,
     count(value_mean) as observed_hours,
-    round(avg(value_mean), 6) as vwc_pct_mean
+    cast(round(avg(cast(value_mean as decimal(38, 12))), 6) as double) as vwc_pct_mean
   from moisture
   group by zone_id, event_day
 ),

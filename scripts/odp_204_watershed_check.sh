@@ -30,6 +30,8 @@
 #   kill       A MERGE killed in Trino, per mart, and the retry.
 #   held       Unchecked, partly missing and missing telemetry Silver.
 #   failed     A failed mart leaves the record alone.
+#   daily      A full refresh, then each local day deleted and built alone:
+#              the same rows. Run it after a change to a model's rule too.
 #   refresh    A full refresh over half of the days, then over all of them,
 #              with Trino's time and peak memory; equal to the daily builds.
 #   final      dbt unit tests and controls, reconciliation, the metric checks
@@ -227,6 +229,20 @@ gauge() {
   check "the dbt reconciliation tests" tm_test "${TAG}-gauge-reconcile" "${RECONCILE}"
 }
 
+daily() {
+  local DAY before record built
+  check "a full refresh" tm_build "${TAG}-whole" --full-refresh
+  before="$(tm_days)"; record="$(tm_record)"
+  for DAY in $(awk '{ print $2 }' <<< "${before}" | sort -u); do
+    tm_forget
+    check "${DAY} built alone" tm_build "${TAG}-daily-${DAY}"
+    built="$(grep -c ' 1 local days\? to build' <<< "$(tm_days_built "${TAG}-daily-${DAY}")")"
+    same "${DAY}: each mart read one day" "${#MARTS[@]}" "${built}"
+  done
+  same "every mart equals the full refresh" "${before}" "$(tm_days)"
+  same "the record is as before" "${record}" "$(tm_record)"
+}
+
 final() {
   local unit reconcile mart
   tm_test "${TAG}-unit" test_type:unit,path:models/bioguardia_watershed test_type:unit,path:models/bioguardia_shared \
@@ -252,7 +268,7 @@ final() {
   q "SELECT 'findings ' || reason || ' ' || cast(count(*) AS varchar) FROM iceberg.bioguardia_watershed.fct_bioguardia_watershed_findings GROUP BY reason ORDER BY 1" | lines
 }
 
-(( $# > 0 )) || { echo "usage: $0 batch|telemetry|idle|late|gauge|kill|held|failed|refresh|final ..." >&2; exit 2; }
+(( $# > 0 )) || { echo "usage: $0 batch|telemetry|idle|late|gauge|kill|held|failed|daily|refresh|final ..." >&2; exit 2; }
 # A wrong project name would start the stack on empty volumes.
 [[ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}")" ]] \
   || { echo "no Docker volume belongs to the project ${COMPOSE_PROJECT_NAME}" >&2; exit 2; }
@@ -263,7 +279,7 @@ for name in "$@"; do
   fi
   SCENARIO="check-${name}"
   case "${name}" in
-    batch | telemetry | late | gauge | final) "${name}" || FAILURES=$((FAILURES + 1)) ;;
+    batch | telemetry | late | gauge | daily | final) "${name}" || FAILURES=$((FAILURES + 1)) ;;
     idle) tm_idle ;;
     kill) tm_kill ;;
     held) tm_held ;;
