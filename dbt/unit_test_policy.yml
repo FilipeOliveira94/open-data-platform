@@ -16,6 +16,7 @@ covered:
 - fct_bioguardia_shared_quality_findings
 - fct_bioguardia_stream_findings
 - fct_bioguardia_watershed_findings
+- fct_bioguardia_wildfire_quality_findings
 - fct_catalog_quality_findings
 - fct_crm_quality_findings
 - fct_geography_quality_findings
@@ -32,6 +33,7 @@ covered:
 - mart_bioguardia_export_control
 - mart_bioguardia_export_lineage
 - mart_bioguardia_fine_reconciliation
+- mart_bioguardia_fire_detection
 - gold_bioguardia_export_days
 - mart_bioguardia_export_days
 - mart_bioguardia_incident_lifecycle
@@ -43,6 +45,7 @@ covered:
 - mart_bioguardia_stream_completeness
 - mart_bioguardia_stream_landed
 - mart_bioguardia_zone_diversity
+- mart_bioguardia_zone_fire_risk
 - mart_catalog_review_patterns
 - mart_customer_geography
 - mart_customer_retention

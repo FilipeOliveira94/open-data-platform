@@ -71,6 +71,8 @@ CARBON = f"{RES}.mart_bioguardia_carbon_stock"
 EXPORTS = f"{SHARED}.mart_bioguardia_export_days"
 ZONES = f"{SHARED}.dim_bioguardia_zones"
 SPECIES = f"{SHARED}.dim_bioguardia_species"
+FIRES = f"{RO}.bioguardia_wildfire.mart_bioguardia_fire_detection"
+FIRE_RISK = f"{RO}.bioguardia_wildfire.mart_bioguardia_zone_fire_risk"
 
 
 @dataclass(frozen=True)
@@ -172,6 +174,39 @@ CHECKS = (
         f"select month_start, sum(total_carbon_stock_mg) from {CARBON} "
         "where total_carbon_stock_mg is not null group by 1",
         exact=False,
+    ),
+    Check(
+        "fire_detection",
+        "bioguardia_fires",
+        ("metric_time__day", "zone__reserve_id", "fire__first_detected_by"),
+        "select f.first_signal_day, z.reserve_id, f.first_detected_by, count(*) "
+        f"from {FIRES} as f left join {ZONES} as z on f.zone_id = z.zone_id "
+        "group by 1, 2, 3",
+    ),
+    Check(
+        "fire_detection lead over the report",
+        "bioguardia_mean_alert_lead_over_report_minutes",
+        ("fire__sensor_status",),
+        f"select sensor_status, avg(alert_lead_minutes_over_report) from {FIRES} "
+        "group by 1",
+        exact=False,
+        sparse="no fire has both a ground alert and a report",
+    ),
+    Check(
+        "fire_detection lead over the hotspot",
+        "bioguardia_mean_alert_lead_over_hotspot_minutes",
+        (),
+        f"select avg(alert_lead_minutes_over_hotspot) from {FIRES}",
+        exact=False,
+        sparse="no fire has both a ground alert and a hotspot",
+    ),
+    Check(
+        "zone_fire_risk",
+        "bioguardia_high_fire_risk_zone_days",
+        ("metric_time__day", "zone"),
+        f"select event_day, zone_id, count(*) from {FIRE_RISK} "
+        "where fire_risk_level in ('high', 'very_high', 'extreme') group by 1, 2",
+        sparse="no zone-day has two fire signals",
     ),
 )
 
@@ -433,6 +468,8 @@ TIME_COLUMNS = (
     (OCCUPANCY, "week_start", "week"),
     (PATROL, "hour_start", "hour"),
     (EXPORTS, "export_date", "day"),
+    (FIRES, "first_signal_day", "day"),
+    (FIRE_RISK, "event_day", "day"),
     (ALERTS, "detected_on", "day"),
     (INCIDENTS, "reported_day", "day"),
     (NOTICES, "issued_month", "month"),
