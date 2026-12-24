@@ -117,11 +117,12 @@ tm_build() {
     --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt \
     --target-path /tmp/dbt-target --log-path /tmp/dbt-logs
 }
-tm_test() {  # tm_test <name> <selectors...>: dbt tests alone
+tm_test() {  # tm_test <name> <selectors...>: dbt tests alone; fails when none ran
   local name="$1"; shift
   timed "${name}" "${T_RUN[@]}" spark python -m open_data_platform.lakehouse.dbt_exec test --select "$@" \
     --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt \
-    --target-path "/tmp/${name}" --log-path "/tmp/${name}-logs"
+    --target-path "/tmp/${name}" --log-path "/tmp/${name}-logs" \
+    && grep -qE "PASS=[1-9]" "${OUT}/${name}.out"
 }
 tm_model_times() {  # tm_model_times <name>: seconds of each model of a build
   sed 's/\x1b\[[0-9;]*m//g' "${OUT}/$1.out" | grep -oE "OK created .* in [0-9.]+s" | lines

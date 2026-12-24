@@ -105,7 +105,7 @@ for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "O
     "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_schema = 'bioguardia_watershed'")"
   check "finance drops" generate finance "${DROPS[0]}" "${DROPS[-1]}"
   for d in "${DROPS[@]}"; do check "land finance ${d}" land finance "${d}"; done
-  check "to Silver" medallion batch ensure-catalog "${to_gold[@]}" || return
+  medallion batch ensure-catalog "${to_gold[@]}" || { check "to Silver" false; return; }
   tm_tables_away "${T_TABLES[@]}"
   same "dbt-build sees no telemetry table" absent "$(tm_tables_seen)"
   check "the first Gold build is green" medallion batch dbt-build
@@ -209,7 +209,7 @@ gauge() {
 }
 
 final() {
-  local unit reconcile
+  local unit reconcile mart
   tm_test "${TAG}-unit" test_type:unit,path:models/bioguardia_watershed test_type:unit,path:models/bioguardia_shared \
     test_type:unit,path:models/gold_audit path:tests/controls & unit=$!
   tm_test "${TAG}-reconcile" "${RECONCILE}" path:tests/reconciliation/bioguardia_shared \
@@ -217,8 +217,15 @@ final() {
   check "dbt unit tests and controls" wait "${unit}"
   check "dbt reconciliation tests" wait "${reconcile}"
   sed 's/\x1b\[[0-9;]*m//g' "${OUT}/${TAG}-unit.out" "${OUT}/${TAG}-reconcile.out" | grep -oE "Done\. PASS.*" | lines
-  check "the metric checks" timed final-metrics uv run pytest -q -m integration \
+  # The metric checks accept empty watershed marts, and pytest ends well when it
+  # skips every test (no Trino, no password file). pyproject.toml has one -q; a
+  # second one would hide the count.
+  for mart in "${MARTS[@]}"; do
+    check "${mart#*.} has final rows for the metrics" test "$(rows "${mart}" "NOT provisional")" -gt 0
+  done
+  check "the metric checks" timed final-metrics uv run pytest -p no:warnings -m integration \
     tests/integration/lakehouse/test_bioguardia_metrics_live.py
+  check "the metric checks ran" grep -qE '^[0-9]+ passed' "${OUT}/final-metrics.out"
   tail -n 1 "${OUT}/final-metrics.out" | lines
   tm_totals "$(tm_days)" | lines
   q "SELECT cast(event_day AS varchar) || ' none=' || cast(count_if(drought_level = 'none') AS varchar) || ' mild=' || cast(count_if(drought_level = 'mild') AS varchar) || ' moderate_or_worse=' || cast(count_if(drought_level = 'moderate_or_worse') AS varchar) || ' no level=' || cast(count_if(drought_level IS NULL) AS varchar) FROM iceberg.${SOIL} GROUP BY event_day ORDER BY 1" | lines
