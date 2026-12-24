@@ -2,7 +2,7 @@
    mart (the landed version of each date), not from the findings macro. #}
 {%- set findings = ref('fct_bioguardia_restoration_quality_findings') -%}
 {%- set staged = source('gold_staging', 'quarantine_findings') -%}
-{%- set in_force = "exists (select 1 from " ~ ref('mart_bioguardia_export_days') ~ " e where e.drop_landed and e.source_id = q.source_id and cast(e.export_date as varchar) = regexp_extract(q.quarantine_object_key, '/dt=([^/]+)/', 1) and cast(e.export_version as bigint) = cast(regexp_extract(q.quarantine_object_key, '-v([0-9]+)/', 1) as bigint))" -%}
+{%- set in_force = "exists (select 1 from " ~ ref('gold_bioguardia_export_days') ~ " e where e.drop_landed and e.source_id = q.source_id and cast(e.export_date as varchar) = regexp_extract(q.quarantine_object_key, '/dt=([^/]+)/', 1) and cast(e.export_version as bigint) = cast(regexp_extract(q.quarantine_object_key, '-v([0-9]+)/', 1) as bigint))" -%}
 {{ scalars_differ(
   'restoration_contract_violation',
   "select count(*) from " ~ findings ~ " where issue_class = 'contract_violation'",

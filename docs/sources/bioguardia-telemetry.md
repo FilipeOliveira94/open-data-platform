@@ -23,7 +23,7 @@ The producer replays the same world model as the [daily export](bioguardia-ops-e
 | `bioguardia.telemetry.alerts.v1` | 3 | Bursts | Alerts raised on the device |
 | `bioguardia.telemetry.gateway.v1` | 1 | One per restart | Gateway restart and skip records |
 
-The message key is `device_id`, so one device's events keep their order inside a partition. Retention is `ODP_KAFKA_RETENTION_HOURS` (default 72) with a `retention.bytes` cap per partition (4 GiB for readings and health, 1 GiB for alerts and gateway). Messages are JSON, UTF-8, compressed with zstd by the producer. The model's baseline is about 1.03M events per hour at scale 1 (P11-03 measures it); fire bursts and chattering devices add to it.
+The message key is `device_id`, so one device's events keep their order inside a partition. Retention is `ODP_KAFKA_RETENTION_HOURS` (default 72, counted from each message's timestamp) with a `retention.bytes` cap per partition (4 GiB for readings and health, 1 GiB for alerts and gateway). Messages are JSON, UTF-8, compressed with zstd by the producer. The model's baseline is about 1.03M events per hour at scale 1 (P11-03 measures it); fire bursts and chattering devices add to it.
 
 ## Delivery semantics
 
@@ -36,16 +36,21 @@ The message key is `device_id`, so one device's events keep their order inside a
 - **Bursts:** while a fire burns in a zone, its smoke sensors send a reading every second; on some days a few smoke or weather devices "chatter" at 30 times their cadence for two to six hours.
 - **Raw values:** the primary metric of each reading is uncalibrated: `calibrated = raw * calibration_gain + calibration_offset`, using the device calibration in force at `event_time` (`devices.calibrated_at`). Primary metrics: `smoke_ppm` (smoke_heat), `temp_c` (weather), `water_level_cm` (river_gauge), `vwc_pct` (soil_moisture). Other metrics are factory-calibrated.
 
+## Past days
+
+`telemetry backfill` sends the messages of past UTC days, once each, with the scheduled send time as `gateway_time` and Kafka timestamp. The live producer cannot: it starts at the current second and stamps its own clock. How to run it and what differs from live data: [telemetry backfill](../architecture/telemetry-backfill.md).
+
 ## Producer restarts and the gateway topic
 
 The producer checkpoints, every 5 seconds, the last second whose messages Kafka acknowledged (`/var/lib/bioguardia/telemetry-checkpoint.json` on the volume `odp_telemetry_state`). On start:
 
 - If it is less than two minutes behind, it continues from the checkpoint (some messages are re-sent).
-- Otherwise the gateway was down. It replays the messages scheduled since the checkpoint whose event time is inside the device buffer, at up to 20,000 per second, and skips the older ones the way a device loses them. It writes a `restart` record with the counts and windows, and `skipped_detail` records with the skipped counts per device and UTC day (chunks of 5,000 devices).
+- Otherwise the gateway was down. It replays the messages scheduled since the checkpoint whose event time is inside the device buffer, at up to 20,000 per second, and skips the older ones the way a device loses them. It writes a `restart` record with the counts and windows, and `skipped_detail` records with the skipped counts per device and UTC day (chunks of 5,000 devices). The counts are events, not messages: a skipped retransmission adds nothing (ODP-142).
+- After a stop longer than the device buffer, what the producer sent in the last seconds before the stop and after its last checkpoint has landed and is counted as skipped too. Reconciliation R2 reports that excess as `explained_above_missing`.
 
 If the checkpoint file exists but cannot be read, the producer starts from the current time and writes a `checkpoint_unreadable` record, so the gap shows up as unexplained loss with a cause on record.
 
-Reconciliation (P11-12) classifies each missing event: dropped on the device (counters), skipped by the gateway (this topic), or unexplained.
+Reconciliation R2 ([gold layer](../architecture/gold-layer.md#stream-completeness-odp-142)) classifies the missing events of each device and UTC day: dropped on the device (counters), skipped by the gateway (this topic), or unexplained.
 
 ## Message fields
 

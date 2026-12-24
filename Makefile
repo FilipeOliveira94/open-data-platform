@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild telemetry-bronze-up telemetry-bronze-stop telemetry-bronze telemetry-bronze-drill telemetry-silver telemetry-silver-check runtime-build up airflow-up down ps logs clean
+.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild telemetry-bronze-up telemetry-bronze-stop telemetry-bronze telemetry-bronze-drill telemetry-silver telemetry-silver-check telemetry-backfill runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -354,6 +354,17 @@ telemetry-silver: trino-auth ## One telemetry_silver mode; ARGS="run", "check" o
 
 telemetry-silver-check: ## ODP-99 live check: STEP=run|reference|kill|rebuild|drop|calibration [DAY=YYYY-MM-DD]
 	bash scripts/odp_99_telemetry_silver_check.sh $(or $(STEP),run)
+
+# ODP-199: past UTC days through Kafka, Bronze and Silver
+# (docs/architecture/telemetry-backfill.md). Seed and scale come from the shell
+# or .env, so .env.example is not sourced over them.
+telemetry-backfill: stack-names trino-auth ## Backfill telemetry: FROM=YYYY-MM-DD TO=YYYY-MM-DD (UTC days) [LABEL=]
+	@test -n "$(FROM)" && test -n "$(TO)" || (echo "FROM and TO are required" >&2; exit 2)
+	@set -e; \
+	$(ensure_spark_ivy); \
+	$(COMPOSE) --profile lakehouse up -d --wait postgres minio trino; \
+	$(call medallion_step,ensure-catalog); \
+	bash scripts/telemetry_backfill.sh "$(FROM)" "$(TO)" $(LABEL)
 
 kafka-spark-probe-drill: ## P11-04: run, rewind, kill mid-batch, drain, check, drop (RUN_SECONDS, default 120)
 	bash scripts/p11_04_kafka_probe_drill.sh $(or $(RUN_SECONDS),120)

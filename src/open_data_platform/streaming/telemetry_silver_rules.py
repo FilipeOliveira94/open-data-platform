@@ -235,6 +235,9 @@ TABLE_PROPERTIES: dict[str, str] = {
     "format-version": "2",
     "write.metadata.delete-after-commit.enabled": "true",
     "write.metadata.previous-versions-max": "50",
+    # Spark sorts each write by event_hour, so a task has one file open. Fanout,
+    # Iceberg's default, keeps one open per hour: heap grew with a run's hours.
+    "write.spark.fanout.enabled": "false",
 }
 
 

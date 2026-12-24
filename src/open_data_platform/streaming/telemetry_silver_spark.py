@@ -580,9 +580,10 @@ class Writer:
                 )
             )
         else:
-            typed.writeTo(self.table(dataset)).overwrite(
-                F.col("event_hour").isin(list(hours))
-            )
+            # The option too: tables from before ODP-207 lack the property.
+            typed.writeTo(self.table(dataset)).option(
+                "fanout-enabled", "false"
+            ).overwrite(F.col("event_hour").isin(list(hours)))
         self.say(f"{dataset}: {len(hours)} hours written")
 
     def untimed(self, dataset: str, frame: Any) -> int:

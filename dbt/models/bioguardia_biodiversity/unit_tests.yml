@@ -148,7 +148,7 @@ unit_tests:
     - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: sp1, detection_count: 2}
     - {zone_id: z1, week_start: "2026-09-28", method: acoustic, species_id: sp2, detection_count: 2}
     - {zone_id: z1, week_start: "2026-09-28", method: camera_trap, species_id: sp1, detection_count: 4}
-  - input: ref('mart_bioguardia_export_days')
+  - input: ref('gold_bioguardia_export_days')
     rows:
     - {source_id: bioguardia_ops, export_date: "2026-09-28", drop_landed: true}
     - {source_id: bioguardia_ops, export_date: "2026-09-29", drop_landed: true}
@@ -184,7 +184,7 @@ unit_tests:
   - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
     rows:
     - {device_id: cam-a, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
-  - input: ref('mart_bioguardia_export_days')
+  - input: ref('gold_bioguardia_export_days')
     rows:
     - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
     - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: true}
@@ -217,7 +217,7 @@ unit_tests:
   - input: source('silver_scd2', 'bioguardia_ops__devices_scd2')
     rows:
     - {device_id: cam-a, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: null}
-  - input: ref('mart_bioguardia_export_days')
+  - input: ref('gold_bioguardia_export_days')
     rows:
     - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
   expect:
@@ -257,7 +257,7 @@ unit_tests:
     - {device_id: cam-m, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-01 14:00:00.000000 -03:00"}
     - {device_id: cam-m, zone_id: z2, valid_from: "2026-10-01 14:00:00.000000 -03:00", valid_to: null}
     - {device_id: cam-d, zone_id: z1, valid_from: "2026-09-01 00:00:00.000000 -03:00", valid_to: "2026-10-02 00:00:00.000000 -03:00"}
-  - input: ref('mart_bioguardia_export_days')
+  - input: ref('gold_bioguardia_export_days')
     rows:
     - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
     - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: true}

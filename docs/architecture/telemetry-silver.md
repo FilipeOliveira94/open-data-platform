@@ -58,8 +58,29 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 | Readers during and after a failed write | Each table commit is atomic. A run killed between commits leaves some tables of an hour newer than others (readings ahead of the aggregates or health) until the retry, which starts from the same snapshots and recomputes a superset of hours. The run row, written last, marks a whole run |
 | Ownership and concurrency | Only this job writes these tables; the advisory lock and `max_active_runs=1` keep one run at a time. The stream appends to Bronze during a run, and `transform_lakehouse` may write the devices table: the pinned snapshots isolate both |
 | Triggers | The hourly `bronze_bioguardia_telemetry` Asset (ODP-98), which needs a fresh stream; several queued events make one run |
-| Failure state | Before the first commit nothing changes. After some commits the run is not recorded; the changed-hours rows already list its hours. The DAG task fails and the checks task does not run. A failed rebuild or backfill stays pending, and the next run redoes it |
+| Failure state | Before the first commit nothing changes. After some commits the run is not recorded; the changed-hours rows already list its hours. The DAG task fails and the checks task does not run. A failed rebuild or backfill stays pending, and the next run redoes it. A run is listed in `telemetry_silver_started` from before its Spark job until a run is recorded, so readers that ask `checks_passed` (R2) skip a half-written state |
 | Evidence | Unit and property tests, the Spark test against the oracle (duplicates, both skews and their bounds, late upload, a killed run and its retry, a devices change, nothing new, backfill, rebuild), the DAG run-state tests and the live check below |
+
+## Memory and event hours (ODP-207)
+
+Every write is sorted by `event_hour`, so a write task has one Parquet file open at a time. Iceberg's default for a partitioned table is its fanout writer, which keeps one file open per partition and grew the driver heap with the number of hours: at the default 2 GB, a run over 175 hours failed with `Java heap space`. Two settings turn it off: the table property `write.spark.fanout.enabled = false` for tables created or rebuilt since ODP-207, and the write option `fanout-enabled = false` for tables that already existed. If rows ever reached the writer unsorted, Iceberg would fail the task, not drop them.
+
+Measured on 2026-12-23 at the default heap (2 GB, 2 cores), scale 0.1, seed 7, on a copy of 15 backfilled days (the health-only runs each ran beside another job):
+
+| Run | Before | After | Peak heap after a collection |
+| --- | --- | --- | --- |
+| 370 hours, 37.1 million Silver rows (`--hours`) | not run | 645 s | 1,412 MB |
+| `--full-rebuild`, the same 370 hours | not run | 924 s | 1,580 MB |
+| A devices change that restates all 362 held hours, with 111 hours of new rows | not run | 498 s | 1,570 MB |
+| 175 hours, all new (17.1 million Bronze rows, the week that failed in ODP-199) | out of memory | 548 s | 1,631 MB |
+| 100 hours (two runs each) | 171 s, 174 s | 163 s, 181 s | 1,392 MB (before: 1,694 MB) |
+| 13 hours, the size of an hourly run (three runs each) | 56 s, 62 s, 67 s | 55 s, 57 s, 68 s | 574 MB (before: 562 MB) |
+| Health only, 175 hours | out of memory | 92 s | 1,413 MB |
+| Health only, 1,810 synthetic hours, 8.6 million rows | out of memory | 199 s | 1,654 MB |
+
+After the first two runs, and after a run killed between two commits and its retry, the rows and checksums of all six tables equalled those the earlier code had written, over every hour it had written (`_written_run` excluded). The five hours of newer rows had no earlier version to compare with; `telemetry_silver check` passed over them too. The devices run left the four readings tables equal; its health table held only the new hours, so it was not compared.
+
+The heap is not the whole footprint: the containers peaked at 7.9 GB (370 hours), 10.2 GB (rebuild) and 13.6 GB (devices change) by the kernel's count, which includes page cache that it can reclaim.
 
 ## Checks
 
@@ -69,24 +90,28 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 
 - Landed distinct events per device, day and stream: readings and health are the Silver rows plus quarantine (a quarantined event is landed). R2 takes alerts from Bronze `bioguardia_telemetry__alerts` (distinct `event_id`), because it counts every landed id, quarantined ones included, so alerts Silver does not change its numbers; and the gateway-skipped class from Bronze `bioguardia_telemetry__gateway` (`skipped_detail`, deduplicated by `record_id`).
 - The day comes from `event_id` (`<device>-<yyyymmdd>-...`, the true emission day), not from `event_time`, which a skewed clock moves.
-- `_copies` gives the duplicates per event; `silver_audit.telemetry_changed_hours` gives the hours to recompute; the run row's watermark says which hours are closed to device-buffered uploads.
 - ODP-204 (watershed) and ODP-102 (wildfire): calibrated readings, the zone-hour aggregates on the ODP-175 zone rule, and alerts (high water, smoke and heat). An alert has no zone: the mart joins the devices Type 2 table for it.
+- `_copies` gives the duplicates per event.
+- R2 finds changed hours from the tables' `$files` metadata and the day a stream has passed from the accepted `event_time` per Kafka partition, not from `telemetry_changed_hours` or the run row's watermark ([gold layer](gold-layer.md#stream-completeness-odp-142)). `dbt-build` calls `telemetry_silver.checks_passed`: while a run is in flight or was killed, a run's check is `open` or `failed`, or a rebuild or backfill is unfinished, R2 keeps its last result.
 
 ## Limits
 
 - The incremental read needs the last processed Bronze snapshot. When ODP-60 expires snapshots, it must keep each Bronze telemetry table's snapshot recorded by the last run (`lakehouse_state.telemetry_silver_runs`), or the next run must be a `--full-rebuild`.
 - A run recomputes every touched hour from all its Bronze rows: about 13 hours per hourly run when outage uploads arrive 12 h late, and every held hour from the first changed calibration onward after a devices drop with late calibrations.
 - A run caches its working rows on the container's disk, not in the driver heap. The largest run measured (15.3 million new rows, 29 hours) drew free disk space down by about 6 GB, shared with Bronze and the tables it wrote. After a longer stop, check free space first, or the run fails with nothing recorded and must be run again.
+- The limit of a run over many hours is this disk, not the heap. At scale 0.1 a run took 26 to 34 MB of the container's `/tmp` per event hour, readings and health together: 9.6 GB for 370 hours, 6.0 GB for 175 and 3.4 GB for 100. Free space on the host fell by 12 GB in the 370-hour run. Nine weeks (1,512 hours) in one run would need about 40 to 50 GB of `/tmp` (estimate). Only a `--full-rebuild`, a wide `--hours` or a devices check left open for weeks gets there: the simulator enters a calibration at most about 5 days late, so a weekly devices drop restates about 13 days.
 - No compaction or expiry of these tables (ODP-104, ODP-60).
 - The advisory lock does not wait: a second run or check while one holds it fails at once with a message naming the lock (a manual `make telemetry-silver` during a DAG run fails one of them; the DAG retries on the next Asset event).
 - With no recorded run and an open devices check, a run waits (exit 99, the DAG task shows skipped) until the check passes; it says so in its log line.
 - If a run is killed after some commits and a devices write then opens the Type 2 check, the retry keeps the last recorded devices snapshot: hours restated at the newer one sit beside aggregates at the older one until the check passes and a later run reads the change.
 - Dedup and the Silver-or-quarantine check work per hour, on the premise that copies of an event share `event_time` (the producer re-sends the same message).
+- During a gateway replay that lags by more than 2 hours, an event from a clock 2 hours ahead is no longer ahead of its `gateway_time`, so it passes the window and lands in the wrong hour ([ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191)).
 - A metric that is missing or does not parse is NULL; `value_count` below `reading_count` in the device-hour table counts them.
 - Health and alerts have no aggregates; the gateway topic has no Silver table (R2 reads Bronze).
 - An alert keeps `alert_type`, `severity` and `confidence` as sent. A value outside the documented list or range is not quarantined, and one that is missing or does not parse is NULL.
 - The first run that reads a stream whole does not count its old events in `after_watermark`: the watermark comes from runs that never read that stream.
 - The clock limit of ODP-191 applies to alerts too: after a gateway stop of more than 2 hours, an accepted alert can sit up to 2 hours late.
+- Past days are loaded four days at a time, each piece with one run ([telemetry backfill](telemetry-backfill.md)); the clock window compares with their scheduled send time.
 
 ## Operations
 

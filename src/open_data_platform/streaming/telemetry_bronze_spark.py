@@ -21,7 +21,8 @@ Modes:
 - ``check``: per table and partition, rows, distinct offsets, first and
   last offset, gaps and duplicates; rows against distinct ids. With
   ``--broker-end FILE`` (``topic:partition:offset`` lines) it also asserts
-  the last landed offset + 1 equals the broker end offset. Exit 1 on a
+  the last landed offset + 1 equals the broker end offset, and with
+  ``--from-start`` that every partition starts at offset 0. Exit 1 on a
   problem.
 - ``drop-scratch``: drop a scratch namespace's tables and checkpoints.
 
@@ -51,6 +52,7 @@ from open_data_platform.streaming.telemetry_bronze import (
     compare_end_offsets,
     create_table_sql,
     data_loss_message,
+    head_problems,
     is_scratch,
     offset_gaps,
     progress_path,
@@ -118,6 +120,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     modes.add_parser("status")
     check = modes.add_parser("check")
     check.add_argument("--broker-end", type=Path, default=None)
+    check.add_argument("--from-start", action="store_true")
     modes.add_parser("drop-scratch")
     return parser.parse_args(argv)
 
@@ -360,6 +363,10 @@ def _check(args: argparse.Namespace) -> int:
                 problems += 1
         if any(p.missing for p in landed):
             _print_gaps(table, Window, F)
+        if args.from_start:
+            for problem in head_problems(landed):
+                _say(f"  FAIL {problem}")
+                problems += 1
         if broker is not None:
             for problem in compare_end_offsets(landed, broker[topics[dataset]]):
                 _say(f"  FAIL {problem}")
