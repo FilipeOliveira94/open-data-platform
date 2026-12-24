@@ -117,6 +117,7 @@ scripts/telemetry_backfill.sh 2026-10-31 <Monday after the end> bioguardia-histo
 | R2 | A day of the range is not `compared`, except a rejected ops day (`no_counters`), or a finding has a reason nobody planted. `gateway_skipped` counts as one: the backfill has no gateway stop |
 | Every model is built | A `bioguardia_*` model of the checkout has no table. `dbt-build` selects what is downstream of a pending Silver table, so it skips a model whose Silver input never ran without an error |
 | Every mart has rows | A `mart_*` table is empty |
+| Every telemetry mart holds every day | A mart of ODP-204 or ODP-102 lacks a day of the range. `load` refuses one whose day column is not in the loader's `MART_DAYS` |
 | Published build | It is not the last chunk's, or a table changed after it |
 | Read access | `governed-metrics-mcp` cannot read a table |
 | dbt | A reconciliation, unit or control test fails |
@@ -140,15 +141,16 @@ Run it from the commit that loaded the history: a later checkout may hold newer 
 | Failure | The step stops the load and names its log; tables keep their last commit. The history stays unsealed until `verify` passes. An unplanned rejection stops the load, and so does a planned gap that lands |
 | Evidence | `verify` on the loaded history. Its gaps, a resumed load and each failure of `verify` are unit tests; re-runs and kills of each step were tested live by the issue that built it |
 
-Disk: a new load needs 50 GB free on `/home` and 10 GB on `/`; the backfill needs 30 GB on `/home` when it starts. Spark's shuffle files go to the work volume, not to `/`. Before generating anything, `load` starts Kafka once and writes to the producer's state volume, so that a volume a container cannot write shows up in the first minutes.
+Disk: a new load needs 50 GB free on `/home` and 10 GB on `/`; the backfill needs 30 GB on `/home` when it first starts, and 10 GB when it resumes. Spark's shuffle files go to the work volume, not to `/`. Before generating anything, `load` starts Kafka once and writes to the producer's state volume, so that a volume a container cannot write shows up in the first minutes.
 
 ### A failed history
 
 Rename it, never delete it (Filipe, 2026-12-23), and file an issue for the bug. The containers have to go first, because they hold the old folder; this removes no volume and no data:
 
 ```bash
-docker compose -p odp-bioguardia-history --profile '*' down
+ids=$(docker ps -aq --filter label=com.docker.compose.project=odp-bioguardia-history)
+docker stop $ids && docker rm $ids
 mv ~/odp-data/bioguardia-history ~/odp-data/bioguardia-history-failed-<date>
 ```
 
-The loader does not write the coverage ledger (ADR-0025): `state.json` and the table above are the record.
+The loader does not write the coverage ledger (ADR-0025): `state.json` and the list of gaps in this file are the record.

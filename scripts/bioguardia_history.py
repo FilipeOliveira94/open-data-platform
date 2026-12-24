@@ -107,6 +107,11 @@ BLOCKERS = {
     "ODP-204": "dbt/models/bioguardia_watershed",
     "ODP-102": "dbt/models/bioguardia_wildfire",
 }
+# The day column of each mart of ODP-204 and ODP-102, whose names their merges
+# settle. ``load`` refuses a mart of these schemas that is not here, because
+# ``verify`` could then not tell a mart that holds only some days of the range.
+MART_DAY_SCHEMAS = ("bioguardia_watershed", "bioguardia_wildfire")
+MART_DAYS: dict[str, str] = {}
 TELEMETRY_LABEL = "bioguardia-history-telemetry"
 STREAMS = ("readings", "health", "alerts")
 # R2 reasons that the generator plants, or that show a planted device. A
@@ -230,6 +235,15 @@ def gold_models(repo: Path = REPO) -> list[str]:
     """``<schema>.<table>`` of every BioGuardia model in this checkout."""
     found = (repo / "dbt" / "models").glob("bioguardia_*/*.sql")
     return sorted(f"{path.parent.name}.{path.stem}" for path in found)
+
+
+def marts_without_a_day_check(models: Sequence[str]) -> list[str]:
+    return [
+        model
+        for model in models
+        if model.startswith(tuple(f"{schema}.mart_" for schema in MART_DAY_SCHEMAS))
+        and model not in MART_DAYS
+    ]
 
 
 def run_label(last: date) -> str:
@@ -617,6 +631,24 @@ def r2_problems(query: Query, end: date) -> list[str]:
     return out
 
 
+def mart_days(table: str, column: str) -> str:
+    return (
+        f"SELECT array_join(array_agg(DISTINCT cast({column} AS varchar)), ',')"
+        f" FROM iceberg.{table}"
+    )
+
+
+def short_marts(query: Query, end: date) -> list[str]:
+    """Marts of ``MART_DAYS`` that lack a day of the range."""
+    planned = {str(day) for day in days(FIRST, end)}
+    out = []
+    for table, column in MART_DAYS.items():
+        absent = sorted(planned - set(_entries(query(mart_days(table, column)))))
+        if absent:
+            out.append(f"{table} lacks {len(absent)} days from {absent[0]}")
+    return out
+
+
 def _entries(joined: str) -> list[str]:
     return [entry for entry in joined.split(",") if entry]
 
@@ -734,8 +766,12 @@ class History:
         if self.state.data.get("telemetry_to"):
             return
         first, last = telemetry_range(self.state.end)
+        # A resumed backfill has used part of the space already.
+        started = self.state.data.get("telemetry_started")
+        require_space(self.root, MIN_FREE_ROOT if started else MIN_FREE_TELEMETRY)
         wait_until_over(last)
-        require_space(self.root, MIN_FREE_TELEMETRY)
+        self.state.data["telemetry_started"] = True
+        self.state.save()
         seconds = self.run(
             "telemetry",
             ["scripts/telemetry_backfill.sh", str(first), str(last), TELEMETRY_LABEL],
@@ -788,6 +824,9 @@ def load(history: History) -> None:
         raise HistoryError(msg)
     if absent := missing_blockers():
         msg = f"this checkout lacks {', '.join(absent)}; load after they merge"
+        raise HistoryError(msg)
+    if unchecked := marts_without_a_day_check(gold_models()):
+        msg = f"add the day column to MART_DAYS first: {', '.join(unchecked)}"
         raise HistoryError(msg)
     fresh = not state.data.get("chunks")
     require_space(history.root, MIN_FREE_HISTORY if fresh else MIN_FREE_ROOT)
@@ -941,6 +980,12 @@ def verify(history: History) -> None:
         "every mart has rows",
         bool(marts) and not empty,
         f"{len(marts)} marts, empty: {', '.join(empty) or 'none'}",
+    )
+    short = short_marts(odp, end)
+    check(
+        "every telemetry mart holds every day",
+        not short,
+        ", ".join(short) or f"{len(MART_DAYS)} marts, {FIRST} to {end}",
     )
 
     dbt = (

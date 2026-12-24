@@ -293,6 +293,41 @@ def test_load_needs_every_blocker_in_the_checkout(
         history.load(loading.item)
 
 
+def test_load_needs_a_day_check_for_each_telemetry_mart(
+    history, loading, monkeypatch
+) -> None:
+    models = ["bioguardia_shared.mart_a", "bioguardia_watershed.fct_b"]
+    unchecked = ["bioguardia_watershed.mart_b", "bioguardia_wildfire.mart_c"]
+    monkeypatch.setattr(history, "gold_models", lambda: models + unchecked)
+    with pytest.raises(history.HistoryError, match=", ".join(unchecked)):
+        history.load(loading.item)
+    assert loading.events == []
+    monkeypatch.setattr(history, "MART_DAYS", dict.fromkeys(unchecked, "local_date"))
+    history.load(loading.item)
+    assert loading.events[-1] == "verify"
+
+
+def test_a_resumed_backfill_does_not_ask_for_its_space_again(
+    history, loading, monkeypatch
+) -> None:
+    asked = []
+    monkeypatch.setattr(history, "require_space", lambda root, n: asked.append(n))
+    monkeypatch.setattr(loading.item, "stop_kafka", lambda: None)
+    run = loading.item.run
+
+    def failing(name: str, command: list) -> float:
+        raise history.HistoryError("telemetry failed")
+
+    loading.item.run = failing
+    with pytest.raises(history.HistoryError, match="telemetry failed"):
+        loading.item.telemetry()
+    loading.item.run = run
+    # A new process reads what the stopped one saved.
+    loading.item.state = history.State(loading.path)
+    loading.item.telemetry()
+    assert asked == [history.MIN_FREE_TELEMETRY, history.MIN_FREE_ROOT]
+
+
 def test_status_shows_the_saved_range_and_its_gaps(history, tmp_path, capsys) -> None:
     item = history.History({"ODP_HISTORY_ROOT": str(tmp_path)}, history.State(tmp_path))
     history.status(item)
@@ -703,6 +738,34 @@ def test_verify_fails_on_telemetry_that_is_not_whole(
     answers[statement] = new if old is None else good.replace(old, new)
     with pytest.raises(history.HistoryError, match=check):
         history.verify(loaded.history)
+
+
+def test_verify_fails_on_a_telemetry_mart_that_lacks_a_day(
+    history, loaded, monkeypatch
+) -> None:
+    table = "bioguardia_wildfire.mart_c"
+    monkeypatch.setattr(history, "MART_DAYS", {table: "local_date"})
+    statement = history.mart_days(table, "local_date")
+    assert "local_date" in statement
+    assert statement.endswith(f" FROM iceberg.{table}")
+    held = [str(d) for d in history.days(history.FIRST, LATER)]
+    loaded.trino.answers[statement] = _joined(held)
+    history.verify(loaded.history)
+    loaded.trino.answers[statement] = _joined(held[:-1])
+    with pytest.raises(history.HistoryError, match="telemetry mart holds every day"):
+        history.verify(loaded.history)
+
+
+def test_the_telemetry_statements_name_their_tables_and_days(history) -> None:
+    """The fake above answers whatever these builders return."""
+    for stream in ("readings", "health", "alerts"):
+        table = f" FROM iceberg.silver.bioguardia_telemetry__{stream} "
+        assert table in history.stream_hours(stream)
+    # Without 31 October and the Monday: R2 never compares those two.
+    assert history.r2_days("day_status", "mart_x", LATER).endswith(
+        " FROM iceberg.bioguardia_reconciliation.mart_x"
+        " WHERE utc_date BETWEEN DATE '2026-11-01' AND DATE '2027-01-03'"
+    )
 
 
 def test_the_planned_record_ends_at_each_sources_last_landed_date(history) -> None:
