@@ -117,6 +117,19 @@ sources:
       - name: bioguardia_telemetry__health
       - name: bioguardia_telemetry__health_quarantine
 
+  - name: silver_telemetry_marts
+    database: iceberg
+    schema: silver
+    description: >-
+      The telemetry Silver tables the watershed and wildfire marts read
+      (ODP-204, ODP-102), apart from the ones of R2, so that each side holds
+      its result for its own tables only. When a mart may read them:
+      macros/bioguardia_telemetry.sql. Absent on a batch-only stack.
+    tables:
+      - name: bioguardia_telemetry__readings_device_hour
+      - name: bioguardia_telemetry__readings_zone_hour
+      - name: bioguardia_telemetry__alerts
+
   - name: bronze_telemetry
     database: iceberg
     schema: bronze

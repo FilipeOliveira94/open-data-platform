@@ -60,8 +60,14 @@ unit_tests:
     The ops drop of 2026-10-02 failed its manifest checks and landed nothing,
     so it has no manifest row: the table lists that date with drop_landed
     false, no version and zero rows, never a filled value. 2026-10-03 is in
-    force as version 2. Each source has its own range.
+    force as version 2. Each source has its own range. A build that holds a
+    telemetry mart back marks every row (ODP-204).
   model: gold_bioguardia_export_days
+  overrides:
+    macros:
+      # The build asks the telemetry marts in the graph, which a unit test
+      # does not have.
+      bioguardia_telemetry_marts_held: true
   given:
   - input: source('silver', 'bioguardia_ops__export_manifest')
     rows:
@@ -73,7 +79,7 @@ unit_tests:
     - {export_date: "2026-10-01", export_version: 1, table_count: 1, rows: 9}
   expect:
     rows:
-    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 2, tables_landed: 2, rows_landed: 12}
-    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: false, export_version: null, tables_in_drop: null, tables_landed: 0, rows_landed: 0}
-    - {source_id: bioguardia_ops, export_date: "2026-10-03", drop_landed: true, export_version: 2, tables_in_drop: 1, tables_landed: 1, rows_landed: 4}
-    - {source_id: bioguardia_finance, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 9}
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 2, tables_landed: 2, rows_landed: 12, telemetry_held: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: false, export_version: null, tables_in_drop: null, tables_landed: 0, rows_landed: 0, telemetry_held: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-03", drop_landed: true, export_version: 2, tables_in_drop: 1, tables_landed: 1, rows_landed: 4, telemetry_held: true}
+    - {source_id: bioguardia_finance, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 9, telemetry_held: true}

@@ -35,3 +35,134 @@ unit_tests:
     - {issue_class: contract_violation, reason: orphan_fk, source_dataset: bioguardia_ops.zones, business_key: '{"zone_id":"z9"}', field: reserve_id, silver_action: flagged}
     - {issue_class: business_anomaly, reason: export_date_missing, source_dataset: bioguardia_ops.export_manifest, business_key: '2026-10-02', field: null, silver_action: null}
     - {issue_class: business_anomaly, reason: zone_without_reserve, source_dataset: bioguardia_ops.zones, business_key: z9, field: reserve_id, silver_action: null}
+
+# The record of loaded days while a telemetry mart is held back (ODP-204). The
+# models it waits for are depends_on lines only; it reads no row of them.
+- name: loaded_days_name_every_landed_day_after_a_good_build
+  description: >-
+    The calendar says no telemetry mart was held, so the record becomes the
+    calendar: the new day 10-03 appears, 10-02 stays a gap, and 10-01 takes
+    the row count of its version 2.
+  model: mart_bioguardia_export_days
+  overrides:
+    macros:
+      is_incremental: true
+  given:
+  - input: ref('gold_bioguardia_export_days')
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 2, tables_in_drop: 1, tables_landed: 1, rows_landed: 6, telemetry_held: false}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: false, export_version: null, tables_in_drop: null, tables_landed: 0, rows_landed: 0, telemetry_held: false}
+    - {source_id: bioguardia_ops, export_date: "2026-10-03", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 7, telemetry_held: false}
+  - &loaded_before
+    input: this
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 5}
+  - &no_species
+    input: ref('dim_bioguardia_species')
+    rows: []
+  - &no_zones
+    input: ref('dim_bioguardia_zones')
+    rows: []
+  - &no_alert_response
+    input: ref('mart_bioguardia_alert_response')
+    rows: []
+  - &no_camera_effort
+    input: ref('mart_bioguardia_camera_effort')
+    rows: []
+  - &no_camera_occupancy
+    input: ref('mart_bioguardia_camera_occupancy')
+    rows: []
+  - &no_carbon_stock
+    input: ref('mart_bioguardia_carbon_stock')
+    rows: []
+  - &no_enforcement_outcomes
+    input: ref('mart_bioguardia_enforcement_outcomes')
+    rows: []
+  - &no_incident_lifecycle
+    input: ref('mart_bioguardia_incident_lifecycle')
+    rows: []
+  - &no_patrol_coverage
+    input: ref('mart_bioguardia_patrol_coverage')
+    rows: []
+  - &no_planting_survival
+    input: ref('mart_bioguardia_planting_survival')
+    rows: []
+  - &no_river_gauge_hours
+    input: ref('mart_bioguardia_river_gauge_hours')
+    rows: []
+  - &no_soil_drought
+    input: ref('mart_bioguardia_soil_drought')
+    rows: []
+  - &no_species_activity
+    input: ref('mart_bioguardia_species_activity')
+    rows: []
+  - &no_zone_diversity
+    input: ref('mart_bioguardia_zone_diversity')
+    rows: []
+  expect:
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 2, tables_in_drop: 1, tables_landed: 1, rows_landed: 6}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: false, export_version: null, tables_in_drop: null, tables_landed: 0, rows_landed: 0}
+    - {source_id: bioguardia_ops, export_date: "2026-10-03", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 7}
+
+- name: loaded_days_stay_as_they_are_after_a_held_build
+  description: >-
+    The same drops, but the build held a telemetry mart: the record names no
+    new day and keeps 10-01 as it named it.
+  model: mart_bioguardia_export_days
+  overrides:
+    macros:
+      is_incremental: true
+  given:
+  - input: ref('gold_bioguardia_export_days')
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 2, tables_in_drop: 1, tables_landed: 1, rows_landed: 6, telemetry_held: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: false, export_version: null, tables_in_drop: null, tables_landed: 0, rows_landed: 0, telemetry_held: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-03", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 7, telemetry_held: true}
+  - *loaded_before
+  - *no_species
+  - *no_zones
+  - *no_alert_response
+  - *no_camera_effort
+  - *no_camera_occupancy
+  - *no_carbon_stock
+  - *no_enforcement_outcomes
+  - *no_incident_lifecycle
+  - *no_patrol_coverage
+  - *no_planting_survival
+  - *no_river_gauge_hours
+  - *no_soil_drought
+  - *no_species_activity
+  - *no_zone_diversity
+  expect:
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 5}
+
+- name: loaded_days_are_empty_after_a_held_first_build
+  description: A first build, or a full refresh, that is held names no day.
+  model: mart_bioguardia_export_days
+  overrides:
+    macros:
+      is_incremental: false
+  given:
+  - input: ref('gold_bioguardia_export_days')
+    rows:
+    - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 2, tables_in_drop: 1, tables_landed: 1, rows_landed: 6, telemetry_held: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-02", drop_landed: false, export_version: null, tables_in_drop: null, tables_landed: 0, rows_landed: 0, telemetry_held: true}
+    - {source_id: bioguardia_ops, export_date: "2026-10-03", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 7, telemetry_held: true}
+  - *no_species
+  - *no_zones
+  - *no_alert_response
+  - *no_camera_effort
+  - *no_camera_occupancy
+  - *no_carbon_stock
+  - *no_enforcement_outcomes
+  - *no_incident_lifecycle
+  - *no_patrol_coverage
+  - *no_planting_survival
+  - *no_river_gauge_hours
+  - *no_soil_drought
+  - *no_species_activity
+  - *no_zone_diversity
+  expect:
+    rows: []
