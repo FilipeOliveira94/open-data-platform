@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # ODP-102 live evidence: the wildfire marts.
 #
-#   COMPOSE_PROJECT_NAME=<project> scripts/odp_102_wildfire_check.sh STEP...
+#   COMPOSE_PROJECT_NAME=<project> ENV_FILE=<.env of the main checkout> \
+#     scripts/odp_102_wildfire_check.sh STEP...
+#
+# ENV_FILE is optional and is loaded, never copied; COMPOSE_PROJECT_NAME always
+# wins over the one in it.
 #
 # Runs on the volumes that scripts/odp_204_watershed_check.sh leaves: ops and
 # finance drops of 2026-11-26 to 12-02 (one river gauge moved on 12-02, which no
@@ -9,6 +13,8 @@
 # scale 0.1, the rest of Gold built and none pending. Run the steps in this
 # order:
 #
+#   stack    Trino's secrets, the Spark jars, and PostgreSQL, MinIO and Trino up
+#            from this checkout.
 #   batch    A first build with the telemetry tables away, as on a batch-only
 #            stack; then a build with them back, with its time and memory.
 #   tests    The time spines, then the dbt unit and reconciliation tests of the
@@ -28,14 +34,27 @@
 #            changed are built again, 12-04 for the first time.
 #
 # After gap and late, run fires again. No live producer may run. A step that
-# writes data does not start with / near 15 GB free (exit 3). Output is names, dates,
-# counts, checksums, memory and times. Logs go to .local/odp-102/.
+# writes data does not start with / near 15 GB free (exit 3). Output is names,
+# dates, counts, checksums, memory and times. Logs go to .local/odp-102/.
 set -u
+(($#)) || { sed -n '2,/^set -u/{/^#/p}' "$0"; exit 2; }
+# Without it, Compose would start this checkout's own, empty volumes.
+PROJECT="${COMPOSE_PROJECT_NAME:?set it to the project that has the volumes}"
+if [[ -n "${ENV_FILE:-}" ]]; then
+  ENV_FILE="$(realpath -e -- "${ENV_FILE}")" || exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 OUT=".local/odp-102"
 mkdir -p "${OUT}"
 # shellcheck source=scripts/lib/live_check.sh
 . scripts/lib/live_check.sh
+if [[ -n "${ENV_FILE:-}" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "${ENV_FILE}" || exit 2
+  set +a
+fi
+export COMPOSE_PROJECT_NAME="${PROJECT}"
 # After live_check.sh, which loads the env files: this world, not theirs.
 export ODP_BIOGUARDIA_SEED=7 ODP_BIOGUARDIA_SCALE=0.1 ODP_TELEMETRY_RATE_SCALE=1
 export ODP_BIOGUARDIA_HISTORY_START=2026-11-19
@@ -75,6 +94,18 @@ findings() { # rows and an order-free checksum of the findings table
 }
 hour_files() { # one line per local day: the last commit and rows of its zone-hours
   q "SELECT cast(cast(partition.event_hour AT TIME ZONE '-03:00' AS date) AS varchar) || ' ' || cast(max(data_sequence_number) AS varchar) || ' ' || cast(sum(record_count) AS varchar) FROM ${T_SILVER}.\"bioguardia_telemetry__readings_zone_hour\$files\" GROUP BY cast(partition.event_hour AT TIME ZONE '-03:00' AS date) ORDER BY 1"
+}
+
+stack() { # not with make: its recipes load .env.example over ENV_FILE's values
+  local ivy=.local/spark-ivy
+  room 2
+  check "no other checkout's container is in the way" timed stack-names scripts/stack_names.sh || return
+  check "Trino's secrets" timed stack-secrets uv run python -m open_data_platform.trino_auth setup
+  mkdir -p "${ivy}/cache" "${ivy}/jars" "${ivy}/local"
+  chmod -R a+rwX "${ivy}" || true
+  check "PostgreSQL and MinIO" timed stack-stores "${COMPOSE[@]}" up -d --wait postgres minio
+  check "the Spark jars" timed stack-jars "${T_RUN[@]}" spark /opt/odp/spark/warm_ivy.sh
+  check "Trino" timed stack-trino "${COMPOSE[@]}" --profile lakehouse up -d --wait trino
 }
 
 batch() {
@@ -226,11 +257,10 @@ late() {
   tm_only_days "the late telemetry" "${RISK}" "${changed}" true
 }
 
-(($#)) || { sed -n '2,32p' "$0"; exit 2; }
 for name in "$@"; do
   SCENARIO="${name}"
   case "${name}" in
-    batch | tests | fires | metrics | rounds | version2 | gap | late) "${name}" ;;
+    stack | batch | tests | fires | metrics | rounds | version2 | gap | late) "${name}" ;;
     *) echo "unknown step ${name}" >&2; exit 2 ;;
   esac
 done
