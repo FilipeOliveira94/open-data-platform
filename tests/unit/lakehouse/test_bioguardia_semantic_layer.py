@@ -89,6 +89,12 @@ EXPECTED_METRICS = frozenset(
         "bioguardia_total_carbon_stock_mg",
         "bioguardia_canopy_surveys",
         "bioguardia_soil_samples",
+        # mart_bioguardia_fire_detection
+        "bioguardia_fires",
+        "bioguardia_mean_alert_lead_over_report_minutes",
+        "bioguardia_mean_alert_lead_over_hotspot_minutes",
+        # mart_bioguardia_zone_fire_risk
+        "bioguardia_high_fire_risk_zone_days",
     }
 )
 
@@ -106,6 +112,8 @@ TIME_GRAINS = {
     "mart_bioguardia_enforcement_outcomes": ("issued_month", "month"),
     "mart_bioguardia_planting_survival": ("planted_month", "month"),
     "mart_bioguardia_carbon_stock": ("month_start", "month"),
+    "mart_bioguardia_fire_detection": ("first_signal_day", "day"),
+    "mart_bioguardia_zone_fire_risk": ("event_day", "day"),
 }
 
 CARBON_STOCK_METRICS = frozenset(

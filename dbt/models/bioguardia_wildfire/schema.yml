@@ -1,0 +1,239 @@
+version: 2
+# Wildfire Gold (ODP-102). Every model carries column_types with exact: true
+# and gold_boundary, as every BioGuardia Gold model does (ODP-103).
+models:
+- name: mart_bioguardia_fire_detection
+  description: >-
+    Detection lead time per fire. Grain: one row per fire, derived from the
+    signals of one zone with no gap above 10 hours: smoke_alarm and heat_spike
+    alerts, satellite hotspots and incidents of type wildfire. Covers the local
+    (-03:00) days from the first to the last landed ops drop. Computed whole on
+    each build; a build whose telemetry Silver is unchecked changes nothing.
+    fire_id can change for about a day, while a late upload can still bring an
+    earlier signal. No reporter, notes or coordinate.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          fire_id: varchar
+          zone_id: varchar
+          first_signal_day: date
+          first_signal_at: timestamp
+          last_signal_at: timestamp
+          first_alert_at: timestamp
+          first_hotspot_at: timestamp
+          first_report_at: timestamp
+          first_detected_by: varchar
+          alert_lead_minutes_over_report: double
+          alert_lead_minutes_over_hotspot: double
+          hotspot_lead_minutes_over_report: double
+          alert_count: bigint
+          hotspot_count: bigint
+          report_count: bigint
+          sensor_status: varchar
+          observation_open: boolean
+          export_gap_days: bigint
+          flagged_signal_count: bigint
+  - gold_boundary
+  columns:
+  - name: fire_id
+    description: The zone and the first signal's UTC minute, `<zone_id>-<yyyymmddThhmi>`.
+    data_tests:
+    - not_null
+    - unique
+  - name: zone_id
+    description: >-
+      Zone of the signals. It can be missing from dim_bioguardia_zones: a
+      hotspot or incident whose zone was not in its drop stays under that id.
+    data_tests:
+    - not_null
+  - name: first_signal_day
+    description: Local (-03:00) day of the first signal.
+    data_tests:
+    - not_null
+  - name: first_signal_at
+    data_tests:
+    - not_null
+  - name: first_detected_by
+    description: The kind of the first signal; alert before hotspot before report on a tie.
+    data_tests:
+    - accepted_values:
+        arguments:
+          values: [alert, hotspot, report]
+  - name: alert_lead_minutes_over_report
+    description: first_report_at minus first_alert_at. NULL when one is missing, negative when the report came first.
+    data_tests:
+    - finite
+  - name: alert_lead_minutes_over_hotspot
+    description: first_hotspot_at minus first_alert_at, with the same rules.
+    data_tests:
+    - finite
+  - name: hotspot_lead_minutes_over_report
+    description: first_report_at minus first_hotspot_at, with the same rules.
+    data_tests:
+    - finite
+  - name: sensor_status
+    description: >-
+      alerted; silent, when a smoke sensor of the zone reported in an hour of
+      the fire and none raised an alert; no_sensor_data, when none reported or
+      the stack has no telemetry.
+    data_tests:
+    - accepted_values:
+        arguments:
+          values: [alerted, silent, no_sensor_data]
+  - name: observation_open
+    description: >-
+      The reported days end less than 10 hours after the last signal, so later
+      drops can still add signals to this fire.
+    data_tests:
+    - not_null
+  - name: export_gap_days
+    description: >-
+      Days without a landed ops drop within 10 hours of the fire. Its hotspots
+      or reports of those days are unknown, not absent.
+    data_tests:
+    - not_null
+  - name: flagged_signal_count
+    description: Hotspots and reports of the fire that landing flagged for some field.
+    data_tests:
+    - not_null
+- name: mart_bioguardia_zone_fire_risk
+  description: >-
+    Observed fire signals and risk level. Grain: zone and local (-03:00) day,
+    for zone-days with a smoke or weather sensor reading or a hotspot, from the
+    first to the last landed ops drop. The level counts four signals: smoke,
+    heat, satellite hotspot, and strong wind next to another signal. It is not
+    the zone's monthly fire_risk_class, an assessment. A missing sensor is NULL
+    with 0 observed hours, never "no smoke".
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          zone_id: varchar
+          event_day: date
+          smoke_ppm_max: double
+          heat_c_max: double
+          smoke_alert_hours: bigint
+          wind_speed_ms_peak_hour: double
+          hotspot_count: bigint
+          hotspot_frp_mw: decimal
+          smoke_signal: boolean
+          heat_signal: boolean
+          hotspot_signal: boolean
+          wind_signal: boolean
+          fire_signals: bigint
+          fire_risk_level: varchar
+          smoke_hours_observed: bigint
+          wind_hours_observed: bigint
+          ops_drop_landed: boolean
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - zone_id
+        - event_day
+  columns:
+  - name: zone_id
+    description: The zone, or unknown for sensors without one that day.
+    data_tests:
+    - not_null
+  - name: event_day
+    data_tests:
+    - not_null
+  - name: smoke_ppm_max
+    description: Highest calibrated smoke reading of the day, in ppm.
+    data_tests:
+    - finite
+  - name: heat_c_max
+    description: Highest temperature of the zone's smoke and heat sensors, in Celsius.
+    data_tests:
+    - finite
+  - name: smoke_alert_hours
+    description: Hours whose highest smoke reading reached 100 ppm (bioguardia_fire_smoke_ppm).
+  - name: wind_speed_ms_peak_hour
+    description: Highest hourly mean wind speed of the day, in m/s.
+    data_tests:
+    - finite
+  - name: hotspot_count
+    description: Satellite hotspots in the zone; NULL when that day's drop did not land and none is known.
+  - name: hotspot_frp_mw
+    description: Sum of the hotspots' fire radiative power in MW, exact decimal.
+  - name: smoke_signal
+    description: smoke_ppm_max is 100 ppm or more.
+  - name: heat_signal
+    description: heat_c_max is 35 Celsius or more (bioguardia_fire_heat_c).
+  - name: wind_signal
+    description: >-
+      wind_speed_ms_peak_hour is 8 m/s or more (bioguardia_fire_wind_ms) and
+      another signal is present.
+  - name: fire_signals
+    description: Signals present, 0 to 4. A signal that was not observed counts as absent.
+    data_tests:
+    - not_null
+    - accepted_range:
+        arguments:
+          min_value: 0
+          max_value: 4
+  - name: fire_risk_level
+    description: >-
+      low, moderate, high, very_high or extreme for 0 to 4 signals. NULL when
+      neither smoke nor the satellite was observed, and for zone unknown.
+    data_tests:
+    - accepted_values:
+        arguments:
+          values: [low, moderate, high, very_high, extreme]
+  - name: smoke_hours_observed
+    description: Hours of the day with a smoke value, 0 to 24.
+    data_tests:
+    - not_null
+    - accepted_range:
+        arguments:
+          min_value: 0
+          max_value: 24
+  - name: wind_hours_observed
+    description: Hours of the day with a wind value, 0 to 24.
+    data_tests:
+    - not_null
+    - accepted_range:
+        arguments:
+          min_value: 0
+          max_value: 24
+  - name: ops_drop_landed
+    description: Whether the day's ops drop, which brings the hotspots, landed.
+    data_tests:
+    - not_null
+- name: fct_bioguardia_wildfire_quality_findings
+  description: >-
+    Quality findings of the wildfire marts: contract violations of
+    fire_hotspots (flagged rows stay in Silver and Gold), hotspots whose time
+    did not parse, fire alerts of a device with no devices version on their
+    day, and wildfire incidents without a zone. Violations of incidents are in
+    the operations findings and those of devices in the biodiversity findings.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          finding_id: varchar
+          issue_class: varchar
+          reason: varchar
+          source_dataset: varchar
+          business_key: varchar
+          field: varchar
+          detail: varchar
+          silver_action: varchar
+  - gold_boundary
+  columns:
+  - name: finding_id
+    data_tests:
+    - not_null
+    - unique
+  - name: business_key
+    description: >-
+      The quarantine sidecar and row index of a contract violation, the Bronze
+      file and row of an event_time_unparsed, the alert's event id of a
+      device_unknown, or the incident id of a fire_signal_without_zone.
+    data_tests:
+    - gold_boundary_keys

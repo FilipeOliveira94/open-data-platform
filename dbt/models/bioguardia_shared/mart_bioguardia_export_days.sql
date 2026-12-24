@@ -17,11 +17,13 @@
 -- depends_on: {{ ref('mart_bioguardia_camera_occupancy') }}
 -- depends_on: {{ ref('mart_bioguardia_carbon_stock') }}
 -- depends_on: {{ ref('mart_bioguardia_enforcement_outcomes') }}
+-- depends_on: {{ ref('mart_bioguardia_fire_detection') }}
 -- depends_on: {{ ref('mart_bioguardia_incident_lifecycle') }}
 -- depends_on: {{ ref('mart_bioguardia_patrol_coverage') }}
 -- depends_on: {{ ref('mart_bioguardia_planting_survival') }}
 -- depends_on: {{ ref('mart_bioguardia_species_activity') }}
 -- depends_on: {{ ref('mart_bioguardia_zone_diversity') }}
+-- depends_on: {{ ref('mart_bioguardia_zone_fire_risk') }}
 select
   source_id,
   export_date,

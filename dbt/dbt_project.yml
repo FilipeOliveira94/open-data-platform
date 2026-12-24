@@ -19,6 +19,12 @@ vars:
   # ODP_TELEMETRY_BUFFER_HOURS). R2 compares a day once the stream is past it
   # (ODP-142); a stack that changes the producer's value changes this one.
   bioguardia_stream_buffer_hours: 12
+  # Wildfire (ODP-102): signals of one zone further apart than this are two
+  # fires, and the hourly values from which a day counts as a fire signal.
+  bioguardia_fire_gap_hours: 10
+  bioguardia_fire_smoke_ppm: 100
+  bioguardia_fire_heat_c: 35
+  bioguardia_fire_wind_ms: 8
   # BioGuardia Gold boundary (ODP-103, docs/BIOGUARDIA.md): columns no
   # BioGuardia Gold table may have. `names` holds every `classification: pii`
   # field of the BioGuardia contracts (tests/unit/lakehouse/
@@ -124,6 +130,8 @@ models:
       +schema: bioguardia_restoration
     bioguardia_reconciliation:
       +schema: bioguardia_reconciliation
+    bioguardia_wildfire:
+      +schema: bioguardia_wildfire
 
 # `make dbt-build` and `make live-gold` pass `--exclude tag:reconciliation`.
 # Run the suite with `make dbt-test-reconciliation`. A plain `dbt build` still includes it.
@@ -158,6 +166,8 @@ tests:
         +tags: ["reconciliation", "bioguardia_restoration"]
       bioguardia_reconciliation:
         +tags: ["reconciliation", "bioguardia_reconciliation"]
+      bioguardia_wildfire:
+        +tags: ["reconciliation", "bioguardia_wildfire"]
       reconciliation_internal:
         +tags: ["reconciliation", "bioguardia_reconciliation"]
     # Positive controls of generic tests on planted values (ODP-166): fixture
