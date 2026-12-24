@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ODP-203 live evidence: telemetry alerts in Silver.
 #
-#   scripts/odp_203_alerts_check.sh STEP...
+#   ENV_FILE=/path/to/.env scripts/odp_203_alerts_check.sh STEP...
 #
 # Run the steps in this order, on this checkout's own fresh volumes:
 #   drops    Ops drops of 2026-11-26 to 12-01 at scale 0.1, landed and promoted
@@ -10,6 +10,7 @@
 #            BASE (default: where this branch left origin/main; set it to the
 #            tip of ODP-199's branch while stacked on it), which knows no
 #            alerts; then the R2 models. This is a stack from before ODP-203.
+#            `before_r2` repeats only its R2 build and fingerprints.
 #   upgrade  One Silver run with this checkout's code and no new event: it reads
 #            every alert once and commits nothing to the readings and health
 #            tables. The alerts equal the ODP-99 reference, and R2 built from
@@ -20,11 +21,6 @@
 #            alerts and none with a skewed clock: only the Spark integration
 #            test covers a quarantined alert.
 #   rebuild  --full-rebuild gives the same eight tables; then R2 again.
-#   timing   Draft queries of the ODP-204 and ODP-102 marts as full builds, over
-#            the six local days of the drops and over half of them, projected to
-#            one year at scale 1: the build mode (scripts/odp_203_build_mode.py).
-#            Beside it, the time of the `upgrade` run, which built alerts alone.
-#            The step and its script go when the result is recorded.
 #
 # A step does not start when it could take / below 15 GB free (exit 3).
 #
@@ -36,6 +32,14 @@ OUT=".local/odp-203"
 mkdir -p "${OUT}"
 # shellcheck source=scripts/lib/live_check.sh
 . scripts/lib/live_check.sh
+# A worktree has no .env: ENV_FILE is the path of the one to load.
+if [[ -n "${ENV_FILE:-}" ]]; then
+  [[ -f "${ENV_FILE}" ]] || { echo "ENV_FILE is not a file" >&2; exit 2; }
+  set -a
+  # shellcheck disable=SC1090
+  . "${ENV_FILE}"
+  set +a
+fi
 # After live_check.sh, which loads the env files: this world, not theirs.
 export ODP_BIOGUARDIA_SEED=7 ODP_BIOGUARDIA_SCALE=0.1 ODP_TELEMETRY_RATE_SCALE=1
 export ODP_BIOGUARDIA_HISTORY_START=2026-11-19
@@ -74,7 +78,7 @@ r2_tables() { # rows and an order-free checksum of each R2 table
 }
 r2_build() { # r2_build <name> [--full-refresh]
   timed "$1" "${COMPOSE[@]}" --profile lakehouse run --rm -T --entrypoint bash spark -c \
-    "python -m open_data_platform.lakehouse.dbt_exec build ${2:-} --select +path:models/bioguardia_reconciliation --exclude tag:reconciliation test_type:unit --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
+    "python -m open_data_platform.lakehouse.dbt_exec build ${2:-} --select ${R2[*]} --exclude tag:reconciliation test_type:unit --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
 }
 same() { # same <description> <expected> <actual>; an empty side fails
   check "$1" test -n "$2" -a "$2" = "$3"
@@ -141,6 +145,9 @@ before() {
   check "Silver has no alerts table and the state no alerts column" test \
     "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_schema = 'silver' AND table_name LIKE 'bioguardia_telemetry__alerts%'")" = 0 -a \
     "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM information_schema.columns WHERE table_name = 'telemetry_silver_runs' AND column_name = 'alerts_snapshot_id'")" = 0
+  before_r2
+}
+before_r2() {
   check "R2 build" r2_build before-r2
   fingerprint "${OTHERS[@]}" >"${OUT}/before-silver.txt"
   r2_tables >"${OUT}/before-r2.txt"
@@ -204,12 +211,6 @@ rebuild() {
   same "R2 is as before the rebuild" "$(cat "${OUT}/rebuild-r2.txt")" "$(r2_tables)"
   q "SELECT cast(utc_date AS varchar) || ' ' || day_status || ' missing=' || coalesce(cast(sum(missing_events) AS varchar), '-') || ' unexplained=' || coalesce(cast(sum(unexplained) AS varchar), '-') FROM ${R2_SCHEMA}.mart_bioguardia_stream_completeness GROUP BY utc_date, day_status ORDER BY 1" | lines
 }
-timing() {
-  grep -h "upgrade-run: rc=" "${OUT}/check-upgrade.log" | tail -n 1 | lines
-  check "the build-mode measurement" timed timing-marts \
-    uv run python scripts/odp_203_build_mode.py --from 2026-11-26 --to 2026-12-01
-  lines <"${OUT}/timing-marts.out"
-}
 room() { # room <GB the step can take>; estimates from ODP-199 and ODP-207
   local free
   free="$(df -BG --output=avail / | tail -n 1 | tr -dc 0-9)"
@@ -222,13 +223,13 @@ room() { # room <GB the step can take>; estimates from ODP-199 and ODP-207
 for name in "$@"; do
   SCENARIO="check-${name}"
   case "${name}" in
+    before_r2) room 1 ;;
     before | kill) room 9 ;;
     rebuild) room 7 ;;
     drops | upgrade) room 3 ;;
-    timing) room 1 ;;
   esac
   case "${name}" in
-    drops | before | upgrade | rebuild | timing) "${name}" ;;
+    drops | before | before_r2 | upgrade | rebuild) "${name}" ;;
     kill) kill_run ;;
     *)
       echo "unknown step ${name}" >&2

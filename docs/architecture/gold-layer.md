@@ -70,7 +70,7 @@ Telemetry Silver rewrites hours when events arrive late, and it has no `changed_
 | `gold_local_day_changes` | The days whose fingerprint differs from the mart's, fixed when the model compiles. The model reads only those days, as plain ranges on the UTC hour, so Trino prunes the rest |
 | Strategy `replace_local_days` | One `MERGE` replaces those days: one Iceberg commit, and no statement on the table when no day changed. It reads the list of days back from a comment in the compiled model, so it never deletes a day the model did not read |
 
-There is no watermark, so a late, missed or failed build needs no repair: the next one finds the same days. A changed rule or dbt var changes no file and needs `--full-refresh`. Compacting an input changes its fingerprints, so its days are built again with the same values.
+There is no watermark, so a late, missed or failed build needs no repair: the next one finds the same days. A changed rule or dbt var changes no file and needs `--full-refresh`. Compacting an input changes its fingerprints, so its days are built again with the same values. For that, a rounded mean or sum of doubles is taken of decimals: a sum of doubles depends on its order, and rounding does not hide it when the value is half way between two roundings.
 
 **When a mart is held** (`dbt/macros/bioguardia_telemetry.sql`). A held mart keeps its last result, and the build stays green:
 
