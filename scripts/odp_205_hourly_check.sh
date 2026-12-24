@@ -50,6 +50,7 @@ mkdir -p "${OUT}"
 # After live_check.sh, which loads the env files: this world, not theirs.
 export ODP_BIOGUARDIA_SEED=7 ODP_BIOGUARDIA_SCALE=0.1 ODP_TELEMETRY_RATE_SCALE=1
 
+docker info > /dev/null 2>&1 || { echo "Docker does not answer" >&2; exit 2; }
 project_volumes() { docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" | wc -l; }
 # A new `setup` starts a new day; one refused over its volumes must not move it.
 if [[ "${1:-}" == setup && "$(project_volumes)" == 0 ]]; then date -u -d '-3 hours' +%F > "${OUT}/day"; fi
@@ -98,7 +99,12 @@ restore_check() {
   log "interrupted: closing the planted ${PLANTED_CHECK} check"
   plant "${PLANTED_CHECK}" passed > /dev/null
 }
-trap restore_check EXIT
+KILLER=""  # the MERGE killer that `kill` runs in the background; it ignores Ctrl-C
+clean_up() {
+  [[ -z "${KILLER}" ]] || kill "${KILLER}" 2> /dev/null
+  restore_check
+}
+trap clean_up EXIT
 trap 'exit 130' INT TERM
 
 # --- Runs -------------------------------------------------------------------
@@ -355,7 +361,7 @@ open_checks() {
 }
 
 kill_refresh() {
-  local before held mart killer attempt name killed
+  local before held mart attempt name killed
   quiet kill
   before="$(tm_days)"
   for mart in "${MARTS[@]}"; do
@@ -365,13 +371,15 @@ kill_refresh() {
       held="$(mart_snapshots | grep "^${mart#*.} ")"
       name="kill-${mart#*.}-${attempt}"
       uv run python scripts/lib/kill_trino_merge.py "${mart}" > "${OUT}/${name}-killer.out" 2>&1 &
-      killer=$!
+      KILLER=$!
       if by_hand "${name}"; then
-        kill "${killer}" 2> /dev/null; wait "${killer}" 2> /dev/null
+        kill "${KILLER}" 2> /dev/null; wait "${KILLER}" 2> /dev/null
+        KILLER=""
         log "    attempt ${attempt}: the MERGE was over before the kill"
         continue
       fi
-      wait "${killer}" && killed=yes
+      wait "${KILLER}" && killed=yes
+      KILLER=""
       break
     done
     check "${mart#*.}: its MERGE was killed while it ran, and the refresh failed" test -n "${killed}"
