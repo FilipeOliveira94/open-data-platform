@@ -104,7 +104,7 @@ Limits:
 - A named day says the marts were built with that day's drop. It does not say the day's telemetry is complete: stream completeness (R2) does.
 - When a mart is new and its first build runs while telemetry is unchecked or partly missing, the days the record already named stay named without it, until the next good build. It happens once per mart.
 - After a gateway stop of more than 2 hours, an accepted reading or alert can sit up to 2 hours late ([ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191)): in the wrong hour or, near midnight, on the next local day. Backfilled history has no such stop.
-- On a stack whose telemetry Silver last ran before ODP-203, the `alerts` table is missing. The marts are held and the record names no new day until telemetry Silver runs once (`make telemetry-silver ARGS=run`). The build log says so.
+- On a stack whose telemetry Silver last ran before ODP-203, the `alerts` table is missing. The marts are held and the record names no new day until telemetry Silver runs once and passes its checks (`make telemetry-silver ARGS=run`, then `ARGS=check`). The build log says so.
 - A day with input files and no row for a mart (hours of other sensors only) has nowhere to keep its fingerprint. Each build reads that day again, and commits nothing.
 - The marts are partitioned by local day, and Trino lets one writer open 100 partitions by default. A first build or full refresh over more days than that may fail; it was not tried.
 
