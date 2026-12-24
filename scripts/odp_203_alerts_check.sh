@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ODP-203 live evidence: telemetry alerts in Silver.
 #
-#   scripts/odp_203_alerts_check.sh STEP...
+#   ENV_FILE=/path/to/.env scripts/odp_203_alerts_check.sh STEP...
 #
 # Run the steps in this order, on this checkout's own fresh volumes:
 #   drops    Ops drops of 2026-11-26 to 12-01 at scale 0.1, landed and promoted
@@ -36,6 +36,14 @@ OUT=".local/odp-203"
 mkdir -p "${OUT}"
 # shellcheck source=scripts/lib/live_check.sh
 . scripts/lib/live_check.sh
+# A worktree has no .env: ENV_FILE is the path of the one to load.
+if [[ -n "${ENV_FILE:-}" ]]; then
+  [[ -f "${ENV_FILE}" ]] || { echo "ENV_FILE is not a file" >&2; exit 2; }
+  set -a
+  # shellcheck disable=SC1090
+  . "${ENV_FILE}"
+  set +a
+fi
 # After live_check.sh, which loads the env files: this world, not theirs.
 export ODP_BIOGUARDIA_SEED=7 ODP_BIOGUARDIA_SCALE=0.1 ODP_TELEMETRY_RATE_SCALE=1
 export ODP_BIOGUARDIA_HISTORY_START=2026-11-19
