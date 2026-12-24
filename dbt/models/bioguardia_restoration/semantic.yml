@@ -38,7 +38,8 @@ semantic_models:
     description: >-
       Carbon per zone and month: above-ground (drone LiDAR) and soil (0 to
       30 cm) density times the zone's current area. A stock is a level, not a
-      flow: its measures take the latest month per zone.
+      flow: its measures take the latest month per zone, and each stock metric
+      filters on its *_measured dimension so that month is a measured one.
     model: ref('mart_bioguardia_carbon_stock')
     primary_entity: carbon_stock
     defaults:
@@ -52,6 +53,18 @@ semantic_models:
         type: time
         type_params:
           time_granularity: month
+      # non_additive_dimension picks the latest row, NULL or not. MetricFlow
+      # applies a metric filter before it picks, so these skip NULL months
+      # (ODP-190).
+      - name: agb_measured
+        type: categorical
+        expr: agb_carbon_stock_mg is not null
+      - name: soil_measured
+        type: categorical
+        expr: soil_carbon_stock_mg is not null
+      - name: total_measured
+        type: categorical
+        expr: total_carbon_stock_mg is not null
     measures:
       - name: carbon_stock_agb_mg
         agg: sum
@@ -161,42 +174,52 @@ metrics:
   - name: bioguardia_agb_carbon_stock_mg
     label: Above-ground carbon stock (Mg C)
     description: >-
-      Above-ground carbon stock, Mg C, at the latest month per zone in the
-      period, summed across zones. A zone whose latest month has no survey
-      adds nothing.
+      Above-ground carbon stock, Mg C, at the latest measured month per zone
+      in the period, summed across zones. A measurement has no age limit
+      within the period. A zone with no measured month in the period adds
+      nothing and has no row when grouped by zone.
     type: simple
     type_params:
       measure: carbon_stock_agb_mg
+    filter: |
+      {{ Dimension('carbon_stock__agb_measured') }} = true
     config:
       meta:
-        grain: "Mart grain: zone, month. Semi-additive: latest month per zone, then summed across zones."
+        grain: "Mart grain: zone, month. Semi-additive: latest measured month per zone, no age limit, then summed across zones. The above-ground, soil and total metrics can take different months, so the two parts need not add up to the total."
 
   - name: bioguardia_soil_carbon_stock_mg
     label: Soil carbon stock (Mg C)
     description: >-
-      Soil carbon stock (0 to 30 cm), Mg C, at the latest month per zone in
-      the period, summed across zones. A zone whose latest month has no
-      measured sample adds nothing.
+      Soil carbon stock (0 to 30 cm), Mg C, at the latest measured month per
+      zone in the period, summed across zones. A measurement has no age limit
+      within the period. A zone with no measured month in the period adds
+      nothing and has no row when grouped by zone.
     type: simple
     type_params:
       measure: carbon_stock_soil_mg
+    filter: |
+      {{ Dimension('carbon_stock__soil_measured') }} = true
     config:
       meta:
-        grain: "Mart grain: zone, month. Semi-additive: latest month per zone, then summed across zones."
+        grain: "Mart grain: zone, month. Semi-additive: latest measured month per zone, no age limit, then summed across zones. The above-ground, soil and total metrics can take different months, so the two parts need not add up to the total."
 
   - name: bioguardia_total_carbon_stock_mg
     label: Total carbon stock (Mg C)
     description: >-
-      Above-ground plus soil carbon stock, Mg C, at the latest month per zone
-      in the period, summed across zones. NULL for a zone-month missing either
-      part, so such a zone adds nothing; the total can be lower than the sum
-      of the two parts.
+      Above-ground plus soil carbon stock, Mg C, at the latest measured month
+      per zone in the period, summed across zones. A month counts as measured
+      when it has both parts. A measurement has no age limit within the
+      period. The above-ground and soil metrics can take other months, so they
+      need not add up to this total. A zone with no measured month in the
+      period adds nothing and has no row when grouped by zone.
     type: simple
     type_params:
       measure: carbon_stock_total_mg
+    filter: |
+      {{ Dimension('carbon_stock__total_measured') }} = true
     config:
       meta:
-        grain: "Mart grain: zone, month. Semi-additive: latest month per zone, then summed across zones."
+        grain: "Mart grain: zone, month. Semi-additive: latest measured month per zone, no age limit, then summed across zones. The above-ground, soil and total metrics can take different months, so the two parts need not add up to the total."
 
   - name: bioguardia_canopy_surveys
     label: Canopy surveys

@@ -161,6 +161,62 @@ cast(date_trunc('week', {{ day_column }}) as date)
 {%- endmacro %}
 
 {#
+  A condition: no staged finding names this field of this row (ODP-158, any
+  field since ODP-188). A value that landing already reported as a contract
+  violation is not a business anomaly too. One without that violation is: the
+  row was flagged for another field, landing and Silver read the value
+  differently, or the drop landed before landing checked it. It then stays an
+  event_time_unparsed or survival_pct_out_of_range finding. ``row`` has
+  source_dataset, field, raw_object_key and record_index; ``staged`` is a
+  relation of staged findings in force. A sidecar's key is its object's, under
+  quarantine/ instead of raw/.
+#}
+{% macro bioguardia_field_unreported(row, staged) -%}
+not exists (
+  select 1
+  from {{ staged }} as q
+  where q.source_dataset = {{ row }}.source_dataset
+    and q.field_name = {{ row }}.field
+    and cast(q.record_index as varchar) = cast({{ row }}.record_index as varchar)
+    and q.quarantine_object_key = regexp_replace({{ row }}.raw_object_key, '^raw/', 'quarantine/') || '.jsonl'
+)
+{%- endmacro %}
+
+{#
+  Reconciliation reference of event_time_unparsed: the rows without an event
+  day that no staged finding on their event field reports. ``tables`` lists
+  (dataset, event field).
+#}
+{% macro bioguardia_unreported_event_times(tables) -%}
+{%- set checks = [] -%}
+{%- for dataset, field in tables %}{% set _ = checks.append((dataset, field, 's._event_day is null')) %}{% endfor -%}
+{{ bioguardia_unreported_values(checks) }}
+{%- endmacro %}
+
+{#
+  Reconciliation reference of the anomalies a contract violation replaces: the
+  rows that meet a condition minus those with a staged finding in force on the
+  field, joined on the object path shared by both keys. ``checks`` lists
+  (dataset, field, condition on the Silver row ``s``).
+#}
+{% macro bioguardia_unreported_values(checks) -%}
+select
+{%- for dataset, field, condition in checks %}
+  {% if not loop.first %}+ {% endif %}(
+    select count(*)
+    from {{ source('silver', 'bioguardia_ops__' ~ dataset) }} as s
+    left join {{ bioguardia_quarantine_in_force(source('gold_staging', 'quarantine_findings')) }} as q
+      on q.source_id = 'bioguardia_ops'
+      and q.dataset = '{{ dataset }}'
+      and q.field_name = '{{ field }}'
+      and cast(q.record_index as varchar) = cast(s.record_index as varchar)
+      and regexp_extract(q.quarantine_object_key, '^quarantine/(.*)[.]jsonl$', 1) = regexp_extract(s.raw_object_key, '^raw/(.*)$', 1)
+    where {{ condition }} and q.source_id is null
+  )
+{%- endfor %}
+{%- endmacro %}
+
+{#
   Soil samples for carbon (ODP-157): each sample at its greatest
   result_version (a correction replaces the first result), with
   organic_carbon (%) and bulk_density (g/cm3) read from the analytes JSON

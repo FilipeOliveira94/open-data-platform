@@ -70,8 +70,9 @@ models:
   - name: survival_pct
     description: >-
       Seedling-weighted survival (%), from the exact sums. A source value
-      outside 0 to 100 passes through and is a survival_pct_out_of_range
-      finding.
+      outside 0 to 100 passes through and is one finding: the contract
+      violation landing staged for it (out_of_range), or
+      survival_pct_out_of_range when there is none (ODP-188).
     data_tests:
     - finite
 - name: mart_bioguardia_carbon_stock
@@ -120,7 +121,7 @@ models:
   - name: survey_drop_landed
     description: >-
       Whether the ops drop of the next month's first day, which delivers the
-      month's surveys, landed (mart_bioguardia_export_days). False with no
+      month's surveys, landed (gold_bioguardia_export_days). False with no
       surveys means a gap, not an absence of flights. The latest month reads
       false until that drop arrives, as export days end at the last landed
       date.
@@ -161,7 +162,9 @@ models:
     Quality findings of the restoration marts: contract violations of
     planting_lots, canopy_surveys and soil_lab_results in force (flagged rows
     stay in Silver and Gold), and zone_unknown, soil_analyte_missing,
-    survival_pct_out_of_range and event_time_unparsed.
+    survival_pct_out_of_range (no contract violation on the value, ODP-188)
+    and event_time_unparsed (no event day and no contract violation that says
+    why, ODP-158).
   data_tests:
   - column_types:
       arguments:

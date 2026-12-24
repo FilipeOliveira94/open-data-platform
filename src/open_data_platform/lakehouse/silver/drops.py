@@ -68,13 +68,13 @@ from open_data_platform.lakehouse.silver.common import (
     _quote_ident,
     _require_segment,
     _table_properties_sql,
+    contract_timestamp_sql,
     date_sql,
     partition_key_names,
     require_bucket_name,
     require_run_label,
     resolve_output_columns,
     silver_table_name,
-    timestamp_sql,
 )
 from open_data_platform.lakehouse.write_mode import WriteMode
 
@@ -209,7 +209,7 @@ def event_day_sql(contract: DataContract, column: str) -> str:
     field_def = _field_by_name(contract, column)
     quoted = _quote_ident(column)
     if field_def.field_type == "timestamp":
-        parsed = timestamp_sql(quoted, TimestampStyle.OFFSET_REQUIRED)
+        parsed = contract_timestamp_sql(quoted, TimestampStyle.OFFSET_REQUIRED)
         return f"CAST(from_utc_timestamp({parsed}, '{LOCAL_OFFSET}') AS DATE)"
     if field_def.field_type == "date":
         return date_sql(quoted)

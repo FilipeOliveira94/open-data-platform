@@ -4,8 +4,11 @@ The generator's table specs are the source system's schema. The contracts under
 ``config/contracts/bioguardia_*`` are rendered from them once and committed; a
 unit test fails when a committed contract drifts from the spec. A column that a
 later schema version adds (``since_version``) carries ``since_schema_version``
-and is nullable, and its table's contract is version 2, which accepts files of
-both schema versions (ODP-146).
+and is nullable, and its table's contract accepts files of both schema versions
+(ODP-146). A numeric column in ``valid_ranges`` carries its ``minimum`` and
+``maximum`` (ODP-188). A column in ``references`` names the table and key field
+that must hold its value (ODP-189). A date or timestamp column in
+``day_ranges`` carries its ``minimum`` and ``maximum`` days (ODP-196).
 """
 
 from __future__ import annotations
@@ -14,7 +17,13 @@ import json
 from pathlib import Path
 
 from open_data_platform.simulators.bioguardia.catalog import CATALOGS
-from open_data_platform.simulators.bioguardia.spec import Column, TableSpec
+from open_data_platform.simulators.bioguardia.spec import (
+    Column,
+    DayRange,
+    Reference,
+    TableSpec,
+    ValidRange,
+)
 
 UPDATE_PATTERNS = {
     "snapshot": "snapshot",
@@ -40,12 +49,13 @@ _CHANGE_NOTES = {
 def contract_document(spec: TableSpec) -> str:
     """The YAML text of the contract for ``spec``.
 
-    Version 1, or version 2 when a later schema version adds columns.
+    The contract version is the number of its changelog notes.
     """
+    notes = _changelog_notes(spec)
     lines = [
         "# Rendered from the generator spec by",
         "# `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).",
-        f"contract_version: {2 if spec.since_version else 1}",
+        f"contract_version: {len(notes)}",
         f"source_id: {spec.source}",
         f"dataset: {spec.name}",
         f"description: {_quote(_description(spec))}",
@@ -69,29 +79,57 @@ def contract_document(spec: TableSpec) -> str:
         "fields:",
     ]
     for column in spec.columns:
-        lines += _field_lines(column, spec.since_version.get(column.name))
-    lines += [
-        "changelog:",
-        "  - version: 1",
-        "    note: "
-        + _quote(
-            "Initial contract from the P11-02 generator spec. on_invalid is "
-            "quarantine_flag: Silver keeps a quarantined record marked."
-        ),
+        lines += _field_lines(
+            column,
+            spec.since_version.get(column.name),
+            spec.valid_ranges.get(column.name, ValidRange()),
+            spec.references.get(column.name),
+            spec.day_ranges.get(column.name),
+        )
+    lines.append("changelog:")
+    for version, note in enumerate(notes, start=1):
+        lines += [f"  - version: {version}", f"    note: {_quote(note)}"]
+    return "\n".join(lines) + "\n"
+
+
+def _changelog_notes(spec: TableSpec) -> list[str]:
+    """One note per contract version, oldest first. A later change adds one."""
+    notes = [
+        "Initial contract from the P11-02 generator spec. on_invalid is "
+        "quarantine_flag: Silver keeps a quarantined record marked."
     ]
     if spec.since_version:
         added = ", ".join(sorted(spec.since_version))
-        lines += [
-            "  - version: 2",
-            "    note: "
-            + _quote(
-                f"Schema version 2 adds {added} (from ODP_BIOGUARDIA_SCHEMA_V2_FROM). "
-                "One contract version accepts files of schema versions 1 and 2: "
-                "a field with since_schema_version is absent from earlier files "
-                "and nullable (ODP-146)."
-            ),
-        ]
-    return "\n".join(lines) + "\n"
+        notes.append(
+            f"Schema version 2 adds {added} (from ODP_BIOGUARDIA_SCHEMA_V2_FROM). "
+            "One contract version accepts files of schema versions 1 and 2: "
+            "a field with since_schema_version is absent from earlier files "
+            "and nullable (ODP-146)."
+        )
+    if spec.valid_ranges:
+        ranged = ", ".join(c.name for c in spec.columns if c.name in spec.valid_ranges)
+        notes.append(
+            f"Valid ranges (minimum, maximum, inclusive) on {ranged}: a value "
+            "outside is an out_of_range finding (ODP-188)."
+        )
+    if spec.references:
+        named = ", ".join(
+            f"{c.name} (in {spec.references[c.name].table})"
+            for c in spec.columns
+            if c.name in spec.references
+        )
+        notes.append(
+            f"References on {named}: an id absent from that table's file in the "
+            "same drop is a missing_reference finding (ODP-189)."
+        )
+    if spec.day_ranges:
+        ranged = ", ".join(c.name for c in spec.columns if c.name in spec.day_ranges)
+        notes.append(
+            f"Valid days (minimum, maximum, inclusive) on {ranged}: a value outside "
+            "is an out_of_range finding. export_date is the date of the drop; a "
+            "timestamp counts on its day at -03:00 (ODP-196)."
+        )
+    return notes
 
 
 def render_contracts(root: Path) -> dict[Path, str]:
@@ -121,7 +159,13 @@ def _description(spec: TableSpec) -> str:
     return f"{spec.description} {_CHANGE_NOTES[spec.change_type]}"
 
 
-def _field_lines(column: Column, since: str | None) -> list[str]:
+def _field_lines(
+    column: Column,
+    since: str | None,
+    valid: ValidRange,
+    reference: Reference | None,
+    days: DayRange | None,
+) -> list[str]:
     field_type = column.type
     extra: list[str] = []
     if field_type.startswith("decimal("):
@@ -130,6 +174,21 @@ def _field_lines(column: Column, since: str | None) -> list[str]:
         extra = [f"    precision: {int(precision)}", f"    scale: {int(scale)}"]
     if since is not None:
         extra.append(f"    since_schema_version: {int(since)}")
+    if valid.minimum is not None:
+        extra.append(f"    minimum: {valid.minimum}")
+    if valid.maximum is not None:
+        extra.append(f"    maximum: {valid.maximum}")
+    if days is not None:
+        extra += [
+            f"    minimum: {_quote(days.minimum)}",
+            f"    maximum: {_quote(days.maximum)}",
+        ]
+    if reference is not None:
+        extra += [
+            "    references:",
+            f"      dataset: {reference.table}",
+            f"      field: {reference.column}",
+        ]
     # Records of an earlier schema version have no value for a later column.
     nullable = column.nullable or since is not None
     return [

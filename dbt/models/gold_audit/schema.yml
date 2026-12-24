@@ -1,5 +1,44 @@
 version: 2
 models:
+- name: gold_bioguardia_export_days
+  description: >-
+    The calendar the BioGuardia models read during a build (ODP-201). One
+    export date per source, every date from the first to the last landed drop.
+    A date whose drop failed its manifest checks has drop_landed false and no
+    version; Gold never fills it. Built early, so it can name a day the marts
+    do not have yet; readers use bioguardia_shared.mart_bioguardia_export_days.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          source_id: varchar
+          export_date: date
+          drop_landed: boolean
+          export_version: bigint
+          tables_in_drop: bigint
+          tables_landed: bigint
+          rows_landed: bigint
+  - unique_combination:
+      arguments:
+        combination:
+        - source_id
+        - export_date
+  columns:
+  - name: source_id
+    data_tests:
+    - not_null
+    - accepted_values:
+        arguments:
+          values:
+          - bioguardia_ops
+          - bioguardia_finance
+  - name: export_date
+    data_tests:
+    - not_null
+  - name: drop_landed
+    data_tests:
+    - not_null
 - name: gold_pending_changes
   description: >-
     Changed Silver event days (silver_audit.changed_days) each incremental

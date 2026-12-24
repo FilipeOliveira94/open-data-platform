@@ -89,6 +89,7 @@ UF_CODES: dict[str, int] = {
     "RS": 43,
 }
 
-# Brazil's bounding box, used to tell a planted out-of-range coordinate.
+# Brazil's bounding box without the oceanic islands, where no reserve is: the
+# valid range of every coordinate column (ODP-188).
 BRAZIL_LAT = (-33.8, 5.3)
 BRAZIL_LON = (-74.0, -34.7)

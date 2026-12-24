@@ -18,6 +18,14 @@ from open_data_platform.simulators.bioguardia.lifecycles import (
 )
 from open_data_platform.simulators.bioguardia.rng import Rng
 from open_data_platform.simulators.bioguardia.spec import (
+    LATITUDE,
+    LONGITUDE,
+    NEAR,
+    NOT_NEGATIVE,
+    PAST_YEAR,
+    RECENT,
+    ZONE_ID,
+    DayRange,
     Defect,
     Row,
     TableSpec,
@@ -137,6 +145,8 @@ TRACK_POINTS = TableSpec(
         col("speed_kmh", "decimal(5,1)", "Ground speed in km/h."),
     ),
     rows=track_points_rows,
+    day_ranges={"recorded_at": RECENT},
+    valid_ranges={"lat": LATITUDE, "lon": LONGITUDE},
     totals=("speed_kmh",),
     time_column="recorded_at",
     defect_rate=0.00002,
@@ -242,6 +252,14 @@ PATROLS = TableSpec(
         col("updated_at", "timestamp", "Last change (system time)."),
     ),
     rows=patrols_rows,
+    day_ranges={
+        "planned_start": NEAR,
+        "started_at": RECENT,
+        "ended_at": RECENT,
+        "updated_at": RECENT,
+    },
+    references={"zone_id": ZONE_ID},
+    valid_ranges={"distance_km": NOT_NEGATIVE},
     totals=("distance_km",),
     defect_rate=0.002,
     defects=(
@@ -381,6 +399,13 @@ INCIDENTS = TableSpec(
         col("updated_at", "timestamp", "Last change (system time)."),
     ),
     rows=incidents_rows,
+    day_ranges={
+        "reported_at": PAST_YEAR,
+        "status_changed_at": RECENT,
+        "updated_at": RECENT,
+    },
+    references={"zone_id": ZONE_ID},
+    valid_ranges={"lat": LATITUDE, "lon": LONGITUDE},
     totals=("estimated_area_ha",),
     time_column="reported_at",
     defect_rate=0.002,
@@ -482,6 +507,8 @@ REPORTS = TableSpec(
         col("updated_at", "timestamp", "Last change (system time)."),
     ),
     rows=reports_rows,
+    day_ranges={"received_at": RECENT, "updated_at": RECENT},
+    valid_ranges={"lat": LATITUDE, "lon": LONGITUDE},
     defect_rate=0.002,
     defects=(Defect("invalid_value", "lat", "91.000000"), Defect("duplicate_exact")),
 )
@@ -561,6 +588,14 @@ NOTICES = TableSpec(
         col("updated_at", "timestamp", "Last change (system time)."),
     ),
     rows=notices_rows,
+    day_ranges={
+        "issued_on": PAST_YEAR,
+        # 30 days after issue or an appeal decision.
+        "due_on": DayRange("export_date-365d", "export_date+365d"),
+        "status_changed_at": RECENT,
+        "updated_at": RECENT,
+    },
+    valid_ranges={"fine_amount_brl": NOT_NEGATIVE},
     totals=("fine_amount_brl",),
     defect_rate=0.003,
     defects=(

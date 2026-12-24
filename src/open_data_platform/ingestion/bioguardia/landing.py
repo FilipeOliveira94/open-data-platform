@@ -8,9 +8,11 @@ lander:
    (manifest ``released_at`` not after now). A drop written in advance with
    ``--allow-future`` is ignored until its release time;
 2. verifies every file before writing anything: SHA-256 and bytes of the gzip
-   file, then the record count and the contract classification, streamed. A
-   missing, short, mismatched, or unreadable file raises ``DropRejected`` and
-   nothing lands;
+   file, then the record count and the contract classification, streamed. The
+   ids that other tables refer to come from the drop's own ``species`` and
+   ``zones`` files (ODP-189). A missing, short, mismatched, or unreadable
+   file, or one of those two without ids, raises ``DropRejected`` and nothing
+   lands;
 3. lands each table file byte for byte at
    ``raw/<source>/<table>/dt=D/execution_id=D-vN/<file>``, its quarantine
    sidecar, and its ``_COMPLETE``; then the manifest, unchanged, at
@@ -46,7 +48,11 @@ from typing import TYPE_CHECKING
 from botocore.exceptions import ClientError
 
 from open_data_platform.contracts.load import load_contracts
-from open_data_platform.contracts.records import PayloadStructureError, encode_findings
+from open_data_platform.contracts.records import (
+    PayloadStructureError,
+    encode_findings,
+    key_values,
+)
 from open_data_platform.contracts.stream import classify_stream, iter_payload_records
 from open_data_platform.ingestion import bioguardia
 from open_data_platform.ingestion.coverage import (
@@ -345,20 +351,17 @@ def verify_drop(
 ) -> tuple[VerifiedTable, ...]:
     """Check every file of ``drop`` against its manifest entry and contract.
 
-    Each file is streamed to ``work_dir`` while its SHA-256 and bytes are
-    computed; then its records are counted and classified, streamed. Raises
-    ``DropRejected`` on the first failure. Nothing is written to raw here.
-    A missing or truncated file is caught from the listing first, before any
-    download.
+    Every file is streamed to ``work_dir`` first, while its SHA-256 and bytes
+    are computed, so the ids that other tables refer to come from checked
+    files whatever the manifest's order. Then each file's records are counted
+    and classified, streamed. Raises ``DropRejected`` on the first failure.
+    Nothing is written to raw here. A missing or truncated file is caught from
+    the listing first, before any download.
     """
     sizes = _list_sizes(client, bucket, drop.prefix)
     for entry in drop.tables:
         _check_size(drop, entry, sizes.get(drop.prefix + entry.file))
-    verified: list[VerifiedTable] = []
     for entry in drop.tables:
-        # The fields of the file's schema version: the CSV header and JSONL
-        # keys of an earlier version lack the fields a later one added.
-        contract = contracts[entry.table].for_schema_version(entry.schema_version)
         path = work_dir / entry.file
         size, digest = _download(
             client, bucket, drop.prefix + entry.file, path, drop, entry
@@ -367,15 +370,25 @@ def verify_drop(
         if digest != entry.sha256:
             msg = f"{drop.label}: {entry.file} does not match its manifest SHA-256"
             raise DropRejected(msg)
-        try:
+    parents = _referenced_ids(drop, contracts, work_dir)
+    verified: list[VerifiedTable] = []
+    for entry in drop.tables:
+        # The fields of the file's schema version: the CSV header and JSONL
+        # keys of an earlier version lack the fields a later one added. Date
+        # ranges count from the drop's own date, not from the run's (ODP-196).
+        contract = (
+            contracts[entry.table]
+            .for_schema_version(entry.schema_version)
+            .for_export_date(drop.export_date)
+        )
+        path = work_dir / entry.file
+        with _unreadable_rejects(drop, entry):
             result = classify_stream(
                 contract,
                 lambda c=contract, p=path: _records_of(c, p),
+                parents=parents,
                 work_dir=work_dir,
             )
-        except PayloadStructureError as exc:
-            msg = f"{drop.label}: {entry.file} is unreadable ({exc})"
-            raise DropRejected(msg) from exc
         if result.record_count != entry.rows:
             msg = (
                 f"{drop.label}: {entry.file} has {result.record_count} records, "
@@ -407,10 +420,47 @@ def verify_drop(
             export_version=drop.version,
             table=entry.table,
             record_count=result.record_count,
-            byte_count=size,
+            byte_count=entry.bytes,
             finding_count=len(result.findings),
         )
     return tuple(verified)
+
+
+def _referenced_ids(
+    drop: Drop, contracts: Mapping[str, DataContract], work_dir: Path
+) -> dict[str, frozenset[object]]:
+    """The ids of each table that the drop's other tables refer to.
+
+    They come from the drop's own files, so a version 2 is checked against
+    its own snapshot. ``load_contracts`` allows a reference only to a table of
+    every drop, and ``read_drop`` rejects a drop that lacks one. Without ids,
+    every row that refers to the table would be flagged, so that rejects the
+    drop too.
+    """
+    ids: dict[str, frozenset[object]] = {}
+    entries = {entry.table: entry for entry in drop.tables}
+    referenced = {n for table in entries for n in contracts[table].referenced_datasets}
+    for name in sorted(referenced):
+        entry = entries[name]
+        contract = contracts[name].for_schema_version(entry.schema_version)
+        with _unreadable_rejects(drop, entry):
+            ids[name] = key_values(
+                contract, _records_of(contract, work_dir / entry.file)
+            )
+        if not ids[name]:
+            msg = f"{drop.label}: {entry.file} has no ids, and other tables refer to it"
+            raise DropRejected(msg)
+    return ids
+
+
+@contextmanager
+def _unreadable_rejects(drop: Drop, entry: ManifestTable) -> Iterator[None]:
+    """Reject the drop when the file's payload cannot be read as records."""
+    try:
+        yield
+    except PayloadStructureError as exc:
+        msg = f"{drop.label}: {entry.file} is unreadable ({exc})"
+        raise DropRejected(msg) from exc
 
 
 # --- Landing -------------------------------------------------------------------

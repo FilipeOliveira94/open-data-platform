@@ -9,10 +9,14 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from enum import Enum
 from typing import TYPE_CHECKING
 
 from open_data_platform.contracts.model import QUARANTINE_EXCLUDE, QUARANTINE_FLAG
+from open_data_platform.contracts.temporal import (
+    DATE_PATTERN,
+    TIMESTAMP_PATTERNS,
+    TimestampStyle,
+)
 from open_data_platform.lakehouse.bronze import (
     METADATA_COLUMNS,
     QUARANTINE_COLUMN,
@@ -89,16 +93,6 @@ DEFAULT_ORDER: tuple[str, ...] = (
 
 class SilverError(ValueError):
     """Silver SQL cannot be built for the contract or policy."""
-
-
-class TimestampStyle(Enum):
-    """How Bronze string timestamps are parsed for one source."""
-
-    OLIST_CSV = "olist_csv"
-    ISO = "iso"
-    # ODP-149: ISO-8601 with an explicit offset or ``Z``. A value without an
-    # offset is NULL (and counted), never read as UTC or as local time.
-    OFFSET_REQUIRED = "offset_required"
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,15 +346,22 @@ def timestamp_sql(expr: str, style: TimestampStyle) -> str:
     )
 
 
+def contract_timestamp_sql(expr: str, style: TimestampStyle) -> str:
+    """Parse the text of a contract ``timestamp`` field; NULL when it does not.
+
+    Only text that contract validation accepts reaches the parse (ODP-158):
+    Spark alone reads more shapes, and raises on some malformed text.
+    """
+    pattern = TIMESTAMP_PATTERNS[style]
+    return f"CASE WHEN {expr} RLIKE '{pattern}' THEN {timestamp_sql(expr, style)} END"
+
+
 def date_sql(expr: str) -> str:
-    """Cast a Spark SQL expression to DATE (no try_to_date on this runtime)."""
-    return (
-        "COALESCE("
-        f"TRY_CAST({expr} AS DATE), "
-        f"TO_DATE({expr}), "
-        f"TO_DATE({expr}, 'yyyy-MM-dd')"
-        ")"
-    )
+    """Cast the text of a contract ``date`` field to DATE; NULL when it is none.
+
+    The pattern goes first (ODP-158): Spark alone reads ``2026`` as January 1.
+    """
+    return f"CASE WHEN {expr} RLIKE '{DATE_PATTERN}' THEN TRY_CAST({expr} AS DATE) END"
 
 
 def json_path_string(bronze_column: str, json_path: str) -> str:
@@ -813,7 +814,7 @@ def _cast_expr(quoted: str, field: ContractField, style: TimestampStyle) -> str:
     if kind == "date":
         return date_sql(quoted)
     if kind == "timestamp":
-        return timestamp_sql(quoted, style)
+        return contract_timestamp_sql(quoted, style)
     msg = f"unsupported field type: {kind!r}"
     raise SilverError(msg)
 

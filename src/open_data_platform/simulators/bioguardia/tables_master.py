@@ -10,6 +10,14 @@ from open_data_platform.simulators.bioguardia.clock import DAY_SECONDS, local_mi
 from open_data_platform.simulators.bioguardia.context import DayContext
 from open_data_platform.simulators.bioguardia.rng import Rng
 from open_data_platform.simulators.bioguardia.spec import (
+    AREA_HA,
+    LATITUDE,
+    LONGITUDE,
+    PAST_YEAR,
+    SINCE_1980,
+    SINCE_RECORDS,
+    ZONE_ID,
+    DayRange,
     Defect,
     Row,
     TableSpec,
@@ -186,6 +194,18 @@ RESERVES = TableSpec(
         ),
     ),
     rows=reserves_rows,
+    day_ranges={
+        # Decades old: this flags 1900 but not 1970-01-01.
+        "established_on": DayRange("1930-01-01"),
+        "manager_assigned_on": SINCE_1980,
+        "area_revised_on": SINCE_RECORDS,
+        "updated_at": SINCE_RECORDS,
+    },
+    valid_ranges={
+        "centroid_lat": LATITUDE,
+        "centroid_lon": LONGITUDE,
+        "area_ha": AREA_HA,
+    },
     totals=("area_ha",),
     defect_rate=0.004,
     defects=(Defect("duplicate_exact"), Defect("invalid_value", "area_ha", "-1250.00")),
@@ -219,7 +239,7 @@ def zones_rows(ctx: DayContext) -> Iterator[Row]:
         row = [
             zone.zone_id,
             reserve.reserve_id,
-            f"{reserve.reserve_id[4:]}-{zone.index % 1000:03d}",
+            f"{reserve.reserve_id[4:]}-{zone.index:03d}",
             zone.zone_type,
             coord(zone.lat),
             coord(zone.lon),
@@ -247,7 +267,9 @@ ZONES = TableSpec(
         col(
             "zone_code",
             "string",
-            "Field code of the zone inside its reserve.",
+            "Field code of the zone, unique per zone: the reserve's four digits, a "
+            "dash and the zone's number over all reserves, from 000, with at least "
+            "three digits.",
             classification="public",
         ),
         col(
@@ -299,6 +321,12 @@ ZONES = TableSpec(
         ),
     ),
     rows=zones_rows,
+    day_ranges={"risk_assessed_on": PAST_YEAR, "updated_at": SINCE_RECORDS},
+    valid_ranges={
+        "centroid_lat": LATITUDE,
+        "centroid_lon": LONGITUDE,
+        "area_ha": AREA_HA,
+    },
     totals=("area_ha",),
     defect_rate=0.001,
     defects=(Defect("orphan_fk", "reserve_id", "RSV-9999"), Defect("duplicate_exact")),
@@ -409,6 +437,15 @@ STAFF = TableSpec(
         col("updated_at", "timestamp", "Last change entered by HR (system time)."),
     ),
     rows=staff_rows,
+    day_ranges={
+        # At least 16 years old (16 x 365 days).
+        "birth_date": DayRange("1920-01-01", "export_date-5840d"),
+        # HR records a move up to 14 days ahead.
+        "assignment_effective_from": DayRange("1980-01-01", "export_date+30d"),
+        "hire_date": SINCE_1980,
+        "termination_date": PAST_YEAR,
+        "updated_at": SINCE_1980,
+    },
     defect_rate=0.001,
     defects=(
         Defect("duplicate_conflict", "status", "suspended"),
@@ -518,6 +555,15 @@ DEVICES = TableSpec(
         ),
     ),
     rows=devices_rows,
+    day_ranges={
+        "installed_on": SINCE_RECORDS,
+        "calibrated_at": SINCE_RECORDS,
+        "status_changed_at": SINCE_RECORDS,
+        "decommissioned_on": PAST_YEAR,
+        "updated_at": SINCE_RECORDS,
+    },
+    references={"zone_id": ZONE_ID},
+    valid_ranges={"lat": LATITUDE, "lon": LONGITUDE},
     totals=("calibration_offset",),
     defect_rate=0.0005,
     defects=(
@@ -626,6 +672,7 @@ SPECIES = TableSpec(
         col("updated_at", "timestamp", "Last change (system time)."),
     ),
     rows=species_rows,
+    day_ranges={"assessed_on": SINCE_1980, "updated_at": SINCE_RECORDS},
     defect_rate=0.001,
     defects=(Defect("duplicate_conflict", "conservation_status", "XX"),),
 )
@@ -741,6 +788,13 @@ CITIZENS = TableSpec(
         col("updated_at", "timestamp", "Last change (system time)."),
     ),
     rows=citizens_rows,
+    day_ranges={
+        # Some registrations are dated up to an hour after the export date ends.
+        "registered_at": DayRange("2015-01-01", "export_date+1d"),
+        "consent_changed_at": SINCE_RECORDS,
+        "anonymized_at": SINCE_RECORDS,
+        "updated_at": DayRange("2015-01-01", "export_date+1d"),
+    },
     defect_rate=0.0002,
     defects=(Defect("duplicate_exact"),),
 )

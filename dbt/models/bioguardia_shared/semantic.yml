@@ -56,8 +56,11 @@ semantic_models:
 
   - name: bioguardia_export_days
     description: >-
-      One export date per source, from the first to the last landed drop; a
-      date whose drop failed its manifest checks has drop_landed false.
+      The record of loaded days (ODP-201): one export date per source, from the
+      first to the last landed drop. A day is named only after every mart
+      behind a metric has it, so the last landed date is the as-of day of the
+      metrics. A date whose drop failed its manifest checks has drop_landed
+      false.
     model: ref('mart_bioguardia_export_days')
     primary_entity: export_day
     defaults:

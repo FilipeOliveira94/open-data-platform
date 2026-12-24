@@ -2,8 +2,7 @@
    mart (the landed version of each date), not from the findings macro. #}
 {%- set findings = ref('fct_bioguardia_restoration_quality_findings') -%}
 {%- set staged = source('gold_staging', 'quarantine_findings') -%}
-{%- set in_force = "exists (select 1 from " ~ ref('mart_bioguardia_export_days') ~ " e where e.drop_landed and e.source_id = q.source_id and cast(e.export_date as varchar) = regexp_extract(q.quarantine_object_key, '/dt=([^/]+)/', 1) and cast(e.export_version as bigint) = cast(regexp_extract(q.quarantine_object_key, '-v([0-9]+)/', 1) as bigint))" -%}
-{%- set lots = source('silver', 'bioguardia_ops__planting_lots') -%}
+{%- set in_force = "exists (select 1 from " ~ ref('gold_bioguardia_export_days') ~ " e where e.drop_landed and e.source_id = q.source_id and cast(e.export_date as varchar) = regexp_extract(q.quarantine_object_key, '/dt=([^/]+)/', 1) and cast(e.export_version as bigint) = cast(regexp_extract(q.quarantine_object_key, '-v([0-9]+)/', 1) as bigint))" -%}
 {{ scalars_differ(
   'restoration_contract_violation',
   "select count(*) from " ~ findings ~ " where issue_class = 'contract_violation'",
@@ -25,11 +24,15 @@ union all
 {{ scalars_differ(
   'restoration_survival_out_of_range',
   "select count(*) from " ~ findings ~ " where reason = 'survival_pct_out_of_range'",
-  "select sum(case when survival_pct_30d not between 0 and 100 then 1 else 0 end + case when survival_pct_90d not between 0 and 100 then 1 else 0 end + case when survival_pct_365d not between 0 and 100 then 1 else 0 end) from " ~ lots
+  bioguardia_unreported_values([
+    ('planting_lots', 'survival_pct_30d', 's.survival_pct_30d not between 0 and 100'),
+    ('planting_lots', 'survival_pct_90d', 's.survival_pct_90d not between 0 and 100'),
+    ('planting_lots', 'survival_pct_365d', 's.survival_pct_365d not between 0 and 100')
+  ])
 ) }}
 union all
 {{ scalars_differ(
   'restoration_event_time_unparsed',
   "select count(*) from " ~ findings ~ " where reason = 'event_time_unparsed'",
-  "select (select count(*) from " ~ lots ~ " where _event_day is null) + (select count(*) from " ~ source('silver', 'bioguardia_ops__canopy_surveys') ~ " where _event_day is null) + (select count(*) from " ~ source('silver', 'bioguardia_ops__soil_lab_results') ~ " where _event_day is null)"
+  bioguardia_unreported_event_times([('planting_lots', 'planted_on'), ('canopy_surveys', 'flown_on'), ('soil_lab_results', 'collected_on')])
 ) }}

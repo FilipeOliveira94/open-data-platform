@@ -1,6 +1,6 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 1
+contract_version: 4
 source_id: bioguardia_ops
 dataset: canopy_surveys
 description: "Canopy structure and biomass estimates from drone LiDAR. Absent from the drop on other days by design. Each drop holds only the new records of the export date."
@@ -25,6 +25,9 @@ fields:
     description: "Survey identifier: `CNP-`, month flown, and number."
   - name: zone_id
     type: string
+    references:
+      dataset: zones
+      field: zone_id
     nullable: false
     classification: internal
     description: "Zone surveyed."
@@ -35,6 +38,8 @@ fields:
     description: "Reserve."
   - name: flown_on
     type: date
+    minimum: "export_date-365d"
+    maximum: "export_date"
     nullable: false
     classification: internal
     description: "Flight date."
@@ -68,6 +73,8 @@ fields:
     type: decimal
     precision: 5
     scale: 2
+    minimum: 0
+    maximum: 100
     nullable: false
     classification: internal
     description: "Canopy cover."
@@ -81,3 +88,9 @@ fields:
 changelog:
   - version: 1
     note: "Initial contract from the P11-02 generator spec. on_invalid is quarantine_flag: Silver keeps a quarantined record marked."
+  - version: 2
+    note: "Valid ranges (minimum, maximum, inclusive) on canopy_cover_pct: a value outside is an out_of_range finding (ODP-188)."
+  - version: 3
+    note: "References on zone_id (in zones): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
+  - version: 4
+    note: "Valid days (minimum, maximum, inclusive) on flown_on: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."

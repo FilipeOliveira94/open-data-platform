@@ -167,7 +167,7 @@ with (
 
 {# Filter for a Silver day column: the days of the changed periods. A row with
    no day (its event time did not parse) belongs to no period: the domain's
-   findings model reports it as event_time_unparsed. #}
+   findings model reports it as a contract violation (ODP-158). #}
 {% macro gold_day_predicate(column) -%}
   {%- set changed = gold_changed_periods() -%}
   {%- if changed['all'] -%}

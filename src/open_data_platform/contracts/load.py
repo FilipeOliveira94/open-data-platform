@@ -6,28 +6,38 @@ declared on the contract and enforced by later ingestion issues.
 
 from __future__ import annotations
 
+import re
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from open_data_platform.contracts import temporal
 from open_data_platform.contracts.model import (
     CLASSIFICATIONS,
     COMPRESSIONS,
+    DAY_FIELD_TYPES,
+    DROP_SOURCES,
     FIELD_TYPES,
     GUARDED_UPDATE_PATTERNS,
     MAX_DECIMAL_PRECISION,
+    NUMERIC_FIELD_TYPES,
     ON_INVALID_POLICIES,
     PAYLOAD_FORMATS,
     PROVENANCE_SYSTEMS,
     SOURCE_FAMILIES,
     UPDATE_PATTERNS,
+    Bound,
     ChangelogEntry,
     ContractError,
     ContractField,
     DataContract,
+    ExportDay,
+    Reference,
 )
+from open_data_platform.ingestion.bioguardia import FIRST_OF_MONTH_TABLES
 from open_data_platform.ingestion.paths import build_raw_object_key
 
 _TOP_LEVEL_KEYS: frozenset[str] = frozenset(
@@ -60,6 +70,18 @@ _DECIMAL_KEYS: frozenset[str] = frozenset({"precision", "scale"})
 # Optional on a record field (not an envelope or key field): the source schema
 # version that added it; the field must be nullable (ODP-146).
 _SINCE_KEY = "since_schema_version"
+# Optional on a numeric (ODP-188), date or timestamp (ODP-196) record field: its
+# inclusive bounds.
+_RANGE_KEYS: frozenset[str] = frozenset({"minimum", "maximum"})
+# A day bound that counts from the export date; up to 99999 days, about 270 years.
+_EXPORT_DAY_RE = re.compile(r"export_date(?:(?P<offset>[+-][1-9][0-9]{0,4})d)?")
+# Optional on a record field of an export-drop source: the table and key field
+# that must hold its value (ODP-189).
+_REFERENCES_KEY = "references"
+_REFERENCE_KEYS: frozenset[str] = frozenset({"dataset", "field"})
+# Optional keys the record check or the schema version reads. It never reads
+# the envelope, so there they would be silently ignored.
+_RECORD_FIELD_KEYS: frozenset[str] = _RANGE_KEYS | {_SINCE_KEY, _REFERENCES_KEY}
 _GOVERNANCE_KEYS: frozenset[str] = frozenset({"source_family", "owner"})
 _PROVENANCE_KEYS: frozenset[str] = frozenset({"system"})
 _CHANGELOG_KEYS: frozenset[str] = frozenset({"version", "note"})
@@ -111,7 +133,54 @@ def load_contracts(directory: Path | None = None) -> tuple[DataContract, ...]:
     if len(identities) != len(set(identities)):
         msg = "duplicate source_id/dataset among contracts"
         raise ContractError(msg)
+    _check_references(contracts)
     return tuple(contracts)
+
+
+def _check_references(contracts: list[DataContract]) -> None:
+    """Reject a reference whose ids the drop's own files cannot give.
+
+    The target must be a snapshot in every drop of the same source. Otherwise
+    an absent id could only mean that its row was not exported that day.
+    """
+    by_identity = {(c.source_id, c.dataset): c for c in contracts}
+    for contract in contracts:
+        for field in contract.fields:
+            if field.references is None:
+                continue
+            target = by_identity.get((contract.source_id, field.references.dataset))
+            problem = _reference_problem(contract, field, field.references, target)
+            if problem is not None:
+                msg = (
+                    f"{contract.source_id}/{contract.dataset}: "
+                    f"{field.name} {_REFERENCES_KEY}: {problem}"
+                )
+                raise ContractError(msg)
+
+
+def _reference_problem(
+    contract: DataContract,
+    field: ContractField,
+    reference: Reference,
+    target: DataContract | None,
+) -> str | None:
+    name = reference.dataset
+    if contract.source_id not in DROP_SOURCES:
+        return "only a source that lands as export drops can have one"
+    if target is None:
+        return f"{name!r} is not a table of {contract.source_id}"
+    if target is contract:
+        return "it refers to its own table"
+    if target.update_pattern != "snapshot":
+        return f"{name!r} is not a snapshot"
+    if name in FIRST_OF_MONTH_TABLES:
+        return f"{name!r} is not in every drop"
+    if target.primary_key != (reference.field,):
+        return f"{reference.field!r} is not the one primary key field of {name!r}"
+    key = next(f for f in target.fields if f.name == reference.field)
+    if key.field_type != field.field_type:
+        return f"{name}.{key.name} has type {key.field_type}, not {field.field_type}"
+    return None
 
 
 def load_bronze_contracts(
@@ -254,6 +323,7 @@ def contract_from_mapping(data: dict[str, Any], *, origin: str) -> DataContract:
         compression=_compression(data.get("compression"), origin),
     )
     _assert_raw_path_segments(contract, origin)
+    _check_day_ranges(contract.source_id, contract.fields, origin)
     return contract
 
 
@@ -322,7 +392,7 @@ def _parse_fields(
         mapping = _mapping(item, item_origin, "field")
         allowed = _FIELD_KEYS | _DECIMAL_KEYS
         if label == "fields":
-            allowed |= {_SINCE_KEY}
+            allowed |= _RECORD_FIELD_KEYS
         _reject_unknown(mapping, allowed, item_origin, "field")
         missing = _FIELD_KEYS - mapping.keys()
         if missing:
@@ -336,6 +406,7 @@ def _parse_fields(
         seen.add(name)
         field_type = _choice(mapping["type"], FIELD_TYPES, item_origin, "type")
         precision, scale = _decimal_bounds(mapping, field_type, item_origin)
+        minimum, maximum = _valid_range(mapping, field_type, item_origin)
         nullable = _bool(mapping["nullable"], item_origin, "nullable")
         since: int | None = None
         if _SINCE_KEY in mapping:
@@ -361,9 +432,103 @@ def _parse_fields(
                 precision=precision,
                 scale=scale,
                 since_schema_version=since,
+                minimum=minimum,
+                maximum=maximum,
+                references=_reference(mapping, item_origin),
             )
         )
     return tuple(fields)
+
+
+def _reference(mapping: dict[str, Any], origin: str) -> Reference | None:
+    """``references``: exactly ``dataset`` and ``field``.
+
+    ``_check_references`` compares them with the other contracts.
+    """
+    if _REFERENCES_KEY not in mapping:
+        return None
+    value = _mapping(mapping[_REFERENCES_KEY], origin, _REFERENCES_KEY)
+    if value.keys() != _REFERENCE_KEYS:
+        names = ", ".join(sorted(_REFERENCE_KEYS))
+        msg = f"{origin}: {_REFERENCES_KEY} needs exactly {names}"
+        raise ContractError(msg)
+    return Reference(
+        dataset=_non_empty_str(value["dataset"], origin, "references.dataset"),
+        field=_non_empty_str(value["field"], origin, "references.field"),
+    )
+
+
+def _valid_range(
+    mapping: dict[str, Any],
+    field_type: str,
+    origin: str,
+) -> tuple[Bound | None, Bound | None]:
+    present = _RANGE_KEYS & mapping.keys()
+    if present and field_type not in NUMERIC_FIELD_TYPES | DAY_FIELD_TYPES:
+        names = ", ".join(sorted(present))
+        msg = f"{origin}: {names} is only valid on a numeric, date or timestamp field"
+        raise ContractError(msg)
+    parse = _day_bound if field_type in DAY_FIELD_TYPES else _bound
+    minimum = parse(mapping, "minimum", origin)
+    maximum = parse(mapping, "maximum", origin)
+    # A fixed day against a relative one is compared in ``for_export_date``.
+    if type(minimum) is type(maximum) and minimum is not None and minimum > maximum:
+        msg = f"{origin}: minimum is above maximum"
+        raise ContractError(msg)
+    return minimum, maximum
+
+
+def _bound(mapping: dict[str, Any], key: str, origin: str) -> Decimal | None:
+    """One bound as the exact decimal the YAML shows, never a binary float."""
+    if key not in mapping:
+        return None
+    value = mapping[key]
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        bound = Decimal(str(value))
+        if bound.is_finite():
+            return bound
+    msg = f"{origin}: {key} must be a finite number"
+    raise ContractError(msg)
+
+
+def _day_bound(
+    mapping: dict[str, Any], key: str, origin: str
+) -> date | ExportDay | None:
+    """One bound of a date or timestamp: a fixed day or one from the export date."""
+    if key not in mapping:
+        return None
+    value = mapping[key]
+    if isinstance(value, str):
+        if relative := _EXPORT_DAY_RE.fullmatch(value):
+            return ExportDay(int(relative["offset"] or 0))
+        if temporal.parses("", "date", value):  # the rule of every source's dates
+            return date.fromisoformat(value)
+    msg = (
+        f"{origin}: {key} must be a quoted day or export_date, alone or with a "
+        "number of days (export_date-30d)"
+    )
+    raise ContractError(msg)
+
+
+def _check_day_ranges(
+    source_id: str, fields: tuple[ContractField, ...], origin: str
+) -> None:
+    """Reject a day range that the source gives no export date or offset for."""
+    for field in fields:
+        if field.field_type not in DAY_FIELD_TYPES:
+            continue
+        problem: str | None = None
+        if field.needs_export_date and source_id not in DROP_SOURCES:
+            problem = "only a source that lands as export drops has an export date"
+        elif (
+            field.field_type == "timestamp"
+            and (field.minimum is not None or field.maximum is not None)
+            and source_id not in temporal.SOURCE_DAY_ZONES
+        ):
+            problem = f"{source_id} declares no time zone for its days"
+        if problem is not None:
+            msg = f"{origin}: {field.name}: {problem}"
+            raise ContractError(msg)
 
 
 def _decimal_bounds(

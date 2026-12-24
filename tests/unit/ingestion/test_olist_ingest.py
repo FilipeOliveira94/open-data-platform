@@ -381,6 +381,8 @@ def _sample_cell(field_type: str) -> str:
         return "1.5"
     if field_type == "boolean":
         return "true"
+    if field_type == "timestamp":
+        return "2017-10-02 10:56:33"
     return "value"
 
 
