@@ -156,7 +156,7 @@ Loaded once from commit `e4e52ad`, 16:22 to 22:36 UTC, without a failure or a re
 | Telemetry, 52 days | 191 min | 22 to 28 min for each 7-day piece: publish 11 to 14, drain 2 to 3, Silver 6 to 9, checks the rest. The last piece had 3 days, 13 min |
 | `verify` | 7 min | - |
 
-- **Disk:** 22.6 GB in the volumes: MinIO 16.5 GB, Kafka 5.8 GB, the rest 0.3 GB. `/home` went from 137 GB free to 112, with a low of 107.
+- **Disk:** 22.0 GiB in the volumes: MinIO 16.1, Kafka 5.7, the rest 0.2. `/home` went from 137 GiB free to 112, with a low of 107.
 - **Memory of the last build:** it built 51 local days of the two watershed marts and 49 of the fire risk mart at once; the earlier live checks had built 7 or 8.
   - Its queries needed little. Trino's own peak per query was 67 MB for river gauge hours, 21 MB for soil drought, 38 MB for zone fire risk and 42 MB for fire detection. The largest R2 query took 225 MB (127 million rows read, 22 s).
   - The Trino container took much more: 18.8 GB at its peak in the samples, one every 30 s, with 4.2 GB left on the machine. That is Java heap: Trino may use 80% of the machine's memory and held 9.7 GB before this build started. So 18.8 GB is not what the build needs, but on this shared machine it is a limit to watch in longer histories: nothing here caps the container.
