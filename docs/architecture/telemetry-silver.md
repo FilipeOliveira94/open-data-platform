@@ -109,7 +109,7 @@ The heap is not the whole footprint: the containers peaked at 7.9 GB (370 hours)
 - A metric that is missing or does not parse is NULL; `value_count` below `reading_count` in the device-hour table counts them.
 - Health and alerts have no aggregates; the gateway topic has no Silver table (R2 reads Bronze).
 - An alert keeps `alert_type`, `severity` and `confidence` as sent. A value outside the documented list or range is not quarantined, and one that is missing or does not parse is NULL.
-- The first run that reads a stream whole does not count its old events in `after_watermark`: the watermark comes from runs that never read that stream.
+- The first run that reads a stream whole does not count its old events in `after_watermark`: the watermark comes from runs that never read that stream. The three streams share it, so one that lands ahead of another's backlog raises the backlog's count. The count is only reported: it selects no hour and no row.
 - Past days are loaded a week at a time, each piece with one run ([telemetry backfill](telemetry-backfill.md)); the clock window compares with their scheduled send time.
 
 ## Operations
