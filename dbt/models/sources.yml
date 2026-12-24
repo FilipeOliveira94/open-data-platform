@@ -122,8 +122,8 @@ sources:
     schema: bronze
     description: >-
       Telemetry Bronze (ODP-96), one row per Kafka record. R2 reads the
-      gateway's records here, and the alerts until they have a Silver table
-      (ODP-102). The tables are absent on a batch-only stack.
+      gateway's records here, and the alerts, because it counts every landed
+      id. The tables are absent on a batch-only stack.
     tables:
       - name: bioguardia_telemetry__readings
       - name: bioguardia_telemetry__health

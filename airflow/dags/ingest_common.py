@@ -96,7 +96,7 @@ TELEMETRY_LANDING = "open_data_platform.streaming.telemetry_landing"
 # test checks it equals ``telemetry_landing.STALE_EXIT_CODE``.
 STREAM_STALE_EXIT_CODE = 78
 # Telemetry Silver and hourly aggregates (ODP-99), emitted after their checks
-# pass; Gold telemetry (ODP-102) and R2 (ODP-142) will be scheduled on it.
+# pass; the hourly watershed refresh (ODP-205) will be scheduled on it.
 SILVER_TELEMETRY_ASSET = Asset(
     name="silver_bioguardia_telemetry", uri="odp-silver://bioguardia_telemetry"
 )

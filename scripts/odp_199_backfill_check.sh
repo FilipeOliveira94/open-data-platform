@@ -74,7 +74,7 @@ messages() { # records per telemetry topic, from the broker: 13 partitions
       --topic "bioguardia.telemetry.${topic}.v1" --time -1 </dev/null
   done
 }
-tables() { # rows and checksums: 6 Silver tables, 3 Bronze ones, R2
+tables() { # rows and checksums: 8 Silver tables, 3 Bronze ones, R2
   uv run python scripts/odp_99_telemetry_reference.py --fingerprint
   local topic
   for topic in readings health alerts; do
@@ -163,7 +163,7 @@ again() {
   check "the same range again" timed again backfill
   show again
   check "the R2 build again" r2_build again-r2
-  check "13 partitions and 10 tables were read" eval 'lines 13 "${sent}" && lines 10 "${held}"'
+  check "13 partitions and 12 tables were read" eval 'lines 13 "${sent}" && lines 12 "${held}"'
   check "no message was sent" test "${sent}" = "$(messages)"
   check "every table is as before" test "${held}" = "$(tables)"
 }

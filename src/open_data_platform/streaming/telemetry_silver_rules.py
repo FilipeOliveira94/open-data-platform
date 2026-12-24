@@ -22,7 +22,7 @@ import bisect
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
@@ -35,7 +35,7 @@ DEVICES_TABLE = "silver.bioguardia_ops__devices_scd2"
 DEVICES_SOURCE = "bioguardia_ops"
 DEVICES_CHECK = "devices_scd2"
 
-STREAMS = ("readings", "health")
+STREAMS = ("readings", "health", "alerts")
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
 
@@ -96,6 +96,24 @@ DEVICE_TYPES: dict[str, tuple[str, ...]] = {
         "soil_moisture",
         "acoustic",
         "camera_trap",
+    ),
+}
+# Any device can raise a tamper or low_battery alert.
+DEVICE_TYPES["alerts"] = DEVICE_TYPES["health"]
+# Payload fields, beside the event's own, that Silver keeps as they are.
+PAYLOAD_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
+    "health": (
+        ("battery_pct", "INT"),
+        ("solar_w", "DOUBLE"),
+        ("rssi_dbm", "INT"),
+        ("uptime_s", "BIGINT"),
+        ("storage_free_mb", "INT"),
+        ("enclosure_temp_c", "DOUBLE"),
+    ),
+    "alerts": (
+        ("alert_type", "STRING"),
+        ("severity", "INT"),
+        ("confidence", "DOUBLE"),
     ),
 }
 # The producer's time pattern, as Bronze parses event_time (ODP-98).
@@ -164,17 +182,8 @@ COLUMNS: dict[str, tuple[Column, ...]] = {
         *_KAFKA,
         WRITTEN_RUN,
     ),
-    "health": _cols(
-        *_EVENT,
-        ("battery_pct", "INT"),
-        ("solar_w", "DOUBLE"),
-        ("rssi_dbm", "INT"),
-        ("uptime_s", "BIGINT"),
-        ("storage_free_mb", "INT"),
-        ("enclosure_temp_c", "DOUBLE"),
-        *_KAFKA,
-        WRITTEN_RUN,
-    ),
+    "health": _cols(*_EVENT, *PAYLOAD_FIELDS["health"], *_KAFKA, WRITTEN_RUN),
+    "alerts": _cols(*_EVENT, *PAYLOAD_FIELDS["alerts"], *_KAFKA, WRITTEN_RUN),
     "readings_quarantine": _cols(
         ("event_hour", "TIMESTAMP"),
         ("reason", "STRING"),
@@ -205,6 +214,7 @@ COLUMNS: dict[str, tuple[Column, ...]] = {
     ),
 }
 COLUMNS["health_quarantine"] = COLUMNS["readings_quarantine"]
+COLUMNS["alerts_quarantine"] = COLUMNS["readings_quarantine"]
 CHANGED_HOURS_COLUMNS = _cols(
     ("run_label", "STRING"),
     ("dataset", "STRING"),
@@ -240,8 +250,8 @@ def stream_tables(stream: str) -> tuple[str, ...]:
             "readings_device_hour",
             "readings_zone_hour",
         )
-    if stream == "health":
-        return ("health_quarantine", "health")
+    if stream in PAYLOAD_FIELDS:
+        return (f"{stream}_quarantine", stream)
     raise TelemetrySilverError(f"unknown telemetry stream: {stream}")
 
 
@@ -478,10 +488,12 @@ def changed_hours(
 
 @dataclass(frozen=True, slots=True)
 class Snapshots:
-    """Snapshot ids of the inputs; ``None`` when the table does not exist."""
+    """Snapshot ids of the inputs; ``None`` when the table does not exist, and
+    for ``alerts`` also in a run recorded before ODP-203."""
 
     readings: int | None
     health: int | None
+    alerts: int | None
     devices: int | None
 
 
@@ -521,7 +533,7 @@ def decide(
     keeps the last run's snapshot, and the comparison catches up once it
     passes; with no last run it waits.
     """
-    if current.readings is None and current.health is None:
+    if all(getattr(current, stream) is None for stream in STREAMS):
         return Decision(SKIP, "no telemetry Bronze table")
     if devices_check_open:
         if last is None and current.devices is not None:
@@ -533,11 +545,7 @@ def decide(
         return Decision(
             RUN, "rebuild" if full_rebuild else "first run or backfill", devices
         )
-    if (
-        last.snapshots.readings == current.readings
-        and last.snapshots.health == current.health
-        and last.snapshots.devices == devices
-    ):
+    if last.snapshots == replace(current, devices=devices):
         return Decision(SKIP, "nothing new", devices)
     return Decision(RUN, "new Bronze snapshots or devices versions", devices)
 
@@ -550,6 +558,7 @@ class JobPlan:
     bucket: str
     readings_table: str
     health_table: str
+    alerts_table: str
     devices_table: str
     silver_namespace: str
     audit_namespace: str
@@ -563,19 +572,25 @@ class JobPlan:
 
     def __post_init__(self) -> None:
         require_run_label(self.run_label)
-        require_table(self.readings_table)
-        require_table(self.health_table)
+        for stream in STREAMS:
+            require_table(self.table(stream))
         require_table(self.devices_table)
         require_namespace(self.silver_namespace)
         require_namespace(self.audit_namespace)
         for name in self.streams:
             if name not in STREAMS:
                 raise TelemetrySilverError(f"unknown telemetry stream: {name}")
-        for key in ("readings", "health", "devices"):
+        for key in (*STREAMS, "devices"):
             for side in (self.start, self.end):
                 value = side.get(key)
                 if value is not None and not isinstance(value, int):
                     raise TelemetrySilverError("snapshot ids must be integers")
+
+    def table(self, stream: str) -> str:
+        """The Bronze table of one stream."""
+        if stream not in STREAMS:
+            raise TelemetrySilverError(f"unknown telemetry stream: {stream}")
+        return getattr(self, f"{stream}_table")
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True)

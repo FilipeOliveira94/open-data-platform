@@ -116,7 +116,7 @@ def test_nothing_new_in_silver_is_not_a_failure(tmp_path: Path) -> None:
 
 def _decision(*, open_check: bool) -> str:
     """What telemetry Silver says when it exits 99."""
-    now = Snapshots(1, 1, 1)
+    now = Snapshots(readings=1, health=1, alerts=1, devices=1)
     last = None if open_check else LastRun("run", now, None)
     found = decide(last, now, devices_check_open=open_check)
     return f"{found.action}: {found.reason}"

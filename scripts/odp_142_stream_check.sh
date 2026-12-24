@@ -309,15 +309,15 @@ gone() {
   quiet
   local before table tables=()
   before="$(fingerprint)"
-  for table in readings readings_quarantine health health_quarantine; do tables+=("${S}.bioguardia_telemetry__${table}"); done
+  for table in readings readings_quarantine health health_quarantine alerts alerts_quarantine; do tables+=("${S}.bioguardia_telemetry__${table}"); done
   for table in readings health alerts gateway; do tables+=("iceberg.bronze.bioguardia_telemetry__${table}"); done
   for table in "${tables[@]}"; do q "ALTER TABLE ${table} RENAME TO ${table}_away" > /dev/null; done
   check "no telemetry table is left" \
     test "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_name LIKE 'bioguardia_telemetry__%' AND table_name NOT LIKE '%_away' AND table_name NOT LIKE '%_hour'")" = 0
   check "a build without them" dbt_r2 "${TAG}-gone" build
   for table in "${tables[@]}"; do q "ALTER TABLE ${table}_away RENAME TO ${table}" > /dev/null; done
-  check "the eight tables are back" \
-    test "$(q "SELECT count_if(table_name LIKE '%_away') = 0 AND count(*) = 8 FROM iceberg.information_schema.tables WHERE table_name LIKE 'bioguardia_telemetry__%' AND table_name NOT LIKE '%_hour'")" = true
+  check "the ten tables are back" \
+    test "$(q "SELECT count_if(table_name LIKE '%_away') = 0 AND count(*) = 10 FROM iceberg.information_schema.tables WHERE table_name LIKE 'bioguardia_telemetry__%' AND table_name NOT LIKE '%_hour'")" = true
   check "the three tables did not change" test -n "${before}" -a "${before}" = "$(fingerprint)"
 }
 refresh() {

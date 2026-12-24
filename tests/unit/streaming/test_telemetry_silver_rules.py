@@ -319,47 +319,62 @@ def test_changed_hours_equal_a_brute_force_reading() -> None:
 # -- run decision ---------------------------------------------------------------------
 
 
-def _last(readings=1, health=2, devices=3) -> LastRun:
-    return LastRun("r1", Snapshots(readings, health, devices), None)
+def _now(readings=1, health=2, alerts=4, devices=3) -> Snapshots:
+    return Snapshots(readings, health, alerts, devices)
+
+
+def _last(**snapshots) -> LastRun:
+    return LastRun("r1", _now(**snapshots), None)
 
 
 def test_nothing_new_skips() -> None:
-    d = r.decide(_last(), Snapshots(1, 2, 3), devices_check_open=False)
+    d = r.decide(_last(), _now(), devices_check_open=False)
     assert d.action == r.SKIP
 
 
 def test_new_bronze_or_devices_runs() -> None:
-    assert (
-        r.decide(_last(), Snapshots(5, 2, 3), devices_check_open=False).action == r.RUN
-    )
-    d = r.decide(_last(), Snapshots(1, 2, 9), devices_check_open=False)
+    assert r.decide(_last(), _now(readings=5), devices_check_open=False).action == r.RUN
+    d = r.decide(_last(), _now(devices=9), devices_check_open=False)
     assert (d.action, d.devices) == (r.RUN, 9)
 
 
+@pytest.mark.parametrize("stream", r.STREAMS)
+def test_new_rows_of_any_stream_run(stream) -> None:
+    d = r.decide(_last(), _now(**{stream: 9}), devices_check_open=False)
+    assert d.action == r.RUN
+
+
+def test_a_last_run_without_alerts_runs_until_they_are_read() -> None:
+    # A run recorded before ODP-203 has no alerts snapshot.
+    before = _last(alerts=None)
+    assert r.decide(before, _now(), devices_check_open=False).action == r.RUN
+    # No alerts table in Bronze: nothing to catch up on.
+    d = r.decide(before, _now(alerts=None), devices_check_open=False)
+    assert d.action == r.SKIP
+
+
 def test_an_open_devices_check_keeps_the_last_snapshot() -> None:
-    d = r.decide(_last(), Snapshots(5, 2, 9), devices_check_open=True)
+    d = r.decide(_last(), _now(readings=5, devices=9), devices_check_open=True)
     assert (d.action, d.devices) == (r.RUN, 3)
-    d = r.decide(_last(), Snapshots(1, 2, 9), devices_check_open=True)
+    d = r.decide(_last(), _now(devices=9), devices_check_open=True)
     assert d.action == r.SKIP
 
 
 def test_an_open_devices_check_with_no_run_waits() -> None:
-    assert r.decide(None, Snapshots(1, 2, 3), devices_check_open=True).action == r.WAIT
+    assert r.decide(None, _now(), devices_check_open=True).action == r.WAIT
     # No devices table yet: nothing to wait for.
-    d = r.decide(None, Snapshots(1, 2, None), devices_check_open=True)
+    d = r.decide(None, _now(devices=None), devices_check_open=True)
     assert (d.action, d.devices) == (r.RUN, None)
 
 
 def test_no_bronze_skips_and_rebuild_always_runs() -> None:
     assert (
-        r.decide(None, Snapshots(None, None, 3), devices_check_open=False).action
+        r.decide(None, _now(None, None, None), devices_check_open=False).action
         == r.SKIP
     )
-    d = r.decide(
-        _last(), Snapshots(1, 2, 3), devices_check_open=False, full_rebuild=True
-    )
+    d = r.decide(_last(), _now(), devices_check_open=False, full_rebuild=True)
     assert d.action == r.RUN
-    d = r.decide(_last(), Snapshots(1, 2, 3), devices_check_open=False, backfill=True)
+    d = r.decide(_last(), _now(), devices_check_open=False, backfill=True)
     assert d.action == r.RUN
 
 
@@ -372,11 +387,12 @@ def _plan(**extra) -> r.JobPlan:
         "bucket": "odp-warehouse",
         "readings_table": "bronze.bioguardia_telemetry__readings",
         "health_table": "bronze.bioguardia_telemetry__health",
+        "alerts_table": "bronze.bioguardia_telemetry__alerts",
         "devices_table": r.DEVICES_TABLE,
         "silver_namespace": "silver",
         "audit_namespace": "silver_audit",
-        "start": {"readings": None, "health": None, "devices": None},
-        "end": {"readings": 1, "health": 2, "devices": 3},
+        "start": dict.fromkeys((*r.STREAMS, "devices")),
+        "end": {"readings": 1, "health": 2, "alerts": 4, "devices": 3},
     }
     return r.JobPlan(
         **{**fields, **extra},
@@ -399,12 +415,32 @@ def test_plan_round_trips() -> None:
         {"run_label": "r1; DROP"},
         {"readings_table": "bronze.x;y"},
         {"silver_namespace": "gold"},
-        {"streams": ["alerts"]},
+        {"alerts_table": "bronze.x;y"},
+        {"streams": ["gateway"]},
+        {"end": {"alerts": "4 OR 1"}},
     ],
 )
 def test_plan_refuses_unexpected_names(bad) -> None:
     with pytest.raises(r.TelemetrySilverError):
         _plan(**bad)
+
+
+def test_each_stream_reads_its_own_bronze_table() -> None:
+    plan = _plan()
+    assert {s: plan.table(s) for s in r.STREAMS} == {
+        s: r.bronze_table(s) for s in r.STREAMS
+    }
+    with pytest.raises(r.TelemetrySilverError):
+        plan.table("gateway")
+
+
+def test_alerts_have_their_fields_and_no_zone_or_calibration() -> None:
+    assert r.stream_tables("alerts") == ("alerts_quarantine", "alerts")
+    names = [c.name for c in r.COLUMNS["alerts"]]
+    assert {"event_id", "alert_type", "severity", "confidence", "_copies"} <= set(names)
+    assert not {"zone_id", "calibration_gain", "battery_pct"} & set(names)
+    # Every device type can raise tamper and low_battery.
+    assert set(r.DEVICE_TYPES["alerts"]) == set(r.DEVICE_TYPES["health"])
 
 
 def test_backfill_bounds_are_whole_hours() -> None:

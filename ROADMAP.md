@@ -29,10 +29,13 @@ Value: the 1M-events-an-hour telemetry stream reaches Silver, SCD Type 2 calibra
 | [ODP-96](https://github.com/FilipeOliveira94/open-data-platform/issues/96) | SCD Type 2 dimensions from daily snapshots | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
 | [ODP-98](https://github.com/FilipeOliveira94/open-data-platform/issues/98) | Telemetry stream to Bronze | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Lg/- | Planned |
 | [ODP-99](https://github.com/FilipeOliveira94/open-data-platform/issues/99) | Telemetry Silver and hourly aggregates | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Lg/- | Planned |
-| [ODP-102](https://github.com/FilipeOliveira94/open-data-platform/issues/102) | Gold: wildfire and watershed | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Lg/- | Planned |
+| [ODP-102](https://github.com/FilipeOliveira94/open-data-platform/issues/102) | Gold: wildfire | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
 | [ODP-142](https://github.com/FilipeOliveira94/open-data-platform/issues/142) | Reconciliation: stream completeness (R2) | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
 | [ODP-173](https://github.com/FilipeOliveira94/open-data-platform/issues/173) | SCD Type 2 rules and as-of join | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
 | [ODP-174](https://github.com/FilipeOliveira94/open-data-platform/issues/174) | SCD Type 2 Spark writer | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
+| [ODP-203](https://github.com/FilipeOliveira94/open-data-platform/issues/203) | Telemetry alerts in Silver | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
+| [ODP-204](https://github.com/FilipeOliveira94/open-data-platform/issues/204) | Gold: watershed | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
+| [ODP-205](https://github.com/FilipeOliveira94/open-data-platform/issues/205) | Gold: hourly watershed refresh | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Med/- | Sm/- | Planned |
 
 ## Later
 
