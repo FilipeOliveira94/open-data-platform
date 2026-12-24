@@ -9,6 +9,7 @@ Current state only; no history (that is in PRs, [`CHANGELOG.md`](CHANGELOG.md) a
 - **Live:** the platform report site on GitHub Pages, https://filipeoliveira94.github.io/open-data-platform/, deployed from `main` by `pages.yml`; it reports v0.1.0 and the 2026-12-04 full rebuild (ODP-126). The platform itself runs only on the local Docker Compose stack ([ADR-0029](docs/decisions/0029-open-source-only-platform.md)).
 - **Parked:** the CDC work after ODP-46 is unscheduled. Stop it with `make cdc-drop`; resume with `make cdc-up` and `make cdc-stream-rebuild` ([cdc-streaming](docs/epics/cdc-streaming.md)).
 - **Local stack:** the main checkout's Compose stack (`open-data-platform` project) holds the full lakehouse rebuilt on 2026-12-04 at `074191b`, with Airflow up. A later thread that needs live data can use it from the main checkout (AGENTS.md §3, Shared resources).
+- **BioGuardia history:** loaded and sealed on 2026-12-24, export dates 2026-11-01 to 2026-12-20 with telemetry, seed 7, scale 0.1, in its own Compose project `odp-bioguardia-history` with its data in `~/odp-data/bioguardia-history` ([ODP-187](https://github.com/FilipeOliveira94/open-data-platform/issues/187), [how to use it](docs/architecture/bioguardia-history.md)). `governed-metrics-mcp` v0.1 is evaluated on it, so nothing may write to it. `make bioguardia-history STEP=up` starts it, and it cannot run beside another checkout's stack.
 
 ## Health
 

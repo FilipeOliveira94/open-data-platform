@@ -41,11 +41,11 @@ Trino answers on `https://localhost:8443` and MinIO on `http://localhost:9000`, 
 
 ## Range and gaps
 
-Export dates from 2026-11-01, `bioguardia_ops` and `bioguardia_finance`, planted defects on, schema version 2 from 2026-12-15. The range ends on the last Sunday whose drops are released when the load starts, at the earliest 2026-12-20 (Filipe, 2026-12-22). A Sunday's drops are complete on the Monday at 06:00 BRT. `load` writes the end date to `state.json` before it generates anything, and a resumed load keeps it; `STEP=status` prints it.
+The loaded history has export dates from 2026-11-01 to 2026-12-20, `bioguardia_ops` and `bioguardia_finance`, planted defects on, schema version 2 from 2026-12-15. Its telemetry runs from 2026-10-31 to 2026-12-21 (UTC days).
 
-No end date is chosen in advance: the history loads as soon as every blocker has merged, and a planted rejection in the latest week is accepted as a gap like any other (Filipe, 2026-12-23).
+The range ends on the last Sunday whose drops are released when the load starts, at the earliest 2026-12-20 (Filipe, 2026-12-22). A Sunday's drops are complete on the Monday at 06:00 BRT. `load` writes the end date to `state.json` before it generates anything, and a resumed load keeps it; `STEP=status` prints it. A planted rejection in the latest week is accepted as a gap like any other (Filipe, 2026-12-23).
 
-A planted file defect makes the landing reject the whole drop. The date stays a gap, and nothing fills it. These are all the rejections up to 2027-01-31; the ones after the end date do not apply. The loader refuses an end after 2027-01-31 until the list is extended.
+A planted file defect makes the landing reject the whole drop. The date stays a gap, and nothing fills it. The first five below are the gaps of this history. The rest, up to 2027-01-31, would apply to a new load with a later end; the loader refuses an end after 2027-01-31 until the list is extended.
 
 | Source | Export date | Planted defect |
 | --- | --- | --- |
@@ -60,20 +60,16 @@ A planted file defect makes the landing reject the whole drop. The date stays a 
 | `bioguardia_ops` | 2027-01-15 (Friday) | `reserves` missing |
 | `bioguardia_ops` | 2027-01-19 (Tuesday) | `fire_hotspots` missing |
 
-What each end date gives a comparison of the latest week with the one before:
+Where the last days end, because the ops drop of 2026-12-20 was rejected:
 
-| End (Sunday) | Load can start from (Monday, 06:00 BRT) | Gaps in the latest week | Gaps in the week before |
-| --- | --- | --- | --- |
-| 2026-12-20 | 2026-12-21 | ops 12-20 | none |
-| 2026-12-27 | 2026-12-28 | ops 12-22 | ops 12-20 |
-| 2027-01-03 | 2027-01-04 | none | ops 12-22 |
-| 2027-01-10 | 2027-01-11 | ops 01-09 | none |
-| 2027-01-17 | 2027-01-18 | finance 01-11, ops 01-15 | ops 01-09 |
-| 2027-01-24 | 2027-01-25 | ops 01-19 | finance 01-11, ops 01-15 |
-| 2027-01-31 | 2027-02-01 | none | ops 01-19 |
+| Table | Last day |
+| --- | --- |
+| `mart_bioguardia_export_days` | ops 2026-12-19, finance 2026-12-20. It ends at each source's last landed date, so it does not list the ops gap of 12-20 |
+| `mart_bioguardia_zone_fire_risk` | 2026-12-19. It holds the days up to the last landed ops drop |
+| `mart_bioguardia_river_gauge_hours`, `mart_bioguardia_soil_drought` | 2026-12-21, from telemetry alone; the days after 12-19 are marked `provisional`, and 12-21 is not whole in local time |
+| R2 (`mart_bioguardia_stream_completeness`) | 2026-12-20 as `no_counters`, like the other three rejected ops days |
 
-- No end date up to 2027-01-31 gives two gap-free weeks at the end of the range.
-- `mart_bioguardia_export_days` ends at each source's last landed date. With the end on 2026-12-20 it does not show that ops gap; with any later end in the table it shows every gap.
+- A comparison of the latest week with the one before has one gap, ops 12-20, in the latest week.
 - Ops 2026-12-15 has a version 2. Both versions land, and version 2 supersedes version 1.
 
 A unit test derives this list from the generator (`tests/unit/infrastructure/test_bioguardia_history.py`).
@@ -125,6 +121,47 @@ scripts/telemetry_backfill.sh 2026-10-31 <Monday after the end> bioguardia-histo
 | Telemetry compare (ODP-199) | Events, copies or wrong clocks differ from the simulator's, per device and day |
 
 Run it from the commit that loaded the history: a later checkout may hold newer models.
+
+### The load of 2026-12-24
+
+Loaded once from commit `e4e52ad`, 16:22 to 22:36 UTC, without a failure or a restart, and sealed after `verify` passed all 18 checks. Native Linux, 16 cores, 30 GB of memory, NVMe disk, beside other projects' containers and jobs (mean load average 15, one-minute peak 86).
+
+| Published build | Value |
+| --- | --- |
+| Run label | `bioguardia-history-20261220` |
+| dbt invocation id | `cb99712c-2724-4335-a994-504d18ff2e82` |
+| Published at | 2026-12-24T22:30:07Z |
+| Tables | 33 in the `bioguardia_*` schemas, none changed since, all read as `governed-metrics-mcp` |
+
+| Check | Result |
+| --- | --- |
+| Drops | 101 manifests, all seed 7 and scale 0.1; 96 landed, 5 rejected as planned |
+| Activity | 38 reserves, 5 states |
+| R1 | 1,935 control rows and 1,038 lineage rows, 0 unexplained |
+| R2, 1 November to 20 December | 46 days compared, 4 without counters (the rejected ops days), 0 unexplained losses. Every finding has a planted cause |
+| R3 | Every planted defect found, every finding explained |
+| Telemetry against the simulator | 127,492,366 events and 126,749 extra copies in 267,193 groups, 0 differing |
+| Telemetry against `device_daily_counters` in the simulator's day plan | 167,575 device-days, 0 differing |
+| dbt | Final build 318 of 318, reconciliation 37 of 37, unit 69 of 69 |
+| Refusals, tried after the seal | Another seed, another scale, and a second load of the sealed history |
+
+| Step | Time, all chunks | One chunk |
+| --- | --- | --- |
+| Generate the drops | 4 min | - |
+| Land | 15 min | 2 to 4 min |
+| Bronze and its checks | 53 min | 6 to 9 min |
+| Silver, Type 2 and their checks | 91 min | 11 to 16 min |
+| Quarantine staging | 2 min | 13 to 26 s |
+| `dbt-build` | 9 min | 67 to 93 s; the last one, with all the telemetry, 81 s |
+| Telemetry, 52 days | 191 min | 22 to 28 min for each 7-day piece: publish 11 to 14, drain 2 to 3, Silver 6 to 9, checks the rest. The last piece had 3 days, 13 min |
+| `verify` | 7 min | - |
+
+- **Disk:** 22.6 GB in the volumes: MinIO 16.5 GB, Kafka 5.8 GB, the rest 0.3 GB. `/home` went from 137 GB free to 112, with a low of 107.
+- **Memory of the last build:** it built 51 local days of the two watershed marts and 49 of the fire risk mart at once; the earlier live checks had built 7 or 8.
+  - Its queries needed little. Trino's own peak per query was 67 MB for river gauge hours, 21 MB for soil drought, 38 MB for zone fire risk and 42 MB for fire detection. The largest R2 query took 225 MB (127 million rows read, 22 s).
+  - The Trino container took much more: 18.8 GB at its peak in the samples, one every 30 s, with 4.2 GB left on the machine. That is Java heap: Trino may use 80% of the machine's memory and held 9.7 GB before this build started. So 18.8 GB is not what the build needs, but on this shared machine it is a limit to watch in longer histories: nothing here caps the container.
+  - Above 100 local days, Trino's limit of open partitions may fail the build first ([ODP-214](https://github.com/FilipeOliveira94/open-data-platform/issues/214)).
+- **First run against real services:** before this load, the loader, the telemetry step, the container writes to the volumes on `/home` and the queries of `verify` had run only against fakes in the unit tests. The steps they call had their own live checks. A failure and a resume of the loader itself were not exercised live: this load needed neither, so only the unit tests cover them.
 
 ### Pipeline design checklist
 

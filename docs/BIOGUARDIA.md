@@ -50,7 +50,7 @@ ODP-102 was split at planning (Filipe, 2026-12-23) into ODP-203, ODP-204, ODP-20
 ## Data available
 
 - The export starts on 2026-11-26, so early comparisons are by day or week, not by month. The generator is deterministic per date, so a longer history needs only an earlier start date and the load time.
-- One durable history will cover export dates from 2026-11-01 to the last Sunday released when the load starts (not loaded yet; its blockers merge first) at seed 7 and scale 0.1, landing to Gold, in its own Compose project `odp-bioguardia-history` with its data on `/home` ([BioGuardia Gold history](architecture/bioguardia-history.md), ODP-187). `governed-metrics-mcp` v0.1 is evaluated on it. Start it with `make bioguardia-history STEP=up`. No live check, refresh or rebuild may write to it.
+- One durable history, loaded on 2026-12-24, covers export dates from 2026-11-01 to 2026-12-20 and telemetry from 2026-10-31 to 2026-12-21 at seed 7 and scale 0.1, landing to Gold, in its own Compose project `odp-bioguardia-history` with its data on `/home` ([BioGuardia Gold history](architecture/bioguardia-history.md), ODP-187). `governed-metrics-mcp` v0.1 is evaluated on it. Start it with `make bioguardia-history STEP=up`. No live check, refresh or rebuild may write to it.
 - Do not mix scales in one set of volumes: the generator maps zones to reserves differently at each scale, so older activity moves to other reserves.
 - A drop that fails its manifest checks lands nothing, so some dates have gaps. Gold shows the gap; it never fills it.
 
