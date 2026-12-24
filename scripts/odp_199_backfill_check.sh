@@ -59,19 +59,22 @@ r2_build() { # only R2's models: the others of the schema need the finance drops
 r2_days() {
   q "SELECT cast(utc_date AS varchar) || ' ' || day_status || ' missing=' || coalesce(cast(sum(missing_events) AS varchar), '-') || ' dropped=' || coalesce(cast(sum(device_dropped) AS varchar), '-') || ' unexplained=' || coalesce(cast(sum(unexplained) AS varchar), '-') FROM ${R2} GROUP BY utc_date, day_status ORDER BY 1" \
     | while IFS= read -r line; do log "    ${line}"; done
-  check "30 and 31 October are compared, without unexplained loss" \
-    test "$(q "SELECT count(DISTINCT utc_date) = 2 AND count_if(day_status <> 'compared') = 0 AND sum(unexplained) = 0 FROM ${R2} WHERE utc_date IN (DATE '2026-10-30', DATE '2026-10-31')")" = true
+  check "30 and 31 October are compared: 934 events missing and dropped, none unexplained" \
+    test "$(q "SELECT count(DISTINCT utc_date) = 2 AND count_if(day_status <> 'compared') = 0 AND sum(missing_events) = 934 AND sum(device_dropped) = 934 AND sum(unexplained) = 0 FROM ${R2} WHERE utc_date IN (DATE '2026-10-30', DATE '2026-10-31')")" = true
 }
 show() { grep -E "telemetry-backfill:|telemetry backfill" "${OUT}/$1.out" | while IFS= read -r line; do log "    ${line}"; done; }
 q() { trino "$1" </dev/null | tr -d '"'; }
-messages() { # records per telemetry topic, from the broker
+# lines <n> <text>: a query that failed leaves a line out, so count them.
+lines() { [[ "$(grep -c . <<<"$2")" == "$1" ]]; }
+gateway() { messages | awk -F: '$1 == "bioguardia.telemetry.gateway.v1" {print $3}'; }
+messages() { # records per telemetry topic, from the broker: 13 partitions
   local topic
   for topic in readings health alerts gateway; do
     "${ALL[@]}" exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 \
       --topic "bioguardia.telemetry.${topic}.v1" --time -1 </dev/null
   done
 }
-tables() { # rows and checksums of Silver, Bronze and the R2 counts
+tables() { # rows and checksums: 6 Silver tables, 3 Bronze ones, R2
   uv run python scripts/odp_99_telemetry_reference.py --fingerprint
   local topic
   for topic in readings health alerts; do
@@ -107,8 +110,8 @@ for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "O
       "${s}" --run-label "drops-${TAG}" || return
   done
 }
-killed() { # killed <name> <compose service> <pattern in the output> [seconds more]
-  local name="$1" service="$2" pattern="$3" more="${4:-0}" job id
+killed() { # killed <name> <compose service> <stage> <pattern in the output> [seconds more]
+  local name="$1" service="$2" stage="$3" pattern="$4" more="${5:-0}" job id
   timed "${name}" backfill &
   job=$!
   until grep -qE "${pattern}" "${OUT}/${name}.out" 2>/dev/null; do
@@ -120,16 +123,18 @@ killed() { # killed <name> <compose service> <pattern in the output> [seconds mo
     --filter "label=com.docker.compose.project=${PROJECT}" | head -1)"
   docker kill "${id}" >/dev/null
   if wait "${job}"; then check "${name}: the run failed" false; else check "${name}: the run failed" true; fi
+  check "${name}: the kill ended ${stage}" \
+    grep -qE "telemetry-backfill: FAIL [0-9-]+ ${stage}: exit 137" "${OUT}/${name}.out"
   show "${name}"
 }
 load() {
   local before
   # The second day of the first piece is being sent when the producer dies.
-  killed load-kill-producer bioguardia-telemetry "telemetry backfill ${FROM}: sent" 25
+  killed load-kill-producer bioguardia-telemetry publish "telemetry backfill ${FROM}: sent" 25
   before="$(messages)"
   check "the killed producer left a part of the day" \
     test "$(awk -F: '{n += $3} END {print n}' <<<"${before}")" -gt 2500000
-  killed load-kill-silver spark "readings: [0-9]+ hours written"
+  killed load-kill-silver spark silver "readings: [0-9]+ hours written"
   check "the backfill resumes to the end" timed load-resume backfill
   show load-resume
   messages | while IFS= read -r line; do log "    ${line}"; done
@@ -151,20 +156,23 @@ compare() {
   tail -12 "${OUT}/compare-reference.out" | while IFS= read -r line; do log "    ${line}"; done
 }
 again() {
-  local sent held
+  local sent held line
   sent="$(messages)"
   held="$(tables)"
+  while IFS= read -r line; do log "    ${line}"; done <<<"${held}"
   check "the same range again" timed again backfill
   show again
   check "the R2 build again" r2_build again-r2
-  check "no message was sent" test -n "${sent}" -a "${sent}" = "$(messages)"
-  check "every table is as before" test -n "${held}" -a "${held}" = "$(tables)"
+  check "13 partitions and 10 tables were read" eval 'lines 13 "${sent}" && lines 10 "${held}"'
+  check "no message was sent" test "${sent}" = "$(messages)"
+  check "every table is as before" test "${held}" = "$(tables)"
 }
 r2() {
   check "R2 build" r2_build r2-build
   r2_days
   check "R2 reconciliation tests" r2_dbt r2-tests \
     "test --select path:tests/reconciliation/bioguardia_reconciliation/fct_bioguardia_stream_findings.sql path:tests/reconciliation/bioguardia_reconciliation/mart_bioguardia_stream_completeness.sql path:tests/reconciliation/bioguardia_reconciliation/mart_bioguardia_stream_landed.sql"
+  check "the 3 tests ran" grep -q "PASS=3 .*TOTAL=3" "${OUT}/r2-tests.out"
   planted 2026-10-30 "skipped events, chattering"
   planted 2026-10-31 "skipped events"
 }
@@ -190,14 +198,17 @@ week() {
   while IFS= read -r line; do log "    ${line}"; done <"${OUT}/week-model.out"
 }
 live() {
-  local before
-  before="$(messages | tail -1)"
+  local before after
+  before="$(gateway)"
   check "the live producer starts" timed live-start "${ALL[@]}" up -d --wait bioguardia-telemetry
   "${ALL[@]}" logs --no-log-prefix bioguardia-telemetry | tail -5 | while IFS= read -r line; do log "    ${line}"; done
-  check "it recorded the stop on the gateway topic" test "$(messages | tail -1)" != "${before}"
+  after="$(gateway)"
+  log "    gateway records: ${before:-unread} before, ${after:-unread} after"
+  check "it recorded the stop on the gateway topic" test "${after:-0}" -gt "${before:-999999999}"
   "${ALL[@]}" stop bioguardia-telemetry
   check "Bronze takes the live events" timed live-drain "${ALL[@]}" run --rm -T telemetry-bronze drain
   messages >"${OUT}/live-end.txt"
+  check "13 partitions were read" lines 13 "$(<"${OUT}/live-end.txt")"
   check "Bronze is complete across the switch" timed live-check "${ALL[@]}" run --rm -T \
     -v "${PWD}/${OUT}/live-end.txt:/opt/odp/backfill/end.txt:ro" telemetry-bronze check \
     --broker-end /opt/odp/backfill/end.txt --from-start
