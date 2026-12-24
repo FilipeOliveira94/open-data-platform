@@ -18,11 +18,13 @@ to it, mean incremental. So `whole` needs every round at or below 48 s (60 s
 less 20%) and a cost that grows with the days; a round where it does not grow
 measured noise, not the data.
 
-It first waits up to 20 minutes for a quiet machine, and prints the load before
-and after each round. With a busy round, the result is "not reliable" and the
-mode incremental, whatever the seconds say. Load does not only make a
-projection higher: a half range slowed more than the full one makes the cost
-per day, and so the year, too low.
+It first waits up to 20 minutes for a quiet machine. The builds raise the load
+average themselves, so a round is busy when the load is high before it, or
+still high two minutes after it, when its own share is gone. The load right
+after the round is only printed. With a busy round, the result is "not
+reliable" and the mode incremental, whatever the seconds say. Load does not
+only make a projection higher: a half range slowed more than the full one makes
+the cost per day, and so the year, too low.
 
 Seconds are Trino's own (system.runtime.queries), without the CLI's start-up.
 Every query creates one table in the schema odp203_build_mode, which is
@@ -50,6 +52,7 @@ YEAR_DAYS = 365
 LIMIT_SECONDS = 60.0
 CLOSE = 0.2
 QUIET_WAIT_SECONDS = 20 * 60
+SETTLE_SECONDS = 2 * 60
 
 _LOCAL_DAY = "cast({0} AT TIME ZONE '-03:00' AS date)"
 _NEXT_MIDNIGHT = (
@@ -229,15 +232,12 @@ def quiet_limit() -> float:
     return (os.cpu_count() or 1) / 2
 
 
-def wait_for_quiet() -> None:
-    until = clock.monotonic() + QUIET_WAIT_SECONDS
-    began = load()
-    while load() > quiet_limit() and clock.monotonic() < until:
-        clock.sleep(15)
-    print(
-        f"load {began:.1f} at the start, {load():.1f} at the first round;"
-        f" busy is above {quiet_limit():.0f}"
-    )
+def wait_for_quiet(seconds: float) -> float:
+    """The load once it is quiet, or after ``seconds``."""
+    until = clock.monotonic() + seconds
+    while (now := load()) > quiet_limit() and clock.monotonic() < until:
+        clock.sleep(5)
+    return now
 
 
 # -- Trino ---------------------------------------------------------------------
@@ -328,11 +328,11 @@ def main(argv: list[str] | None = None) -> int:
     rounds: list[Round] = []
     busy = False
     try:
-        wait_for_quiet()
+        print(f"load {load():.1f} at the start; busy is above {quiet_limit():.0f}")
+        before = wait_for_quiet(QUIET_WAIT_SECONDS)
         for n in range(args.rounds + 1):
             total = {}
             name = f"round {n}" if n else "warm-up"
-            before = load()
             for size, took in build(args.first, ranges).items():
                 empty = [m for m, one in took.items() if one.rows == 0]
                 if empty:
@@ -343,10 +343,16 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 print(f"{name}, {size} days: {total[size]:.2f} s ({detail} rows)")
             after = load()
-            print(f"{name}: load {before:.1f} before, {after:.1f} after")
+            # Once a round was busy the result is settled: no more waiting.
+            settled = after if busy else wait_for_quiet(SETTLE_SECONDS)
+            print(
+                f"{name}: load {before:.1f} before, {after:.1f} right after,"
+                f" {settled:.1f} settled"
+            )
             if n:  # the warm-up fills Trino's caches and is not counted
-                busy = busy or max(before, after) > quiet_limit()
+                busy = busy or max(before, settled) > quiet_limit()
                 rounds.append(Round(total[days], total[half]))
+            before = settled
     finally:
         drop()
 

@@ -68,16 +68,22 @@ def test_a_busy_machine_never_gives_whole(script):
     assert script.mode([20.0, 30.0], busy=True)[0] == "incremental"
 
 
-def test_the_wait_for_a_quiet_machine_ends(script, monkeypatch):
+@pytest.fixture
+def now(script, monkeypatch):
+    """A clock that only a sleep moves."""
     now = [0.0]
     monkeypatch.setattr(script.clock, "monotonic", lambda: now[0])
     monkeypatch.setattr(script.clock, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    return now
+
+
+def test_the_wait_for_a_quiet_machine_ends(script, monkeypatch, now):
     monkeypatch.setattr(script, "load", lambda: 1000.0)
-    script.wait_for_quiet()
-    assert now[0] == 20 * 60
+    assert script.wait_for_quiet(60) == 1000.0
+    assert now[0] == 60
     monkeypatch.setattr(script, "load", lambda: 0.0)
-    script.wait_for_quiet()
-    assert now[0] == 20 * 60
+    assert script.wait_for_quiet(60) == 0.0
+    assert now[0] == 60
 
 
 def test_every_mart_reads_whole_local_days(script):
@@ -141,14 +147,37 @@ def test_a_run_builds_both_ranges_and_leaves_nothing(script, env, monkeypatch, c
     assert "build mode: incremental" in out and "not reliable" not in out
 
 
-def test_a_busy_round_makes_the_result_not_reliable(script, env, monkeypatch, capsys):
-    monkeypatch.setattr(script, "trino", FakeTrino())
-    loads = iter([0.0] * 8)  # quiet through the wait, the warm-up and round 1
-    monkeypatch.setattr(script, "load", lambda: next(loads, 1000.0))
+@pytest.mark.parametrize(
+    ("other_job", "reliable", "last"),
+    [
+        (False, True, "load 0.0 before, 1000.0 right after, 0.0 settled"),
+        (True, False, "load 0.0 before, 1000.0 right after, 1000.0 settled"),
+    ],
+)
+def test_only_load_that_outlives_a_round_makes_it_busy(
+    script, env, monkeypatch, capsys, now, other_job, reliable, last
+):
+    """Each round leaves a high load that lasts a minute; another job starts in
+    the last round and stays."""
+    ended = [-1000.0]
+    builds = [0]
+    fake = FakeTrino()
+
+    def trino(sql):
+        builds[0] += sql.startswith("CREATE TABLE")
+        ended[0] = now[0]
+        return fake(sql)
+
+    def load():
+        ours = builds[0] and now[0] - ended[0] < 60
+        return 1000.0 if ours or (other_job and builds[0] == 3) else 0.0
+
+    monkeypatch.setattr(script, "trino", trino)
+    monkeypatch.setattr(script, "load", load)
     assert script.main(ARGS) == 0
     out = capsys.readouterr().out
-    assert "round 2: load 0.0 before, 1000.0 after" in out
-    assert "build mode: incremental (not reliable: the machine was busy)" in out
+    assert f"round 2: {last}" in out
+    assert ("not reliable" not in out) is reliable
 
 
 @pytest.mark.parametrize(
