@@ -36,7 +36,8 @@
 #              reconciliation tests fail. Then Silver loses everything up to
 #              the end of DAY, which stays compared. After the rollback all is
 #              clean again.
-#   compact    DAY's files are compacted: read again, same result.
+#   compact    DAY's Silver files are split and compacted, same content: the
+#              next build reads DAY again and gives the same result.
 #   gate       A Silver run killed after its first commit closes the gate, and
 #              R2 keeps its tables until a whole run passed its checks.
 #   gone       Without the telemetry tables (renamed, then renamed back) a
@@ -224,17 +225,30 @@ loss() {
   check "completeness and findings equal the ones before" \
     test -n "${before}" -a "$(tail -n 2 <<< "${before}")" = "$(fingerprint | tail -n 2)"
 }
+day_files() {  # day_files <readings|health>: Silver's data and delete files of DAY
+  q "SELECT count(*) FROM ${S}.\"bioguardia_telemetry__$1\$files\" WHERE CAST(partition.event_hour AT TIME ZONE 'UTC' AS date) = DATE '${DAY}'"
+}
 compact() {
   need_day
   quiet
-  local before table first
+  local before table first landed day split merged
+  day="event_hour >= TIMESTAMP '${DAY} 00:00:00 UTC' AND event_hour < TIMESTAMP '${DAY} 00:00:00 UTC' + INTERVAL '1' DAY"
   before="$(fingerprint | tail -n 2)"
+  landed="$(newest "${R}.${LANDED}")"
   for table in readings health; do
+    # A Silver run leaves one file per hour, which optimize skips. Setting a
+    # few rows to their own value adds files without changing the content.
+    q "UPDATE ${S}.bioguardia_telemetry__${table} SET _written_run = _written_run WHERE ${day} AND event_time < event_hour + INTERVAL '10' MINUTE" > /dev/null
+    split="$(day_files "${table}")"
     first="$(newest "${S}.bioguardia_telemetry__${table}")"
-    q "ALTER TABLE ${S}.bioguardia_telemetry__${table} EXECUTE optimize WHERE event_hour >= TIMESTAMP '${DAY} 00:00:00 UTC' AND event_hour < TIMESTAMP '${DAY} 00:00:00 UTC' + INTERVAL '1' DAY" > /dev/null
-    check "${table} was rewritten" test "$(newest "${S}.bioguardia_telemetry__${table}")" != "${first}"
+    q "ALTER TABLE ${S}.bioguardia_telemetry__${table} EXECUTE optimize WHERE ${day}" > /dev/null
+    merged="$(day_files "${table}")"
+    log "    ${table}: ${split:-no} files of ${DAY} before optimize, ${merged:-no} after"
+    check "${table} was rewritten" test -n "${first}" -a "$(newest "${S}.bioguardia_telemetry__${table}")" != "${first}"
+    check "${table} has fewer files" test "${merged:-0}" -gt 0 -a "${merged:-0}" -lt "${split:-0}"
   done
   check "the build after compacting ${DAY}" dbt_r2 "${TAG}-compact" build
+  check "the build read ${DAY} again" test -n "${landed}" -a "$(newest "${R}.${LANDED}")" != "${landed}"
   check "completeness and findings equal the ones before" \
     test -n "${before}" -a "${before}" = "$(fingerprint | tail -n 2)"
 }
