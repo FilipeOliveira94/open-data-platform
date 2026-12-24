@@ -814,7 +814,8 @@ unit_tests:
   description: >-
     One device per reason on a compared day. The smoke_heat median is 100
     (100, 100, 100, 100, 200, 201): 200 is not a burst, 201 is, although BURST
-    changed its type on 10-05 (the version of the day counts). An outage with
+    changed its type on 10-05 (the version of the day counts). NOTYPE1 and
+    NOTYPE2 have no version, so 900 against 10 is no burst. An outage with
     drops is device_dropped only. The unidentified row gives event_unidentified
     and no device finding. 10-03 is open: one finding, 2 devices, whatever its
     rows say.
@@ -834,6 +835,8 @@ unit_tests:
     - {utc_date: 2026-10-02, day_build_id: b2, device_id: TWICE, day_status: compared, readings_generated: 200, readings_landed: 200, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
     - {utc_date: 2026-10-02, day_build_id: b2, device_id: BURST, day_status: compared, readings_generated: 201, readings_landed: 201, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
     - {utc_date: 2026-10-02, day_build_id: b2, device_id: FLAT, day_status: compared, readings_generated: 100, readings_landed: 100, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: NOTYPE1, day_status: compared, readings_generated: 10, readings_landed: 10, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
+    - {utc_date: 2026-10-02, day_build_id: b2, device_id: NOTYPE2, day_status: compared, readings_generated: 900, readings_landed: 900, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: 0, counters_execution_id: v1}
     - {utc_date: 2026-10-02, day_build_id: b2, device_id: NOROW, day_status: compared, readings_generated: null, readings_landed: 4, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: null, counters_execution_id: null}
     - {utc_date: 2026-10-02, day_build_id: b2, device_id: unidentified, day_status: compared, readings_generated: null, readings_landed: 6, health_landed: 0, alerts_landed: 0, readings_copies: 0, health_copies: 0, alerts_copies: 0, device_dropped: 0, gateway_skipped: 0, unexplained: 0, explained_above_missing: 0, above_generated: false, clock_skew_events: 0, outage_seconds: null, counters_execution_id: null}
     - {utc_date: 2026-10-03, day_build_id: b3, device_id: LOST, day_status: open, readings_generated: 100, readings_landed: 1, readings_copies: 9, health_copies: 0, alerts_copies: 0, clock_skew_events: 3, outage_seconds: 60, counters_execution_id: v1}

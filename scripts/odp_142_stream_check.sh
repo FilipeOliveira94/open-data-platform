@@ -10,7 +10,14 @@
 #              column has a value, the dbt unit and reconciliation tests pass,
 #              and a forced second build writes nothing to the R2 tables.
 #
-# On a stack with telemetry (Bronze and Silver caught up, the drops landed):
+# On a stack with telemetry (Kafka and the producer running, the
+# telemetry-bronze service stopped):
+#   drain      Reads what Kafka holds into Bronze, once.
+#   land       DAY=YYYY-MM-DD: the ops and finance drops of DAY, landed and
+#              promoted to Silver with the devices Type 2 table.
+#   catchup    One telemetry Silver run and its checks (after drain and land).
+#   gold       The whole dbt-build, through its gate: the real entry point.
+# and, with those done:
 #   unit       The dbt unit tests of the R2 models.
 #   build      One incremental build of the reconciliation models.
 #   report     Day statuses, findings per reason, and the time of each model.
@@ -36,7 +43,8 @@
 #   reconcile  The dbt reconciliation tests of the schema.
 #
 # Every step but `gate` needs the telemetry-bronze service and the Silver DAG
-# stopped; `gate` needs Bronze to hold events that Silver has not read.
+# stopped; `gate` needs Bronze to hold events that Silver has not read (run
+# `drain` first), and moves Silver on (run `build` before `idle`).
 # `kill`, `loss`, `compact`, `gate` and `gone` write to this checkout's own
 # volumes; run them only there.
 # Output is names, dates, counts and durations, never a key or a row value.
@@ -229,6 +237,27 @@ compact() {
     test -n "${before}" -a "${before}" = "$(fingerprint | tail -n 2)"
 }
 silver() { "${RUN[@]}" python -m open_data_platform.streaming.telemetry_silver "$@"; }
+drain() {  # --no-deps: Compose must not touch the running Kafka
+  quiet
+  check "Bronze read what Kafka holds" timed "${TAG}-drain" "${COMPOSE[@]}" \
+    --profile streaming --profile lakehouse --profile telemetry \
+    run --rm -T --no-deps telemetry-bronze drain
+}
+land() {
+  need_day
+  local s
+  buckets
+  check "drops of ${DAY}" timed "${TAG}-generate" uv run python -m open_data_platform.simulators.bioguardia \
+    export generate --start "${DAY}" --end "${DAY}" --source all --workers 4
+  for s in bioguardia_ops bioguardia_finance; do land_one "${TAG}" "${s}" "${DAY}"; done
+  medallion ensure-catalog bronze bronze-checks silver silver-scd2 silver-checks stage-quarantine
+}
+catchup() {
+  check "telemetry Silver run" timed "${TAG}-silver" silver run --run-label "odp142-${TAG}"
+  check "telemetry Silver checks" timed "${TAG}-silver-check" silver check
+  check "the gate is open" test "$(gate_state)" = True
+}
+gold() { medallion dbt-build; report; }
 gate_state() {  # what dbt-build would ask: True or False
   "${RUN[@]}" python -c 'import os; from open_data_platform.lakehouse.medallion_build import telemetry_checked; print("checked", telemetry_checked(os.environ))' \
     2> /dev/null | sed -n 's/^checked //p'
@@ -285,10 +314,7 @@ medallion() {  # medallion <step...>; stops at the first step that fails
     log "FAIL ${s}"; FAILURES=$((FAILURES + 1)); return 1
   done
 }
-drops() {
-  export ODP_BIOGUARDIA_SEED=7 ODP_BIOGUARDIA_SCALE=0.1
-  export ODP_BIOGUARDIA_SCHEMA_V2_FROM=2026-10-04 ODP_BIOGUARDIA_HISTORY_START=2026-09-24
-  local d s
+buckets() {
   uv run python -c '
 import os
 from open_data_platform.object_storage import client_from_env, ensure_bucket
@@ -296,14 +322,21 @@ client = client_from_env(os.environ)
 for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "ODP_WAREHOUSE_BUCKET"):
     ensure_bucket(client, os.environ[name])
 '
+}
+land_one() {  # land_one <label> <source> <date>
+  check "land $2 $3" timed "$1-land-$3-$2" "${LAND[@]}" \
+    python -m open_data_platform.ingestion.bioguardia.landing land --source "$2" \
+    --export-date "$3" --export-version 1 --lookback-days 0 --no-coverage
+}
+drops() {
+  export ODP_BIOGUARDIA_SEED=7 ODP_BIOGUARDIA_SCALE=0.1
+  export ODP_BIOGUARDIA_SCHEMA_V2_FROM=2026-10-04 ODP_BIOGUARDIA_HISTORY_START=2026-09-24
+  local d s
+  buckets
   check "drops" timed batch-generate uv run python -m open_data_platform.simulators.bioguardia \
     export generate --start 2026-10-01 --end 2026-10-02 --source all --workers 4
   for d in 2026-10-01 2026-10-02; do
-    for s in bioguardia_ops bioguardia_finance; do
-      check "land ${s} ${d}" timed "batch-land-${d}-${s}" "${LAND[@]}" \
-        python -m open_data_platform.ingestion.bioguardia.landing land --source "${s}" \
-        --export-date "${d}" --export-version 1 --lookback-days 0 --no-coverage
-    done
+    for s in bioguardia_ops bioguardia_finance; do land_one batch "${s}" "${d}"; done
   done
   medallion ensure-catalog bronze bronze-checks silver
 }
@@ -324,7 +357,7 @@ batch() {
 for name in "$@"; do
   SCENARIO="check-${name}"
   case "${name}" in
-    drops | batch | unit | build | report | idle | compare | loss | compact | gate | gone | refresh | reconcile) "${name}" ;;
+    drops | batch | drain | land | catchup | gold | unit | build | report | idle | compare | loss | compact | gate | gone | refresh | reconcile) "${name}" ;;
     kill) kill_build ;;
     *) echo "unknown step ${name}" >&2; exit 2 ;;
   esac
