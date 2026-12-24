@@ -32,6 +32,7 @@ covered:
 - mart_bioguardia_export_lineage
 - mart_bioguardia_fine_reconciliation
 - gold_bioguardia_export_days
+- mart_bioguardia_export_days
 - mart_bioguardia_incident_lifecycle
 - mart_bioguardia_patrol_coverage
 - mart_bioguardia_planting_survival
@@ -86,7 +87,6 @@ exempt:
   fct_payments: cast and rename of one Silver row
   fct_reviews: cast and rename of one Silver row
   fct_storefront_events: cast and rename of one Silver row
-  mart_bioguardia_export_days: copy of gold_bioguardia_export_days, written after every model behind a metric; test_bioguardia_semantic_layer.py checks that list
   mart_catalog_prices: plain group by one key
   mart_olist_synth_buyer_geography: plain group by over a many-to-one join
   mart_olist_synth_order_milestones: plain counts per month

@@ -42,6 +42,7 @@ T0 = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
 def _telemetry_checked(monkeypatch: pytest.MonkeyPatch) -> None:
     """dbt-build asks the state database about telemetry Silver (ODP-142)."""
     monkeypatch.setattr(medallion_build, "telemetry_checked", lambda _env: True)
+    monkeypatch.setattr(medallion_build, "telemetry_mart_tables", lambda _env: "ready")
 
 
 class _Dbt:
@@ -473,6 +474,63 @@ def test_a_state_error_on_the_telemetry_gate_keeps_the_marks(
     registry = _marked(STOREFRONT)
     dbt = _Dbt()
     with pytest.raises(MedallionBuildError, match="telemetry silver"):
+        _build(registry, tmp_path / "r", dbt)
+    assert dbt.calls == []
+    assert set(refresh.gold_marks(registry)) == {STOREFRONT}
+
+
+# --- the telemetry tables of the Gold marts (ODP-204) ---------------------------
+
+TELEMETRY_MART_TABLES_STATE = medallion_build.telemetry_mart_tables
+
+
+@pytest.mark.parametrize(
+    ("found", "state"), [("3", "ready"), ("2", "partial"), ("0", "absent")]
+)
+def test_the_state_of_the_telemetry_tables_is_read_once_from_trino(
+    monkeypatch: pytest.MonkeyPatch, found: str, state: str
+) -> None:
+    asked: list[str] = []
+
+    def scalar(statement: str, _env) -> str:
+        asked.append(statement)
+        return found
+
+    monkeypatch.setattr(medallion_build, "trino_scalar", scalar)
+    assert TELEMETRY_MART_TABLES_STATE(ENV) == state
+    assert len(asked) == 1
+    for table in medallion_build.TELEMETRY_MART_TABLES:
+        assert f"'{table}'" in asked[0]
+
+
+@pytest.mark.parametrize("state", ["partial", "absent"])
+def test_missing_telemetry_tables_reach_dbt_as_a_var(
+    tmp_path: Path,
+    static_missing: dict[str, bool],
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    monkeypatch.setattr(medallion_build, "telemetry_mart_tables", lambda _env: state)
+    dbt = _Dbt()
+    assert _build(_marked(STOREFRONT), tmp_path / "r", dbt)
+    command = dbt.calls[0]
+    assert json.loads(command[command.index("--vars") + 1]) == {
+        "bioguardia_telemetry_tables": state
+    }
+
+
+def test_a_trino_error_on_the_telemetry_tables_keeps_the_marks(
+    tmp_path: Path,
+    static_missing: dict[str, bool],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(_env) -> str:
+        raise MedallionBuildError("trino request failed: URLError")
+
+    monkeypatch.setattr(medallion_build, "telemetry_mart_tables", broken)
+    registry = _marked(STOREFRONT)
+    dbt = _Dbt()
+    with pytest.raises(MedallionBuildError, match="trino request failed"):
         _build(registry, tmp_path / "r", dbt)
     assert dbt.calls == []
     assert set(refresh.gold_marks(registry)) == {STOREFRONT}

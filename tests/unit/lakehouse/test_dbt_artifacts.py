@@ -40,6 +40,7 @@ def _gold_selection_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(medallion_build, "DEFAULT_REPO", str(REPO))
     monkeypatch.setattr(medallion_build, "gold_static_missing", lambda _env: False)
     monkeypatch.setattr(medallion_build, "telemetry_checked", lambda _env: True)
+    monkeypatch.setattr(medallion_build, "telemetry_mart_tables", lambda _env: "ready")
 
 
 def _target(tmp_path: Path, *, plant: bool = True) -> Path:

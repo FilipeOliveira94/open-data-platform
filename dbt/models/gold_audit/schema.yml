@@ -7,6 +7,9 @@ models:
     A date whose drop failed its manifest checks has drop_landed false and no
     version; Gold never fills it. Built early, so it can name a day the marts
     do not have yet; readers use bioguardia_shared.mart_bioguardia_export_days.
+    telemetry_held is true on every row when the build that wrote them left a
+    telemetry mart at its last result (ODP-204): that record then names no new
+    day.
   data_tests:
   - column_types:
       arguments:
@@ -19,6 +22,7 @@ models:
           tables_in_drop: bigint
           tables_landed: bigint
           rows_landed: bigint
+          telemetry_held: boolean
   - unique_combination:
       arguments:
         combination:
@@ -37,6 +41,9 @@ models:
     data_tests:
     - not_null
   - name: drop_landed
+    data_tests:
+    - not_null
+  - name: telemetry_held
     data_tests:
     - not_null
 - name: gold_pending_changes
