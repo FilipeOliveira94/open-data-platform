@@ -154,7 +154,7 @@ The BioGuardia daily exports ([domain](bioguardia-domain.md)), in four schemas: 
 | --- | --- | --- | --- |
 | `dim_bioguardia_zones` | Dimension | One zone | Zone type, area, fire-risk class, reserve, UF and municipality; no coordinates, no manager |
 | `dim_bioguardia_species` | Dimension | One species | Names, taxon group, conservation status, sensitive-location flag, wood density |
-| `mart_bioguardia_export_days` | Mart | Source and export date, first to last landed | Whether the drop landed, its version, tables and rows. A failed drop is `drop_landed = false` with zero rows; Gold never fills it |
+| `mart_bioguardia_export_days` | Mart | Source and export date, first to last landed | The record of loaded days: whether the drop landed, its version, tables and rows. A failed drop is `drop_landed = false` with zero rows; Gold never fills it. Written last in a build, after every model behind a metric ([record of loaded days](gold-layer.md#record-of-loaded-days-odp-201)). The marts read the same rows from `gold_audit.gold_bioguardia_export_days` |
 | `mart_bioguardia_species_activity` | Mart, incremental by week | Zone, week, method, species | Acoustic segments of class `species`, or camera images without people that show the species; individuals (camera), devices, active days |
 | `mart_bioguardia_zone_diversity` | Mart, incremental by week | Zone, week, method | Species richness, detections, Shannon index `H = -sum(p ln p)` per method (never pooled), ops drops landed in the week |
 | `mart_bioguardia_camera_effort` | Mart, incremental by week | Zone, week | Active camera-days (any image without people), cameras, images, blank images, drops landed |

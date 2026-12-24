@@ -5,6 +5,7 @@ Subcommands:
 - ``export generate``: publish the drops of a date range.
 - ``export serve``: the daily release loop (the Compose service).
 - ``telemetry run``: the gateway producer (P11-03).
+- ``telemetry backfill``: publish past UTC days, once each (ODP-199).
 - ``telemetry verify``: count a Kafka time range against the model (P11-03).
 - ``columns``: print the column tables of the source notes.
 - ``contracts``: render the platform contracts of the 23 tables (ODP-94).
@@ -76,6 +77,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--from", dest="start", required=True, help="UTC start, ISO-8601"
     )
     model.add_argument("--to", dest="end", required=True, help="UTC end, ISO-8601")
+    backfill = telemetry_commands.add_parser(
+        "backfill", help="publish past UTC days to Kafka, once each (ODP-199)"
+    )
+    backfill.add_argument(
+        "--start", type=_date, required=True, help="first UTC day, YYYY-MM-DD"
+    )
+    backfill.add_argument(
+        "--end", type=_date, required=True, help="last UTC day, already over"
+    )
     verify = telemetry_commands.add_parser(
         "verify", help="count a Kafka time range against the model"
     )
@@ -155,6 +165,10 @@ def main(argv: list[str] | None = None) -> int:
             once=args.once,
         )
         return 0
+    if args.action == "backfill":
+        from open_data_platform.simulators.bioguardia import telemetry_backfill
+
+        return telemetry_backfill.main(config, env, args.start, args.end)
     from open_data_platform.simulators.bioguardia import telemetry
 
     if args.action == "run":

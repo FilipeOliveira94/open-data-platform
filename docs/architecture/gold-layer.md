@@ -31,10 +31,10 @@ Silver remains the **Spark** writer. Gold only reads `iceberg.silver.*`.
 | `bioguardia_biodiversity` | Species activity, zone diversity, camera effort and occupancy, quality findings (ODP-103) |
 | `bioguardia_operations` | Patrol coverage, quality findings (ODP-103); deforestation alert response time (ODP-138); incident lifecycle, enforcement outcomes (ODP-157) |
 | `bioguardia_restoration` | Planting survival, carbon stock, quality findings (ODP-157) |
-| `bioguardia_reconciliation` | Export control totals, duplicate keys, Bronze-to-Silver row lineage (ODP-101 R1), fines against payments (R3) and the reconciliation findings |
+| `bioguardia_reconciliation` | Export control totals, duplicate keys, Bronze-to-Silver row lineage (ODP-101 R1), fines against payments (R3) and the reconciliation findings; generated against landed telemetry events (ODP-142 R2) and their findings |
 | `gold_audit` | `gold_pending_changes` and `gold_applied_changes`, the bookkeeping of incremental Gold (ODP-103) |
 
-Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)), and three BioGuardia reconciliation tables, which are incremental by export execution ([below](#bioguardia-reconciliation-odp-101)). Dimensions are type 1. SCD Type 2 is P4-08 only.
+Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)), three BioGuardia reconciliation tables, which are incremental by export execution ([below](#bioguardia-reconciliation-odp-101)), and the three stream completeness tables, which are incremental by day ([below](#stream-completeness-odp-142)). Dimensions are type 1. SCD Type 2 is P4-08 only.
 
 ## Incremental Gold by changed period (ODP-103)
 
@@ -56,6 +56,30 @@ Limits: `changed_days` and the applied log grow by a few rows per drop and model
 As-of zone (ODP-175, Filipe, 2026-12-20): the device marts (species activity, camera effort, camera occupancy, and zone diversity through species activity) count each device-day under the zone of the devices Type 2 version ([SCD Type 2](silver-layer.md#scd-type-2-odp-96)) valid at the end of that local `-03:00` day, the zone of that day's devices drop. The macro `bioguardia_device_as_of` renders `valid_from < next local midnight AND (valid_to IS NULL OR valid_to >= next local midnight)`, ODP-173's half-open rule at the instant before midnight. So a camera-day is in one zone, and camera-days summed over zones equal Silver; on the day a device moves, its hours before the move count in the new zone. A device-day with no version (never registered, before its first version, from the day its delete takes effect) counts under `unknown` with a `device_unknown` finding, and a full rebuild keeps it there: nothing is filled from the device's later zone.
 - The Type 2 table is a lookup, not a driver: a refresh that changes only it leaves nothing pending. A Type 2 run changes versions only inside its window, from the end of the previous applied devices date to the end of its own (zone is an undated group: a change lands at `updated_at` inside the window, else at the window start; a delete closes at the window start; a version 2 of a date older than the latest applied is not applied). The refresh applies a day's devices drop in the same run as that day's detections, so a device-day is built once its zone is final, and the live rebuild equalled the incremental marts. Two cases leave built device-days on their old zone until `make live-rebuild`: a devices drop for a date whose detections Gold already built (its changes land inside its window, which can reach back over earlier days since the previous applied devices date), and a version 2 of the latest applied devices date (it restates its date's window; not exercised live). A devices drop older than the latest applied date is `behind` and changes nothing. A Type 2 `--full-rebuild` can restate older windows too; `make live-rebuild` rebuilds Gold after it.
 - Guard: each device mart cross joins `bioguardia_devices_scd2_ready()` and filters on it, so in every build path its own `MERGE` query fails before it commits when the devices Type 2 watermark is older than the latest devices execution in the Silver manifest (by date, then version). The watermark is the writer's own: the latest execution that `silver_audit.scd2_applied` records as applied or that the table holds in `_written_execution`, so a run whose table commit landed before a lost audit row does not hold Gold. One case differs from the writer: a Type 2 table dropped by hand while `scd2_applied` still lists the latest execution passes the guard, and device-days built before `silver-scd2` refills it count under `unknown`; rebuild the Type 2 table, then Gold (`make live-rebuild`). A stack where `silver-scd2` never ran has no `scd2_applied` table, and the device marts fail on it. The changed days stay pending. The refresh's own order (`silver-scd2` before `dbt-build`) and its Type 2 checks hold Gold first; the guard covers a build started another way, such as `make live-gold` after a failed `silver-scd2`. `dbt/tests/controls/devices_scd2_guard_catches_a_lag.sql` is its positive control. Every `unique_key` column is NOT NULL, because the `MERGE` matches keys with `=`. `MERGE` writes delete files in Gold; compaction is ODP-60.
+
+## Record of loaded days (ODP-201)
+
+`bioguardia_shared.mart_bioguardia_export_days` tells a reader which export days are loaded. It never names a day before every model behind a BioGuardia metric has it. Gold tables are written one at a time, so two tables hold the days:
+
+| Table | Written | Read by |
+| --- | --- | --- |
+| `gold_audit.gold_bioguardia_export_days` | Early in the build, from the Silver manifests | The models that need the days while the build runs. The read-only Trino user cannot see `gold_audit` |
+| `bioguardia_shared.mart_bioguardia_export_days` | Last, as a copy of the calendar | Readers: the metric `bioguardia_export_days_landed` and SQL. No model reads it |
+
+- **Order.** The record has one `-- depends_on` line per model with a semantic model (the marts, and the zone and species dimensions). dbt writes it after all of them and skips it when one of them, or one of its error-level tests, fails. Readers then keep the days of the last good build. A model no metric reads (findings, reconciliation) does not hold it back.
+- **Selection.** `dbt-build` selects everything downstream of the pending Silver tables, so a build that reaches any of those models also reaches the record. A failed build clears no Gold mark: the next one selects the failed model again before it writes the record.
+- **Gaps.** A rejected drop stays a `drop_landed = false` row in both tables.
+- **A new model behind a metric** adds its `-- depends_on` line to the record and, if it needs the days, reads the calendar. `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` fails without the line; reading the record would be a cycle, which dbt refuses.
+- **By hand.** Build with `dbt-build`. A `dbt build --select` that includes the record but not a mart that failed before it would name a day that mart lacks. So would `make live-gold` after a Silver run that failed halfway, once `silver-checks` was run by hand and passed: until then Gold is blocked, but it does not check for datasets still pending in Silver. The scheduled DAG stops at the failed Silver task, and `make live-refresh` at the failed step.
+- **Reconciliation.** After a failed build the record trails the Silver manifests on purpose, so its reconciliation test fails until the next good build.
+
+A stack whose Gold was built before ODP-201 creates the calendar once. Until then, or until the next BioGuardia drop, the weekly reconciliation tests that read the calendar fail, and so does any build that reaches a model behind a metric, because the record itself reads it. The record keeps its days:
+
+```bash
+docker compose --profile lakehouse run --rm -T spark python -m open_data_platform.lakehouse.dbt_exec run --select gold_bioguardia_export_days --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /opt/odp/work/dbt-target --log-path /opt/odp/work/dbt-logs
+```
+
+The live check is `scripts/odp_201_loaded_days_check.sh`.
 
 ## BioGuardia Gold boundary (ODP-103)
 
@@ -110,6 +134,36 @@ R3 compares every Silver infraction notice with the finance payments that name i
 - Amounts compare with `=` on decimals, with no tolerance. The reconciliation test checks that the classes add up to Silver exactly: every notice once, every payment row once, and the fines, payments and refunds to the cent.
 - The classes describe the state on the `ops_as_of` and `finance_as_of` dates. A notice whose history began before the first landed drop shows what Silver holds: a payment posted before it is missing, so a cancelled notice with only its refund is `refund_without_payment`, and a payment of a notice never delivered is `unmatched_payment`.
 - Personal data: no offender or payer column is read; findings carry notice and payment ids, which name no person. The mart publishes class totals only, but a class that holds one notice shows that notice's own fine and payments; fines are not personal data, and offenders stay out of Gold (Stage 1 rule).
+
+### Stream completeness (ODP-142)
+
+R2 compares the telemetry events each device generated (its own daily counters, in the ops drop) with the ones that landed, per device and UTC day. Rules: `dbt/macros/bioguardia_stream.sql` and the three models, each fed by the one before.
+
+| Model | Grain | What it holds |
+| --- | --- | --- |
+| `mart_bioguardia_stream_landed` | clock date, UTC day, stream, device | Distinct events that landed, extra copies, events quarantined for a wrong clock, and where the group starts in Kafka. Readings and health are Silver plus its quarantine (a quarantined event landed); alerts are the distinct ids in Bronze until ODP-102 gives them a Silver table |
+| `mart_bioguardia_stream_completeness` | UTC day, device | Generated, landed and missing per stream; the missing events of the device split into `device_dropped`, `gateway_skipped` and `unexplained`; `explained_above_missing`; `day_status` |
+| `fct_bioguardia_stream_findings` | finding | One finding per device and reason on a compared day, one per stream for duplicates and ids that name no device, one per day that is not compared. Keys and counts only |
+
+- **Days.** The day of an event comes from its `event_id` (`<device>-<yyyymmdd>-<R|H|A><position>`), so a wrong clock does not move it to another day's count.
+- **Causes.** Missing events go to the device's own dropped count first, then to the gateway's skipped count, and the rest is `unexplained`. Both sources count per device and day, not per stream, so the classes do too (Filipe, 2026-12-22). When the causes add up to more than the loss, the excess is an `explained_above_missing` finding, because a count that is too high could hide a real loss of up to that size. A producer that stops again before it saves a checkpoint reports the same stop twice; R2 counts it once, by its `last_checkpoint`.
+- **Reading bursts.** A `reading_burst` finding compares a device with the median of its type that day. The type comes from the devices Type 2 version valid on the day, behind the same guard as the device marts (ODP-175), so a later change of the devices table never changes the findings of a past day. The findings model fails, and the other two tables still build, while that Type 2 table lags Silver.
+- **Which days are measured.** `day_status` is one value per day, and the loss columns are NULL unless it is `compared`:
+
+| `day_status` | Rule |
+| --- | --- |
+| `not_streamed` | The day ended before the first landed event, or there is no telemetry. On a batch-only stack every day is this |
+| `stream_partial` | The first landed event falls inside the day. A Kafka partition whose first landed offset is above 0 had expired events before it, so its first event counts as a start too |
+| `no_counters` | The ops drop with the day's counters has not landed, or was rejected |
+| `compared` | Every partition of readings and health holds an accepted event from 15:00Z of the next day or later: the 12 h device buffer (`bioguardia_stream_buffer_hours`), 2 h for a fast clock that Silver accepted (ODP-191), and 1 h of latency. A day compared once stays compared while its counters exist: events that vanish later show as loss, also when they were the first of the stream |
+| `open` | None of the above: events of the day can still arrive |
+
+- **What a build reads.** R2 compares state instead of reading `silver_audit.telemetry_changed_hours`: a Silver run killed after it wrote its audit rows, then retried under the same label, would leave its later commits unnoticed. The landed table stores a fingerprint of the Iceberg files behind each clock date (hour, last commit sequence, file and row counts from `$files`) and reads a date again when it differs, in either direction, so a rollback counts too. The other two tables store a fingerprint of each day's inputs (`day_build_id`). A build with nothing new writes nothing, and a missed or failed build is caught up by the next one.
+- **Writing.** The strategy `replace_days` uses the same `MERGE` as `replace_periods` (`gold_replace_merge_sql`): one commit per table replaces the changed days and removes the rows that are gone, such as a device a counters version 2 no longer has. Between the commits of two tables, the later one is a build behind.
+- **Trigger.** The landed table declares the counters as a `depends_on` source, so every ops drop builds R2 through `source:silver.bioguardia_ops__device_daily_counters+`. A day D is compared by the first ops drop after D+1 15:00Z. There is no separate DAG.
+- **Unchecked or missing Silver.** `dbt-build` asks `lakehouse_state` whether every telemetry Silver run passed its checks, none is running or was killed halfway, and none left a rebuild unfinished. If not, it passes `bioguardia_stream_checked: false`: the three tables keep their last result, the batch marts build as always, and the next ops drop builds R2 again. A stack with no telemetry table reads as an empty stream. R2 also keeps its last result when some of the tables are missing (Bronze streams and Silver has not run yet; the build log names them) or when all of them disappear after their events were counted. To start over after a stream reset, run the three models with `--full-refresh`.
+- **Alarm.** An `unexplained_loss` finding fails the weekly reconciliation test, not the Gold build, as in R1.
+- **Evidence.** `scripts/odp_142_stream_check.sh` runs the live check; `scripts/odp_142_planted_compare.py` compares a day with the planted lists, the simulator and Bronze. Results are in the [epic report](../epics/bioguardia-gold.md#reports).
 
 ## Quarantine staging
 

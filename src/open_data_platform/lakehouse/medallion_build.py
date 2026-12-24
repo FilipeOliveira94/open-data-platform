@@ -389,6 +389,8 @@ def dbt_command(
     work: Path,
     env: Mapping[str, str],
     select: Sequence[str] | None = None,
+    *,
+    telemetry_checked: bool = True,
 ) -> list[str]:
     """Return the dbt argument vector for a ``parse``, ``build``, ``reconcile``,
     or ``unit`` action.
@@ -396,7 +398,9 @@ def dbt_command(
     ``build`` excludes reconciliation and dbt unit tests: a logic test on a
     fixture does not gate promotion of live Gold. ``unit`` runs them alone.
     ``select`` (``build`` only) limits the build to those dbt selectors;
-    ``None`` builds every model.
+    ``None`` builds every model. ``telemetry_checked`` (``build`` only) is
+    false while a telemetry Silver run has not passed its checks: the stream
+    reconciliation then changes nothing (ODP-142, bioguardia_stream.sql).
     """
     if select is not None and action != "build":
         msg = f"dbt {action} takes no selection"
@@ -423,6 +427,7 @@ def dbt_command(
             *base,
             "build",
             *tail,
+            *(() if telemetry_checked else ("--vars", STREAM_UNCHECKED_VARS)),
             *(("--select", *select) if select is not None else ()),
             "--exclude",
             "tag:reconciliation",
@@ -1026,8 +1031,15 @@ def _run_step(
             + ("every model" if select is None else " ".join(select)),
             flush=True,
         )
+        checked = telemetry_checked(env)
+        if not checked:
+            print(
+                "dbt-build: a telemetry Silver run has not passed its checks; "
+                "the stream reconciliation (R2) keeps its last result",
+                flush=True,
+            )
         try:
-            _run_dbt(step, work, env, run_command, select)
+            _run_dbt(step, work, env, run_command, select, telemetry_checked=checked)
         finally:
             if run_log is not None:
                 run_log.record_datasets(
@@ -1314,6 +1326,16 @@ def _gold_select(
     return selection.select
 
 
+STREAM_UNCHECKED_VARS = '{"bioguardia_stream_checked": false}'
+
+
+def telemetry_checked(env: Mapping[str, str]) -> bool:
+    """Whether the telemetry Silver tables can be read by R2 (ODP-142)."""
+    from open_data_platform.streaming.telemetry_silver import checks_passed
+
+    return checks_passed(env)
+
+
 DBT_TRINO_PASSWORD_ENV = "DBT_ENV_SECRET_TRINO_PASSWORD"
 
 
@@ -1343,8 +1365,16 @@ def _run_dbt(
     env: Mapping[str, str],
     run_command: ProcessRunner,
     select: Sequence[str] | None = None,
+    *,
+    telemetry_checked: bool = True,
 ) -> None:
-    command = dbt_command(step.removeprefix("dbt-"), work, env, select)
+    command = dbt_command(
+        step.removeprefix("dbt-"),
+        work,
+        env,
+        select,
+        telemetry_checked=telemetry_checked,
+    )
     status = run_command(command, dbt_env(env))
     if status != 0:
         msg = f"{step} exited with status {status}"

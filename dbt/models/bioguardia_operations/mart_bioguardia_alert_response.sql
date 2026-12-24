@@ -44,11 +44,11 @@ notices as (
   from {{ source('silver', 'bioguardia_ops__infraction_notices') }}
 ),
 
--- A failed drop landed nothing; mart_bioguardia_export_days shows its date
+-- A failed drop landed nothing; gold_bioguardia_export_days shows its date
 -- between the first and the last landed drop.
 export_days as (
   select export_date, drop_landed
-  from {{ ref('mart_bioguardia_export_days') }}
+  from {{ ref('gold_bioguardia_export_days') }}
   where source_id = 'bioguardia_ops'
 ),
 
