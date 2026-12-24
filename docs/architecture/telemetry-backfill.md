@@ -87,38 +87,40 @@ A live producer started later resumes from the end of the backfill. It replays t
 
 `scripts/odp_199_backfill_check.sh drops load compare r2 again week live`, on fresh volumes: 29 October to 1 November in two pieces, seed 7, scale 0.1. It kills the producer inside a day and a Silver run after a commit, and compares Bronze and Silver with the simulator per device and day.
 
-First run on 2026-12-23, without the `r2` step, which needs ODP-142 on `main` (own Compose project on fresh volumes, 16 cores, 30 GB of memory, other containers running):
+Run on 2026-12-24, 01:49 to 04:14 UTC: Compose project on fresh volumes, native Linux, 16 cores, 30 GB of memory, Spark at its default 2 GB heap, other projects running. All steps passed.
 
 | Step | Result |
 | --- | --- |
-| Producer killed on 30 October | 583,768 messages of the day were in Kafka; the next call sent the other 1,890,051 |
+| Producer killed on 30 October | 649,413 messages of the day were in Kafka; the next call sent the other 1,824,406 |
 | Silver killed after its readings commit | No run recorded; the next call sent nothing and finished it |
-| Against the simulator | 20,459 groups of device, day, stream and reason: 0 differing. 9,797,675 events and 9,676 extra copies, all planted |
+| Against the simulator, 29 October to 1 November | 20,459 groups of device, day, stream and reason: 0 differing. 9,797,675 events and 9,676 extra copies, all planted |
 | Against `device_daily_counters` | 9,836 device-days before the last day: 0 differing |
 | Planted skews | 135 events `clock_ahead` and 135 `clock_behind`; the 2 planted devices and no other |
 | ODP-99 reference | 0 differing rows on the six Silver tables |
-| Same range again | 0 messages; Bronze and Silver with the same rows and checksums; 316 s |
-| 2 to 8 November, one piece of 7 days | Silver failed out of memory at 2 GB, the cause that [ODP-207](telemetry-silver.md#memory-and-event-hours-odp-207) fixed; the same call with 4 GB finished it (446 s) |
-| 9 to 12 November, one piece of 4 days | Passed at 2 GB: 111 hours, 280 s of Silver, 3.4 GB container peak |
-| All 15 days against the simulator and the counters | 76,650 groups and 45,949 device-days: 0 differing |
-| Live producer started after it | One gateway record of the stop; Bronze drained across the switch, 0 problems. Kafka had deleted the past days by then |
+| R2 on 30 and 31 October | Both days `compared`: 99 and 835 missing events, all dropped by the devices, 0 unexplained. The findings equal the planted lists, the simulator and Bronze. Neither day holds skipped events, since no gateway stop is sent, and 30 October has no chattering device |
+| Same range and R2 build again | 0 messages; Silver, Bronze and R2 with the same rows and checksums |
+| 2 to 8 November, one piece of 7 days | Passed at 2 GB: 175 hours, 422 s of Silver, 3.4 GB container peak (a sample every 15 s), load average 4 to 10 |
+| All 11 days against the simulator and the counters | 56,216 groups and 32,825 device-days: 0 differing |
+| Live producer started after it | One gateway record of the stop. Bronze complete across the switch, the Silver checks pass, the October days in R2 as before. Kafka deletes the past days from then on |
+
+A first run on 2026-12-23, before [ODP-207](telemetry-silver.md#memory-and-event-hours-odp-207), ran out of memory in Silver on the same 7-day piece at 2 GB. With 4 GB, and for a 4-day piece at 2 GB, it passed; its 15 days had 0 differences. That run had no R2.
 
 Measured per backfilled day (seed 7, scale 0.1):
 
 | Measure | Result | 66 days (estimate) |
 | --- | --- | --- |
 | Messages | 2.44 to 2.47 million | 161 million |
-| Publish | 96 to 123 s | 1.9 h |
-| Whole script, pieces of 4 days | 4.2 min | 4.6 h |
-| Bronze | 118 MB | 8 GB |
+| Publish | 87 to 153 s; the slowest two days ran beside other projects' jobs, load average 20 to 29 | 2.1 h |
+| Whole script, one piece of 7 days | 3.8 min | 4.2 h |
+| Bronze | 117 MB | 8 GB |
 | Silver | 84 MB | 6 GB |
-| Kafka, until its retention is reset | 113 MB | 7.5 GB |
+| Kafka, until its retention is reset | 112 MB | 7.5 GB |
 
-During the 4-day and 7-day runs, free disk fell by up to 8 GB below its value at the start, and part of it came back at the end.
+During the 7-day piece, free disk fell by 9.8 GB below its value at the start; 2.2 GB of it stayed used.
 
 ## Limits
 
 - One producer process; the days of a range are sent in order.
-- A piece of 7 days needs about 8 GB of free disk while it runs, mostly the temporary files of Silver ([its limits](telemetry-silver.md#limits)). After a failed silver stage, a smaller piece does not make the retry smaller: it reads everything since the last recorded run.
+- A piece of 7 days needs about 10 GB of free disk while it runs, mostly the temporary files of Silver ([its limits](telemetry-silver.md#limits)). After a failed silver stage, a smaller piece does not make the retry smaller: it reads everything since the last recorded run.
 - Nothing can be sent before the first day already sent, or to topics that hold live messages. Use fresh volumes for that.
 - The state volume, the Kafka volume, the stream checkpoints and the lakehouse go together. With the state or the Kafka volume alone removed, the command refuses the topics; with both removed and Bronze still filled, the script refuses empty topics. `telemetry backfill` alone does not look at Bronze, so on volumes used before run the script.
