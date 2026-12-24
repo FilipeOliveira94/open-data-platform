@@ -85,7 +85,18 @@ def test_no_tracked_file_uses_the_old_source_name() -> None:
 
 
 def _delete(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "R1_03_OUT": str(tmp_path)}
+    # A docker that finds nothing: the result must not depend on, or reach, the
+    # stack that runs on this machine.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    docker.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "R1_03_OUT": str(tmp_path),
+    }
     return subprocess.run(
         ["bash", str(SCRIPT), "delete", *args],
         cwd=ROOT,
