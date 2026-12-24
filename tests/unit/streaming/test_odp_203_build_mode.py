@@ -60,6 +60,26 @@ def test_the_mode_is_whole_only_when_clearly_below_the_limit(
     assert script.mode(projections)[0] == expected
 
 
+def test_a_busy_machine_never_gives_whole(script):
+    # Load on the half range alone makes a round look cheaper than it is.
+    quiet = script.project(script.Round(all_days=2.06, half=2.03), 6, 3, 0.1)
+    loaded = script.project(script.Round(all_days=2.06, half=2.05), 6, 3, 0.1)
+    assert loaded < quiet
+    assert script.mode([20.0, 30.0], busy=True)[0] == "incremental"
+
+
+def test_the_wait_for_a_quiet_machine_ends(script, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(script.clock, "monotonic", lambda: now[0])
+    monkeypatch.setattr(script.clock, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    monkeypatch.setattr(script, "load", lambda: 1000.0)
+    script.wait_for_quiet()
+    assert now[0] == 20 * 60
+    monkeypatch.setattr(script, "load", lambda: 0.0)
+    script.wait_for_quiet()
+    assert now[0] == 20 * 60
+
+
 def test_every_mart_reads_whole_local_days(script):
     for mart in script.MARTS:
         sql = script.select(mart, FIRST, LAST)
@@ -99,7 +119,8 @@ class FakeTrino:
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(script, monkeypatch):
+    monkeypatch.setattr(script, "load", lambda: 0.0)
     monkeypatch.setenv("ODP_BIOGUARDIA_SCALE", "0.1")
     monkeypatch.setenv("ODP_WAREHOUSE_BUCKET", "warehouse")
 
@@ -116,7 +137,18 @@ def test_a_run_builds_both_ranges_and_leaves_nothing(script, env, monkeypatch, c
     assert sum("< TIMESTAMP '2026-11-29 03:00:00 UTC'" in s for s in builds) == 9
     assert fake.sent[-1].startswith("DROP SCHEMA")
     # The same time for both ranges is noise, so the safe mode.
-    assert "build mode: incremental" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "build mode: incremental" in out and "not reliable" not in out
+
+
+def test_a_busy_round_makes_the_result_not_reliable(script, env, monkeypatch, capsys):
+    monkeypatch.setattr(script, "trino", FakeTrino())
+    loads = iter([0.0] * 8)  # quiet through the wait, the warm-up and round 1
+    monkeypatch.setattr(script, "load", lambda: next(loads, 1000.0))
+    assert script.main(ARGS) == 0
+    out = capsys.readouterr().out
+    assert "round 2: load 0.0 before, 1000.0 after" in out
+    assert "build mode: incremental (not reliable: the machine was busy)" in out
 
 
 @pytest.mark.parametrize(

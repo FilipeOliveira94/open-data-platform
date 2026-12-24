@@ -18,6 +18,12 @@ to it, mean incremental. So `whole` needs every round at or below 48 s (60 s
 less 20%) and a cost that grows with the days; a round where it does not grow
 measured noise, not the data.
 
+It first waits up to 20 minutes for a quiet machine, and prints the load before
+and after each round. With a busy round, the result is "not reliable" and the
+mode incremental, whatever the seconds say. Load does not only make a
+projection higher: a half range slowed more than the full one makes the cost
+per day, and so the year, too low.
+
 Seconds are Trino's own (system.runtime.queries), without the CLI's start-up.
 Every query creates one table in the schema odp203_build_mode, which is
 dropped at the end. Output is names, dates, counts and seconds.
@@ -30,6 +36,7 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
+import time as clock
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, timezone
@@ -42,6 +49,7 @@ LOCAL = timezone(timedelta(hours=-3))
 YEAR_DAYS = 365
 LIMIT_SECONDS = 60.0
 CLOSE = 0.2
+QUIET_WAIT_SECONDS = 20 * 60
 
 _LOCAL_DAY = "cast({0} AT TIME ZONE '-03:00' AS date)"
 _NEXT_MIDNIGHT = (
@@ -190,10 +198,12 @@ def project(one: Round, days: int, half: int, scale: float) -> float | None:
     return one.half + per_day * (YEAR_DAYS / scale - half)
 
 
-def mode(projections: list[float | None]) -> tuple[str, str]:
+def mode(projections: list[float | None], busy: bool = False) -> tuple[str, str]:
     """The build mode and why."""
     if not projections:
         return "incremental", "nothing was measured"
+    if busy:
+        return "incremental", "not reliable: the machine was busy"
     known = [p for p in projections if p is not None]
     if len(known) < len(projections):
         return "incremental", "a round did not grow with the days: noise"
@@ -204,6 +214,30 @@ def mode(projections: list[float | None]) -> tuple[str, str]:
     if max(known) > LIMIT_SECONDS * (1 - CLOSE):
         return "incremental", "a round is close to 60 s"
     return "whole", "every round is at or below 48 s"
+
+
+# -- the machine ---------------------------------------------------------------
+
+
+def load() -> float:
+    """The one-minute load average."""
+    return os.getloadavg()[0]
+
+
+def quiet_limit() -> float:
+    """Half the cores: above it, other jobs take part of the machine."""
+    return (os.cpu_count() or 1) / 2
+
+
+def wait_for_quiet() -> None:
+    until = clock.monotonic() + QUIET_WAIT_SECONDS
+    began = load()
+    while load() > quiet_limit() and clock.monotonic() < until:
+        clock.sleep(15)
+    print(
+        f"load {began:.1f} at the start, {load():.1f} at the first round;"
+        f" busy is above {quiet_limit():.0f}"
+    )
 
 
 # -- Trino ---------------------------------------------------------------------
@@ -292,9 +326,13 @@ def main(argv: list[str] | None = None) -> int:
     drop()
     trino(f"CREATE SCHEMA {SCHEMA} WITH (location = '{location}')")
     rounds: list[Round] = []
+    busy = False
     try:
+        wait_for_quiet()
         for n in range(args.rounds + 1):
             total = {}
+            name = f"round {n}" if n else "warm-up"
+            before = load()
             for size, took in build(args.first, ranges).items():
                 empty = [m for m, one in took.items() if one.rows == 0]
                 if empty:
@@ -303,9 +341,11 @@ def main(argv: list[str] | None = None) -> int:
                 detail = ", ".join(
                     f"{m} {one.seconds:.2f} s {one.rows}" for m, one in took.items()
                 )
-                name = f"round {n}" if n else "warm-up"
                 print(f"{name}, {size} days: {total[size]:.2f} s ({detail} rows)")
+            after = load()
+            print(f"{name}: load {before:.1f} before, {after:.1f} after")
             if n:  # the warm-up fills Trino's caches and is not counted
+                busy = busy or max(before, after) > quiet_limit()
                 rounds.append(Round(total[days], total[half]))
     finally:
         drop()
@@ -316,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
     known = [p for p in projections if p is not None]
     if known:
         print(f"median {median(known):.0f} s")
-    picked, why = mode(projections)
+    picked, why = mode(projections, busy)
     print(f"build mode: {picked} ({why})")
     return 0
 
