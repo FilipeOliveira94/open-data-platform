@@ -7,7 +7,8 @@
 #   drops    Ops drops of 2026-11-26 to 12-01 at scale 0.1, landed and promoted
 #            to Silver and Type 2: calibration and R2 need them.
 #   before   The backfill of 25 to 28 November (ODP-199) with the Silver code of
-#            BASE (default: where this branch left origin/main), which knows no
+#            BASE (default: where this branch left origin/main; while it is
+#            stacked, origin/feat/odp-199-telemetry-backfill), which knows no
 #            alerts; then the R2 models. This is a stack from before ODP-203.
 #   upgrade  One Silver run with this checkout's code and no new event: it reads
 #            every alert once and commits nothing to the readings and health
@@ -64,9 +65,10 @@ snapshots() { # newest snapshot of each readings and health table
   done
 }
 r2_tables() { # rows and an order-free checksum of each R2 table
+  # Without source_state: it names the Silver files, which a rebuild rewrites.
   local t columns
   for t in "${R2[@]}"; do
-    columns="$(q "SELECT array_join(array_agg(column_name ORDER BY ordinal_position), ', ') FROM iceberg.information_schema.columns WHERE table_schema = 'bioguardia_reconciliation' AND table_name = '${t}'")"
+    columns="$(q "SELECT array_join(array_agg(column_name ORDER BY ordinal_position), ', ') FROM iceberg.information_schema.columns WHERE table_schema = 'bioguardia_reconciliation' AND table_name = '${t}' AND column_name <> 'source_state'")"
     q "SELECT '${t} ' || cast(count(*) AS varchar) || ' ' || coalesce(to_hex(checksum(ROW(${columns}))), '-') FROM ${R2_SCHEMA}.${t}"
   done
 }
@@ -82,6 +84,9 @@ backfill() { scripts/telemetry_backfill.sh "$1" "$2" odp203; }
 verified() { # the reference and the planted skews on the last run
   check "every Silver table equals the ODP-99 reference" timed "$1-reference" \
     uv run python scripts/odp_99_telemetry_reference.py
+  # The reference exits 0 when the last run did not read a stream.
+  check "the reference compared every stream" test \
+    "$(grep -c "NOT compared" "${OUT}/$1-reference.out")" = 0
   tail -n 12 "${OUT}/$1-reference.out" | lines
 }
 alerts() { # alert events by outcome
