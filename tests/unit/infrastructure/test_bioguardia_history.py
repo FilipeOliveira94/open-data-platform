@@ -604,6 +604,10 @@ class Trino:
             history.R1_CONTROL: "900,0",
             history.R1_LINEAGE: "800,0",
         }
+        held = _joined([str(d) for d in history.days(history.FIRST, LATER)])
+        for table, column in history.MART_DAYS.items():
+            if column is not None:
+                self.answers[history.mart_days(table, column)] = held
         self.commit = "2026-12-23T11:59:00Z"
         self.readable = "bioguardia_shared.mart_a"
 
