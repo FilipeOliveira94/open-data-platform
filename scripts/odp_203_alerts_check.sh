@@ -7,8 +7,8 @@
 #   drops    Ops drops of 2026-11-26 to 12-01 at scale 0.1, landed and promoted
 #            to Silver and Type 2: calibration and R2 need them.
 #   before   The backfill of 25 to 28 November (ODP-199) with the Silver code of
-#            BASE (default: where this branch left origin/main; while it is
-#            stacked, origin/feat/odp-199-telemetry-backfill), which knows no
+#            BASE (default: where this branch left origin/main; set it to the
+#            tip of ODP-199's branch while stacked on it), which knows no
 #            alerts; then the R2 models. This is a stack from before ODP-203.
 #   upgrade  One Silver run with this checkout's code and no new event: it reads
 #            every alert once and commits nothing to the readings and health
