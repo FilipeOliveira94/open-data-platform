@@ -15,14 +15,18 @@ services:
       # Shuffle files go to the work volume, not to the container layer on `/`.
       SPARK_LOCAL_DIRS: /opt/odp/work/spark-local
 
-  # Literal values: whatever the shell or .env says, an export started in this
-  # project cannot write another seed or scale.
+  # Literal values: whatever the shell or .env says, an export or a telemetry
+  # producer started in this project cannot write another seed or scale.
   bioguardia-ops-export:
-    environment:
+    environment: &history-world
       ODP_BIOGUARDIA_SEED: "7"
       ODP_BIOGUARDIA_SCALE: "0.1"
       ODP_BIOGUARDIA_DEFECTS: "default"
       ODP_BIOGUARDIA_SCHEMA_V2_FROM: "2026-12-15"
+      ODP_TELEMETRY_RATE_SCALE: "1"
+      ODP_TELEMETRY_BUFFER_HOURS: "12"
+  bioguardia-telemetry:
+    environment: *history-world
 
 volumes:
   odp_postgres_data:

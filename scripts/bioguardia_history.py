@@ -9,10 +9,11 @@ settings itself and ignores the checkout's ``.env``.
 
 load    On empty volumes: fixes the end date (the last Sunday whose drops are
         released), generates the drops, then lands and refreshes one chunk
-        of whole weeks at a time. A stopped load resumes at the chunk
-        it was in. The last chunk's ``dbt-build`` is the published build;
+        of whole weeks at a time. In the last chunk the telemetry backfill
+        (ODP-199) runs before ``dbt-build``, which is the published build;
         nothing builds after it. ``verify`` follows, and when it passes the
-        history is sealed and ``load`` refuses to run again.
+        history is sealed and ``load`` refuses to run again. A stopped load
+        resumes at the step it was in.
 up      Starts PostgreSQL, MinIO and Trino on the history.
 stop    Stops them. No step removes a volume.
 status  What is loaded, the gaps, the published build, disk use.
@@ -63,6 +64,8 @@ IDENTITY = {
     "ODP_BIOGUARDIA_SCALE": "0.1",
     "ODP_BIOGUARDIA_DEFECTS": "default",
     "ODP_BIOGUARDIA_SCHEMA_V2_FROM": "2026-12-15",
+    "ODP_TELEMETRY_RATE_SCALE": "1",
+    "ODP_TELEMETRY_BUFFER_HOURS": "12",
 }
 # Drops with a planted file defect and no version 2: rejected at landing, so
 # their dates stay gaps. A unit test derives this list from the generator, up
@@ -93,12 +96,38 @@ REFRESH = (
     "stage-quarantine",
     "dbt-build",
 )
+# What each blocker of ODP-187 adds. A history loaded without one of them would
+# need a rebuild, so ``load`` starts only on a checkout that has them all.
+BLOCKERS = {
+    "ODP-142": (
+        "dbt/models/bioguardia_reconciliation/mart_bioguardia_stream_completeness.sql"
+    ),
+    "ODP-199": "scripts/telemetry_backfill.sh",
+    "ODP-203": "scripts/odp_203_alerts_check.sh",
+    "ODP-204": "dbt/models/bioguardia_watershed",
+    "ODP-102": "dbt/models/bioguardia_wildfire",
+}
+TELEMETRY_LABEL = "bioguardia-history-telemetry"
+STREAMS = ("readings", "health", "alerts")
+# R2 reasons that the generator plants, or that show a planted device. A
+# backfill has no gateway stop, so ``gateway_skipped`` is not one of them.
+R2_PLANTED = frozenset(
+    {
+        "device_dropped",
+        "device_outage",
+        "clock_skew",
+        "reading_burst",
+        "duplicate_events",
+    }
+)
 LAND_WORKERS = 4
 GB = 1024**3
-MIN_FREE_HISTORY = 30 * GB
+# Estimate from ODP-199: about 20 GB of telemetry, and 8 GB more while it runs.
+MIN_FREE_TELEMETRY = 30 * GB
+MIN_FREE_HISTORY = MIN_FREE_TELEMETRY + 20 * GB
 # Containers still write their own layers to Docker's data root on `/`, which
 # other projects share.
-MIN_FREE_ROOT = 3 * GB
+MIN_FREE_ROOT = 10 * GB
 
 
 class HistoryError(RuntimeError):
@@ -170,6 +199,33 @@ def planned_executions(end: date) -> list[str]:
     )
 
 
+def planned_record(end: date) -> list[str]:
+    """What the record of loaded days shows (ODP-201), sorted.
+
+    ``<source> <date> <landed or gap>``, up to each source's last landed date.
+    """
+    out = []
+    for source in SOURCES:
+        landed = [d for d in days(FIRST, end) if (source, d) not in REJECTED]
+        for day in days(FIRST, landed[-1]):
+            state = "gap" if (source, day) in REJECTED else "landed"
+            out.append(f"{source} {day} {state}")
+    return sorted(out)
+
+
+def telemetry_range(end: date) -> tuple[date, date]:
+    """The UTC days to backfill: one more on each side of the history.
+
+    R2 compares a day when the stream started before it and reached 15:00 UTC
+    of the next one.
+    """
+    return FIRST - timedelta(days=1), end + timedelta(days=1)
+
+
+def missing_blockers(repo: Path = REPO) -> list[str]:
+    return [issue for issue, path in BLOCKERS.items() if not (repo / path).exists()]
+
+
 def gold_models(repo: Path = REPO) -> list[str]:
     """``<schema>.<table>`` of every BioGuardia model in this checkout."""
     found = (repo / "dbt" / "models").glob("bioguardia_*/*.sql")
@@ -202,16 +258,20 @@ def settings(environ: Mapping[str, str], repo: Path = REPO) -> dict[str, str]:
 
     ``.env.example`` is the base, so the credentials and ports that created
     the volumes come back in any checkout. A shell variable that asks for
-    another seed or scale is refused, not overridden in silence.
+    another seed or scale is refused, not overridden in silence. Only the Spark
+    memory follows the shell: it changes no data, and telemetry Silver can need
+    more (ODP-199).
     """
     for name, pinned in IDENTITY.items():
         if environ.get(name, pinned) != pinned:
             msg = f"{name} must be {pinned} for this history; unset it"
             raise HistoryError(msg)
     root = history_root(environ)
+    memory = "ODP_SPARK_DRIVER_MEMORY"
     return {
         **environ,
         **example_settings(repo / ".env.example"),
+        **({memory: environ[memory]} if environ.get(memory) else {}),
         **IDENTITY,
         "COMPOSE_PROJECT_NAME": PROJECT,
         "COMPOSE_FILE": ":".join(COMPOSE_FILES),
@@ -487,7 +547,94 @@ R1_LINEAGE = (
 )
 
 
+RECORD = (
+    "SELECT array_join(array_sort(array_agg(source_id || ' ' ||"
+    " cast(export_date AS varchar) || if(drop_landed, ' landed', ' gap'))), ',')"
+    " FROM iceberg.bioguardia_shared.mart_bioguardia_export_days"
+)
+
+
+def stream_hours(stream: str) -> str:
+    """``<UTC day> <distinct hours>`` of one telemetry Silver table."""
+    return (
+        "SELECT array_join(array_sort(array_agg(d || ' ' || cast(n AS varchar))), ',')"
+        " FROM (SELECT cast(cast(event_hour AT TIME ZONE 'UTC' AS date) AS varchar)"
+        " AS d, count(DISTINCT event_hour) AS n"
+        f" FROM iceberg.silver.bioguardia_telemetry__{stream} GROUP BY 1)"
+    )
+
+
+def r2_days(column: str, table: str, end: date) -> str:
+    """``<UTC day> <column>``, distinct, over the days of the history.
+
+    31 October and the day after the end are loaded only so that the days
+    between them can be compared.
+    """
+    return (
+        "SELECT array_join(array_sort(array_agg(DISTINCT"
+        f" cast(utc_date AS varchar) || ' ' || {column})), ',')"
+        f" FROM iceberg.bioguardia_reconciliation.{table}"
+        f" WHERE utc_date BETWEEN DATE '{FIRST}' AND DATE '{end}'"
+    )
+
+
+def thin_telemetry_days(query: Query, end: date) -> list[str]:
+    """UTC days of the backfill that Silver lacks, or holds in part.
+
+    Readings and health come every hour. Alerts are few: at least one a day.
+    """
+    out = []
+    for stream in STREAMS:
+        found = dict(e.split(" ") for e in _entries(query(stream_hours(stream))))
+        needed = 1 if stream == "alerts" else 24
+        for day in days(*telemetry_range(end)):
+            hours = int(found.get(str(day), 0))
+            if hours < needed:
+                out.append(f"{stream} {day}: {hours} h")
+    return out
+
+
+def r2_problems(query: Query, end: date) -> list[str]:
+    """Days of the history R2 did not compare, and reasons nobody planted.
+
+    A rejected ops drop had the counters of its day, so that day alone may be
+    ``no_counters``, which is a day's status and a finding's reason.
+    """
+    uncounted = {str(d) for s, d in rejected_to(end) if s == OPS_SOURCE}
+    planned = {
+        f"{day} {'no_counters' if str(day) in uncounted else 'compared'}"
+        for day in days(FIRST, end)
+    }
+    completeness = r2_days("day_status", "mart_bioguardia_stream_completeness", end)
+    out = sorted(planned ^ set(_entries(query(completeness))))
+    findings = r2_days("reason", "fct_bioguardia_stream_findings", end)
+    for entry in _entries(query(findings)):
+        day, reason = entry.split(" ")
+        if reason == "no_counters" and day in uncounted:
+            continue
+        if reason not in R2_PLANTED:
+            out.append(f"{day} finding {reason}")
+    return out
+
+
+def _entries(joined: str) -> list[str]:
+    return [entry for entry in joined.split(",") if entry]
+
+
 # --- Steps ---------------------------------------------------------------------
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def wait_until_over(day: date) -> None:
+    """Return once the UTC day is over; the backfill refuses an open one."""
+    over = datetime.combine(day + timedelta(days=1), datetime.min.time(), UTC)
+    if utc_now() < over:
+        print(f"telemetry: waiting until {over:%Y-%m-%d %H:%M} UTC", flush=True)
+    while (left := (over - utc_now()).total_seconds()) > 0:
+        time.sleep(min(left, 600))
 
 
 @dataclass
@@ -554,6 +701,49 @@ class History:
         if not any(cache.glob("jars/*iceberg-spark-runtime*.jar")):
             self.spark("ivy-cache", "/opt/odp/spark/warm_ivy.sh")
 
+    def probe_volumes(self) -> None:
+        """Before the long steps: can Kafka and the producer write theirs?
+
+        Only before the first drop is generated. Later, anything that starts
+        Kafka's services by itself could put back a retention that deletes the
+        past days the backfill sent and Bronze has not read (ODP-199).
+        """
+        streaming = ("docker", "compose", "--profile", "streaming")
+        self.run("probe-kafka", [*streaming, "up", "-d", "--wait", "kafka"])
+        self.stop_kafka()
+        self.run(
+            "probe-telemetry-state",
+            [
+                *(*streaming, "run", "--rm", "-T", "--no-deps"),
+                *("--entrypoint", "python", "bioguardia-telemetry", "-c"),
+                "import tempfile; tempfile.TemporaryFile(dir='/var/lib/bioguardia')",
+            ],
+        )
+
+    def stop_kafka(self) -> None:
+        self.run(
+            "stop-kafka",
+            ["docker", "compose", "--profile", "streaming", "stop", "kafka"],
+        )
+
+    def telemetry(self) -> None:
+        """The backfill of ODP-199: Kafka, Bronze and Silver, not Gold.
+
+        Its own call resumes a stopped range and sends nothing twice.
+        """
+        if self.state.data.get("telemetry_to"):
+            return
+        first, last = telemetry_range(self.state.end)
+        wait_until_over(last)
+        require_space(self.root, MIN_FREE_TELEMETRY)
+        seconds = self.run(
+            "telemetry",
+            ["scripts/telemetry_backfill.sh", str(first), str(last), TELEMETRY_LABEL],
+        )
+        self.state.data["telemetry_to"] = str(last)
+        self.state.timed("telemetry", seconds)
+        self.stop_kafka()
+
     def disk_use(self, names: Sequence[str]) -> dict[str, int]:
         """MB per volume, read as root: each service owns its own files."""
         out = subprocess.run(
@@ -596,10 +786,14 @@ def load(history: History) -> None:
     if state.sealed:
         msg = "the history is loaded and sealed; a new load needs its own issue"
         raise HistoryError(msg)
-    require_space(history.root, MIN_FREE_HISTORY)
+    if absent := missing_blockers():
+        msg = f"this checkout lacks {', '.join(absent)}; load after they merge"
+        raise HistoryError(msg)
+    fresh = not state.data.get("chunks")
+    require_space(history.root, MIN_FREE_HISTORY if fresh else MIN_FREE_ROOT)
     history.start("postgres", "minio")
     # After the start: a load that another stack blocked has fixed nothing.
-    state.fix_end(datetime.now(UTC))
+    state.fix_end(utc_now())
     end = state.end
     print(f"range {FIRST} to {end}, {len(rejected_to(end))} planned gaps", flush=True)
     client = history.client()
@@ -609,6 +803,7 @@ def load(history: History) -> None:
         ensure_bucket(client, env[f"ODP_{name}_BUCKET"])
     check_manifests(client, env["ODP_LANDING_BUCKET"], end)
     if not state.data.get("generated"):
+        history.probe_volumes()
         seconds = history.run(
             "generate",
             [
@@ -631,6 +826,8 @@ def load(history: History) -> None:
         state.timed(f"{label} land", time.monotonic() - began)
         print(f"{label}: landed {len(landed)} drops", flush=True)
         for step in REFRESH:
+            if step == "dbt-build" and last == end:
+                history.telemetry()
             history.medallion(step, label)
             if step == "ensure-catalog":
                 history.compose("up-trino", "up", "-d", "--wait", "trino")
@@ -680,6 +877,27 @@ def verify(history: History) -> None:
     for name, statement in (("control", R1_CONTROL), ("lineage", R1_LINEAGE)):
         rows, bad = (int(n) for n in odp(statement).split(","))
         check(f"R1 {name}", rows > 0 and bad == 0, f"{rows} rows, {bad} unexplained")
+    # governed-metrics-mcp reads from this which days are loaded. A build in
+    # which a telemetry mart kept its last result leaves it behind (ODP-204).
+    record = set(planned_record(end)) ^ set(_entries(odp(RECORD)))
+    check(
+        "the record of loaded days equals the plan",
+        not record,
+        ", ".join(sorted(record)) or "no difference",
+    )
+    first, last = telemetry_range(end)
+    thin = thin_telemetry_days(odp, end)
+    check(
+        "telemetry of every UTC day",
+        not thin,
+        ", ".join(thin) or f"{first} to {last}",
+    )
+    problems = r2_problems(odp, end)
+    check(
+        "R2 compares every day, planted losses only",
+        not problems,
+        ", ".join(problems) or f"{FIRST} to {end}",
+    )
 
     body = client.get_object(
         Bucket=env["ODP_DBT_ARTIFACTS_BUCKET"], Key="latest/run.json"
@@ -707,12 +925,22 @@ def verify(history: History) -> None:
 
     reader = trino_as(env, "governed-metrics-mcp")
     readable = gold_tables(reader, "iceberg_readonly")
-    for table in readable:
-        reader(f"SELECT count(*) FROM iceberg_readonly.{table}")
+    rows_of = {
+        table: int(reader(f"SELECT count(*) FROM iceberg_readonly.{table}"))
+        for table in readable
+    }
     check(
         "governed-metrics-mcp reads every table",
         bool(tables) and readable == tables,
         f"{len(readable)} of {len(tables)} tables",
+    )
+    # A findings table may be empty; a mart of this history may not.
+    marts = {t: n for t, n in rows_of.items() if ".mart_" in t}
+    empty = [table for table, n in marts.items() if n == 0]
+    check(
+        "every mart has rows",
+        bool(marts) and not empty,
+        f"{len(marts)} marts, empty: {', '.join(empty) or 'none'}",
     )
 
     dbt = (
@@ -729,6 +957,7 @@ def verify(history: History) -> None:
         "dbt-reconciliation": history.spark,
         "dbt-unit": history.spark,
         "planted-compare": history.run,
+        "telemetry-compare": history.run,
     }
     arguments: dict[str, tuple[Any, ...]] = {
         "dbt-reconciliation": (
@@ -739,11 +968,19 @@ def verify(history: History) -> None:
         ),
         "dbt-unit": (
             *dbt,
-            *(f"test_type:unit,path:models/{s}" for s in schemas),
+            *(f"test_type:unit,path:models/{s}" for s in (*schemas, "gold_audit")),
             "tag:test_control",
         ),
         # R1 and R3 findings against the planted lists, both ways (ODP-101).
         "planted-compare": ([sys.executable, "scripts/odp_101_planted_compare.py"],),
+        # Every telemetry event, copy and wrong clock against the simulator, per
+        # device and day (ODP-199): R2 alone would accept a wrong reason.
+        "telemetry-compare": (
+            [
+                *(sys.executable, "scripts/odp_199_backfill_compare.py"),
+                *("--start", str(first), "--end", str(last)),
+            ],
+        ),
     }
     for name, run in suites.items():
         try:
@@ -775,6 +1012,7 @@ def status(history: History) -> None:
     end = history.state.end
     print(f"range {FIRST} to {end}, seed {SEED}, scale {SCALE}")
     print(f"chunks loaded: {len(data.get('chunks', []))} of {len(chunks(end))}")
+    print(f"telemetry loaded to: {data.get('telemetry_to', 'no')}")
     print(f"sealed: {data.get('sealed_at', 'no')}")
     for (source, day), reason in rejected_to(end).items():
         print(f"gap: {source} {day} ({reason})")
@@ -801,6 +1039,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if step == "up":
             history.start("postgres", "minio", "trino")
         elif step == "stop":
+            history.stop_kafka()
             history.compose("stop", "stop")
         elif step == "verify":
             verify(history)

@@ -84,20 +84,71 @@ A unit test derives this list from the generator (`tests/unit/infrastructure/tes
 
 1. Fix the end date, then generate the drops into `odp-landing` (101 for an end on 2026-12-20, 14 more per extra week) and the planted lists into `odp-evaluation`.
 2. For each chunk that ends on a Sunday (seven for 2026-12-20, one more per extra week): land its drops, then run the `live-refresh` steps (`bronze` to `dbt-build`) under the run label `bioguardia-history-<last date>`.
-3. Run `verify`. When it passes, seal the history: `load` then refuses to run.
+3. In the last chunk only, just before its `dbt-build`: the telemetry backfill (below).
+4. Run `verify`. When it passes, seal the history: `load` then refuses to run.
 
-The last chunk's `dbt-build` is the published build. Nothing builds after it; `verify` runs dbt tests only, and fails when any `bioguardia_*` table has a commit later than `latest/run.json`.
+The last chunk's `dbt-build` is the published build, for the batch and the telemetry marts. Nothing builds after it; `verify` runs dbt tests only, and fails when any `bioguardia_*` table has a commit later than `latest/run.json`.
 
-The load waits for every blocker of ODP-187 to merge; the loader does not check this. On 2026-12-23 these are still open: ODP-142 and ODP-102 (the telemetry models), ODP-199 (the producer backfill) and ODP-201 (Gold names a day as loaded before the marts have it).
+The load runs on native Linux only (Filipe, 2026-12-23). It refuses a data folder on the disk of `/`, which WSL's is, and a checkout that lacks what a blocker adds: ODP-142, ODP-199, ODP-203, ODP-204 or ODP-102.
 
-The telemetry marts hold data for the history's range (Filipe, 2026-12-23), from ODP-199's backfill. The loader has no telemetry step yet: its command comes from ODP-199, and it must be added before the load. `dbt-build` selects only the models downstream of a pending Silver table, so a telemetry model whose Silver input never ran would be skipped without an error. `verify` compares the checkout's `bioguardia_*` models with the tables in Gold and fails, naming the ones that were not built. Run it from the commit that loaded the history: a later checkout may hold newer models.
+### Telemetry
 
-| Pipeline question | Answer |
+The telemetry marts hold data for the history's range (Filipe, 2026-12-23), from ODP-199's backfill:
+
+```bash
+scripts/telemetry_backfill.sh 2026-10-31 <Monday after the end> bioguardia-history-telemetry
+```
+
+- **Range.** One UTC day more on each side, because reconciliation R2 compares a day only when the stream started before it and reached 15:00 UTC of the next one. The telemetry tables therefore also hold 31 October and the Monday, which have no daily export; R2 does not compare those two.
+- **Wait.** The Monday has to be over in UTC, 21:00 in Brasília. A load that gets there earlier waits.
+- **Kafka.** The backfill's messages carry past timestamps, so any other command that starts Kafka's services deletes the ones Bronze has not read yet. The loader starts none between a failed backfill and its next call. Do not start any by hand either: run `STEP=load` again.
+- **Memory.** When telemetry Silver runs out of memory, resume with `ODP_SPARK_DRIVER_MEMORY=4g make bioguardia-history STEP=load`.
+
+### What `verify` checks
+
+| Check | Fails when |
 | --- | --- |
-| Re-run | A stopped load resumes in its chunk. A drop already in raw is skipped, and the refresh steps skip what is not pending |
-| Failure | The step's error and its log name the chunk. The history stays unsealed until `verify` passes |
-| Unplanned rejection | The load stops. A planned gap that lands stops it too |
+| One seed and scale | A landing manifest names another one, or one is missing |
+| Landed drops, and R1's executions | Raw or Gold differs from the plan and its gaps |
+| Several reserves and states | Activity covers one only |
+| R1 control and lineage | A total or a row is unexplained |
+| Record of loaded days | `mart_bioguardia_export_days` differs from the planned dates and gaps |
+| Telemetry of every UTC day | Silver readings or health lack one of the 24 hours of a day, or Silver alerts lack a day |
+| R2 | A day of the range is not `compared`, except a rejected ops day (`no_counters`), or a finding has a reason nobody planted. `gateway_skipped` counts as one: the backfill has no gateway stop |
+| Every model is built | A `bioguardia_*` model of the checkout has no table. `dbt-build` selects what is downstream of a pending Silver table, so it skips a model whose Silver input never ran without an error |
+| Every mart has rows | A `mart_*` table is empty |
+| Published build | It is not the last chunk's, or a table changed after it |
+| Read access | `governed-metrics-mcp` cannot read a table |
+| dbt | A reconciliation, unit or control test fails |
+| Planted compare (ODP-101) | R1 or R3 findings differ from the planted lists |
+| Telemetry compare (ODP-199) | Events, copies or wrong clocks differ from the simulator's, per device and day |
+
+Run it from the commit that loaded the history: a later checkout may hold newer models.
+
+### Pipeline design checklist
+
+| Question | Answer |
+| --- | --- |
+| Change type | Per contract, unchanged: this load calls the existing steps. Telemetry is append-only by `event_id` |
+| Window and missed windows | Fixed dates from the generator's plan. A date that does not land is a planned gap or stops the load. Late telemetry of a day comes with the next day, which is why the backfill has one more |
+| Re-run | A stopped load resumes at its step. A drop already in raw is skipped, the refresh steps skip what is not pending, and the backfill sends only what is missing. A sealed history refuses a load. A full rebuild is a new load in a new folder |
+| Deletes | Batch deletes arrive in `deleted_records` and are applied by Silver as on any stack. The rejected drops' tombstones never land. Telemetry has none |
+| What a run reads | One chunk's drops, plus what each step reads on any stack; change tables are read whole. The last `dbt-build` reads all the telemetry at once |
 | Reader view | None during the load; readers start after the seal |
-| Disk | The load needs 30 GB free on `/home` and 3 GB on `/`. Spark's shuffle files go to the work volume, not to `/` |
+| Ownership and concurrency | This project's own volumes, one load at a time, in the one lane that runs a stack (ODP-168). Within a chunk, four processes land different dates |
+| Trigger | By hand. It starts nothing downstream |
+| Failure | The step stops the load and names its log; tables keep their last commit. The history stays unsealed until `verify` passes. An unplanned rejection stops the load, and so does a planned gap that lands |
+| Evidence | `verify` on the loaded history. Its gaps, a resumed load and each failure of `verify` are unit tests; re-runs and kills of each step were tested live by the issue that built it |
+
+Disk: a new load needs 50 GB free on `/home` and 10 GB on `/`; the backfill needs 30 GB on `/home` when it starts. Spark's shuffle files go to the work volume, not to `/`. Before generating anything, `load` starts Kafka once and writes to the producer's state volume, so that a volume a container cannot write shows up in the first minutes.
+
+### A failed history
+
+Rename it, never delete it (Filipe, 2026-12-23), and file an issue for the bug. The containers have to go first, because they hold the old folder; this removes no volume and no data:
+
+```bash
+docker compose -p odp-bioguardia-history --profile '*' down
+mv ~/odp-data/bioguardia-history ~/odp-data/bioguardia-history-failed-<date>
+```
 
 The loader does not write the coverage ledger (ADR-0025): `state.json` and the table above are the record.

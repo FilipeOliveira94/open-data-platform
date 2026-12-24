@@ -140,24 +140,42 @@ def test_a_resumed_load_keeps_its_end(history, tmp_path) -> None:
     assert resumed.end == END
 
 
-def test_load_uses_the_fixed_end_throughout(history, tmp_path, monkeypatch) -> None:
-    """A resumed load generates and builds the saved range, whatever the clock."""
+@pytest.fixture
+def loading(history, tmp_path, monkeypatch):
+    """A load whose range is saved, on a stack that records every step.
+
+    ``events`` holds them in order: a command by its log name, a chunk's
+    landing, and a refresh step with its run label.
+    """
     state = history.State(tmp_path)
     state.data = {"chunks": [], "end": LATER.isoformat()}
     monkeypatch.setattr(
         history, "last_released_sunday", lambda now: pytest.fail("recomputed")
     )
+    monkeypatch.setattr(history, "missing_blockers", list)
+    monkeypatch.setattr(
+        history, "utc_now", lambda: datetime(2027, 1, 5, 0, 0, 1, tzinfo=UTC)
+    )
+    monkeypatch.setattr(history.time, "sleep", lambda s: pytest.fail("slept"))
     env = {
         "ODP_HISTORY_ROOT": str(tmp_path),
         **{f"ODP_{n}_BUCKET": n for n in ("LANDING", "EVALUATION", "RAW", "WAREHOUSE")},
     }
     item = history.History(env, state)
-    commands, landed, builds = [], [], []
+    commands, landed, events = {}, [], []
+
+    def run(name: str, command: list) -> float:
+        events.append(name)
+        commands[name] = [str(part) for part in command]
+        return 0.0
+
+    def land(env, first: date, last: date) -> list[str]:
+        landed.append(last)
+        return []
+
     monkeypatch.setattr(history, "require_space", lambda *a: None)
-    monkeypatch.setattr(history, "verify", lambda h: None)
-    monkeypatch.setattr(
-        history, "land_chunk", lambda env, first, last: landed.append(last) or []
-    )
+    monkeypatch.setattr(history, "verify", lambda h: events.append("verify"))
+    monkeypatch.setattr(history, "land_chunk", land)
     monkeypatch.setattr(
         "open_data_platform.object_storage.ensure_bucket", lambda *a: None
     )
@@ -165,15 +183,114 @@ def test_load_uses_the_fixed_end_throughout(history, tmp_path, monkeypatch) -> N
     _put_manifest(s3, LATER)  # inside the saved range, so not refused
     monkeypatch.setattr(item, "client", lambda: s3)
     monkeypatch.setattr(item, "warm_ivy", lambda: None)
-    monkeypatch.setattr(item, "run", lambda n, c: commands.append(list(c)) or 0.0)
-    monkeypatch.setattr(item, "medallion", lambda s, label: builds.append((s, label)))
-    history.load(item)
-    generate = next(c for c in commands if "generate" in c)
-    assert generate[-1] == "2027-01-03"
-    assert landed[-1] == LATER
-    assert len(landed) == 9
-    assert builds[-1] == ("dbt-build", "bioguardia-history-20270103")
-    assert history.State(tmp_path).sealed
+    monkeypatch.setattr(item, "run", run)
+    monkeypatch.setattr(item, "medallion", lambda s, label: events.append((s, label)))
+    return SimpleNamespace(
+        item=item, commands=commands, landed=landed, events=events, path=tmp_path
+    )
+
+
+LAST_LABEL = "bioguardia-history-20270103"
+
+
+def test_load_uses_the_fixed_end_throughout(history, loading) -> None:
+    """A resumed load generates and builds the saved range, whatever the clock."""
+    history.load(loading.item)
+    assert loading.commands["generate"][-1] == "2027-01-03"
+    assert loading.landed[-1] == LATER
+    assert len(loading.landed) == 9
+    builds = [e for e in loading.events if isinstance(e, tuple)]
+    assert builds[-1] == ("dbt-build", LAST_LABEL)
+    assert history.State(loading.path).sealed
+
+
+def test_telemetry_runs_once_before_the_published_build(history, loading) -> None:
+    history.load(loading.item)
+    events = loading.events
+    assert events.count("telemetry") == 1
+    at = events.index("telemetry")
+    assert events[at - 1] == ("stage-quarantine", LAST_LABEL)
+    assert events[at + 1 : at + 3] == ["stop-kafka", ("dbt-build", LAST_LABEL)]
+    # Nothing writes a table after the published build.
+    assert events[at + 3 :] == ["up-trino", "verify"]
+    # One UTC day more on each side of 1 November to 3 January.
+    assert loading.commands["telemetry"] == [
+        "scripts/telemetry_backfill.sh",
+        "2026-10-31",
+        "2027-01-04",
+        "bioguardia-history-telemetry",
+    ]
+
+
+def test_a_resumed_load_does_not_repeat_the_telemetry(history, loading) -> None:
+    """The published build failed after the backfill had finished."""
+    state = loading.item.state
+    earlier = [history.run_label(last) for _, last in history.chunks(LATER)[:-1]]
+    state.data |= {"generated": True, "chunks": earlier, "telemetry_to": "2027-01-04"}
+    history.load(loading.item)
+    assert "telemetry" not in loading.events
+    assert loading.events[-3] == ("dbt-build", LAST_LABEL)
+
+
+def test_a_resumed_backfill_meets_no_other_kafka_command(history, loading) -> None:
+    """Another start of Kafka's services deletes days Bronze has not read."""
+    state = loading.item.state
+    earlier = [history.run_label(last) for _, last in history.chunks(LATER)[:-1]]
+    state.data |= {"generated": True, "chunks": earlier}
+
+    def failing(name: str, command: list) -> float:
+        if name == "telemetry":
+            raise history.HistoryError("telemetry failed")
+        return run(name, command)
+
+    run = loading.item.run
+    loading.item.run = failing
+    with pytest.raises(history.HistoryError, match="telemetry failed"):
+        history.load(loading.item)
+    loading.item.run = run
+    history.load(loading.item)
+    before = loading.events[: loading.events.index("telemetry")]
+    commands = [loading.commands[e] for e in before if isinstance(e, str)]
+    assert commands
+    assert not any("streaming" in c or "kafka" in c for c in commands)
+
+
+def test_the_volumes_are_probed_before_anything_is_generated(history, loading) -> None:
+    history.load(loading.item)
+    events = loading.events
+    probes = ["probe-kafka", "stop-kafka", "probe-telemetry-state", "generate"]
+    at = events.index("probe-kafka")
+    assert events[at : at + 4] == probes
+    assert events.count("probe-kafka") == 1
+
+
+def test_the_backfill_waits_for_its_last_day_to_end(history, monkeypatch) -> None:
+    clock = [datetime(2027, 1, 4, 23, 45, tzinfo=UTC)]
+    slept = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock[0] += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(history, "utc_now", lambda: clock[0])
+    monkeypatch.setattr(history.time, "sleep", sleep)
+    history.wait_until_over(date(2027, 1, 4))
+    assert clock[0] == datetime(2027, 1, 5, tzinfo=UTC)
+    assert slept == [600, 300]
+
+
+def test_load_needs_every_blocker_in_the_checkout(
+    history, loading, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.undo()
+    repo = tmp_path / "repo"
+    for path in list(history.BLOCKERS.values())[:-1]:
+        (repo / path).mkdir(parents=True)
+    assert history.missing_blockers(repo) == ["ODP-102"]
+    monkeypatch.setattr(history, "missing_blockers", lambda: ["ODP-102"])
+    monkeypatch.setattr(loading.item, "run", lambda *a: pytest.fail("ran"))
+    with pytest.raises(history.HistoryError, match="lacks ODP-102"):
+        history.load(loading.item)
 
 
 def test_status_shows_the_saved_range_and_its_gaps(history, tmp_path, capsys) -> None:
@@ -194,11 +311,23 @@ def test_status_shows_the_saved_range_and_its_gaps(history, tmp_path, capsys) ->
 
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("ODP_BIOGUARDIA_SEED", "8"), ("ODP_BIOGUARDIA_SCALE", "1")],
+    [
+        ("ODP_BIOGUARDIA_SEED", "8"),
+        ("ODP_BIOGUARDIA_SCALE", "1"),
+        ("ODP_TELEMETRY_RATE_SCALE", "0.5"),
+    ],
 )
 def test_settings_refuse_another_identity(history, name: str, value: str) -> None:
     with pytest.raises(history.HistoryError, match=name):
         history.settings({"HOME": "/home/someone", name: value})
+
+
+def test_only_the_spark_memory_follows_the_shell(history) -> None:
+    """The way out when telemetry Silver runs out of memory (ODP-199)."""
+    memory = "ODP_SPARK_DRIVER_MEMORY"
+    home = {"HOME": "/home/someone"}
+    assert history.settings(home)[memory] == "2g"
+    assert history.settings({**home, memory: "4g"})[memory] == "4g"
 
 
 def test_settings_replace_the_checkouts_own(history) -> None:
@@ -240,8 +369,8 @@ def test_the_compose_override_pins_the_generator_and_every_volume(history) -> No
         yaml.safe_load((ROOT / name).read_text(encoding="utf-8"))
         for name in history.COMPOSE_FILES
     )
-    pinned = override["services"]["bioguardia-ops-export"]["environment"]
-    assert pinned == history.IDENTITY
+    for service in ("bioguardia-ops-export", "bioguardia-telemetry"):
+        assert override["services"][service]["environment"] == history.IDENTITY
     # A volume missing here would land on Docker's data root, on `/`.
     assert set(override["volumes"]) == set(base["volumes"])
     for name, volume in override["volumes"].items():
@@ -384,18 +513,52 @@ def test_the_planted_compare_accepts_exactly_the_planned_gaps(
     assert missing == shown
 
 
+# The rejected ops drops up to LATER: R2 has no counters for those days.
+UNCOUNTED = ("2026-11-12", "2026-11-23", "2026-11-25", "2026-12-20", "2026-12-22")
+# 31 October to 4 January, in UTC.
+STREAMED = [str(date(2026, 10, 31) + timedelta(days=n)) for n in range(66)]
+
+
+def _joined(entries: list[str]) -> str:
+    return ",".join(sorted(entries))
+
+
+def _telemetry_answers(history) -> dict[str, str]:
+    """What the checks read when all 66 days are loaded and R2 is clean."""
+    inside = STREAMED[1:-1]
+    status = [f"{d} {'no_counters' if d in UNCOUNTED else 'compared'}" for d in inside]
+    reasons = [f"{d} no_counters" for d in UNCOUNTED]
+    for reason in history.R2_PLANTED:
+        reasons += [f"{d} {reason}" for d in inside if d not in UNCOUNTED]
+    completeness, findings = (
+        "mart_bioguardia_stream_completeness",
+        "fct_bioguardia_stream_findings",
+    )
+    # A late upload of 30 October comes with 31 October, so a day more shows.
+    hourly = _joined(["2026-10-30 12", *(f"{d} 24" for d in STREAMED)])
+    return {
+        history.stream_hours("readings"): hourly,
+        history.stream_hours("health"): hourly,
+        history.stream_hours("alerts"): _joined([f"{d} 5" for d in STREAMED]),
+        history.r2_days("day_status", completeness, LATER): _joined(status),
+        history.r2_days("reason", findings, LATER): _joined(reasons),
+        history.RECORD: _joined(history.planned_record(LATER)),
+    }
+
+
 class Trino:
     """Answers verify's queries for a complete, published history."""
 
     def __init__(self, history) -> None:
-        self.answers = {
+        self.rows = "1"
+        self.answers = _telemetry_answers(history) | {
             history.ACTIVITY: "38,5",
             history.R1_EXECUTIONS: ",".join(history.planned_executions(LATER)),
             history.R1_CONTROL: "900,0",
             history.R1_LINEAGE: "800,0",
         }
         self.commit = "2026-12-23T11:59:00Z"
-        self.readable = "bioguardia_shared.a"
+        self.readable = "bioguardia_shared.mart_a"
 
     def __call__(self, statement: str) -> str:
         if statement in self.answers:
@@ -405,9 +568,9 @@ class Trino:
         if "iceberg_readonly.information_schema" in statement:
             return self.readable
         if "information_schema" in statement:
-            return "bioguardia_shared.a"
+            return "bioguardia_shared.mart_a"
         assert statement.startswith("SELECT count(*) FROM iceberg_readonly.")
-        return "1"
+        return self.rows
 
 
 @pytest.fixture
@@ -420,7 +583,7 @@ def loaded(history, tmp_path, monkeypatch):
     manifests, missing = {LATER: 129}, {LATER: []}
     monkeypatch.setattr(history, "check_manifests", lambda c, b, end: manifests[end])
     monkeypatch.setattr(history, "missing_drops", lambda c, b, end: missing[end])
-    monkeypatch.setattr(history, "gold_models", lambda: ["bioguardia_shared.a"])
+    monkeypatch.setattr(history, "gold_models", lambda: ["bioguardia_shared.mart_a"])
     saved = history.State(tmp_path)
     saved.data["end"] = LATER.isoformat()
     saved.save()
@@ -479,12 +642,15 @@ def test_verify_fails_on_each_broken_fact(history, loaded, monkeypatch) -> None:
     trino.commit = "2026-12-23T11:59:00Z"
     trino.readable = ""
     fails("governed-metrics-mcp")
-    trino.readable = "bioguardia_shared.a"
+    trino.readable = "bioguardia_shared.mart_a"
+    trino.rows = "0"
+    fails("every mart has rows")
+    trino.rows = "1"
     _put_run_json(loaded.s3, "make-20261224T000000Z")
     fails("published build")
     _put_run_json(loaded.s3, history.run_label(LATER))
     # A telemetry model with no Silver input: dbt-build skips it silently.
-    models = ["bioguardia_shared.a", "bioguardia_telemetry.b"]
+    models = ["bioguardia_shared.mart_a", "bioguardia_watershed.mart_b"]
     with monkeypatch.context() as patch:
         patch.setattr(history, "gold_models", lambda: models)
         fails("every BioGuardia model is built")
@@ -493,7 +659,59 @@ def test_verify_fails_on_each_broken_fact(history, loaded, monkeypatch) -> None:
         raise history.HistoryError(f"{name} failed")
 
     monkeypatch.setattr(loaded.history, "run", failing_run)
-    fails("dbt-reconciliation, dbt-unit, planted-compare")
+    fails("dbt-reconciliation, dbt-unit, planted-compare, telemetry-compare")
+
+
+@pytest.mark.parametrize(
+    ("query", "old", "new", "check"),
+    [
+        # A day short at either end, a thin day, and a stream that is not there.
+        ("readings", "2026-10-31 24", "2026-10-31 23", "telemetry of every UTC day"),
+        ("health", ",2027-01-04 24", "", "telemetry of every UTC day"),
+        ("alerts", ",2026-12-25 5", "", "telemetry of every UTC day"),
+        ("alerts", None, "", "telemetry of every UTC day"),
+        # The stream did not reach 15:00 UTC of the day after the end.
+        ("status", "2027-01-03 compared", "2027-01-03 open", "R2 compares"),
+        ("status", "2026-12-15 compared", "2026-12-15 no_counters", "R2 compares"),
+        ("status", "2026-12-22 no_counters", "2026-12-22 compared", "R2 compares"),
+        ("status", None, "", "R2 compares"),
+        *(
+            ("reasons", "2026-12-01 clock_skew", f"2026-12-01 {reason}", "R2 compares")
+            for reason in (
+                "unexplained_loss",
+                "gateway_skipped",
+                "explained_above_missing",
+                "unexpected_event",
+                "counters_missing",
+                "event_unidentified",
+                "no_counters",
+            )
+        ),
+        # The record stopped a day early, or lost a gap.
+        ("record", ",bioguardia_ops 2027-01-03 landed", "", "record of loaded days"),
+        ("record", "ops 2026-12-22 gap", "ops 2026-12-22 landed", "record of loaded"),
+    ],
+)
+def test_verify_fails_on_telemetry_that_is_not_whole(
+    history, loaded, query: str, old: str | None, new: str, check: str
+) -> None:
+    answers = loaded.trino.answers
+    names = ("readings", "health", "alerts", "status", "reasons", "record")
+    statement = dict(zip(names, _telemetry_answers(history), strict=True))[query]
+    good = answers[statement]
+    assert old is None or good.count(old) == 1
+    answers[statement] = new if old is None else good.replace(old, new)
+    with pytest.raises(history.HistoryError, match=check):
+        history.verify(loaded.history)
+
+
+def test_the_planned_record_ends_at_each_sources_last_landed_date(history) -> None:
+    """The ops drop of the first possible end was rejected; finance landed."""
+    record = history.planned_record(END)
+    assert "bioguardia_finance 2026-12-20 landed" in record
+    assert "bioguardia_ops 2026-12-19 landed" in record
+    assert not [e for e in record if e.startswith("bioguardia_ops 2026-12-20")]
+    assert len(record) == 50 + 49
 
 
 # --- The published build ---------------------------------------------------------
