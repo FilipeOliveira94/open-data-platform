@@ -5,8 +5,9 @@
 -- whose time did not parse, fire alerts of a device with no version, and
 -- wildfire incidents with no zone. Contract violations of incidents are in the
 -- operations findings and those of devices in the biodiversity findings; they
--- are not repeated here. Written together with the marts: a build that keeps
--- them keeps these too.
+-- are not repeated here. Kept with the marts while telemetry Silver is unchecked
+-- or partly missing. When every telemetry table is gone, the marts keep their
+-- result, but findings with no row about an alert are built again from the drops.
 with reported as (
   select min(export_date) as first_day, max(export_date) as last_day
   from {{ ref('gold_bioguardia_export_days') }}

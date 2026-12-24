@@ -27,8 +27,8 @@
 #   late     One more telemetry day (12-04): only the days whose zone-hours
 #            changed are built again, 12-04 for the first time.
 #
-# After gap and late, run fires again. No live producer may run. A step does not
-# start when it could take / below 15 GB free (exit 3). Output is names, dates,
+# After gap and late, run fires again. No live producer may run. A step that
+# writes data does not start with / near 15 GB free (exit 3). Output is names, dates,
 # counts, checksums, memory and times. Logs go to .local/odp-102/.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -78,6 +78,7 @@ hour_files() { # one line per local day: the last commit and rows of its zone-ho
 }
 
 batch() {
+  room 1
   tm_quiet
   same "the telemetry tables" ready "$(tm_tables_seen)"
   check "the wildfire marts do not exist yet" test \
@@ -132,6 +133,7 @@ metrics() {
 
 rounds() {
   local held
+  room 2
   held="$(findings)"
   tm_idle
   tm_kill
