@@ -32,9 +32,10 @@ Silver remains the **Spark** writer. Gold only reads `iceberg.silver.*`.
 | `bioguardia_operations` | Patrol coverage, quality findings (ODP-103); deforestation alert response time (ODP-138); incident lifecycle, enforcement outcomes (ODP-157) |
 | `bioguardia_restoration` | Planting survival, carbon stock, quality findings (ODP-157) |
 | `bioguardia_reconciliation` | Export control totals, duplicate keys, Bronze-to-Silver row lineage (ODP-101 R1), fines against payments (R3) and the reconciliation findings; generated against landed telemetry events (ODP-142 R2) and their findings |
+| `bioguardia_wildfire` | Fire detection lead times, zone fire risk, quality findings ([below](#wildfire-odp-102), ODP-102) |
 | `gold_audit` | `gold_pending_changes` and `gold_applied_changes`, the bookkeeping of incremental Gold (ODP-103) |
 
-Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)), three BioGuardia reconciliation tables, which are incremental by export execution ([below](#bioguardia-reconciliation-odp-101)), and the three stream completeness tables, which are incremental by day ([below](#stream-completeness-odp-142)). Dimensions are type 1. SCD Type 2 is P4-08 only.
+Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the [wildfire](#wildfire-odp-102) models, the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)), three BioGuardia reconciliation tables, which are incremental by export execution ([below](#bioguardia-reconciliation-odp-101)), and the three stream completeness tables, which are incremental by day ([below](#stream-completeness-odp-142)). Dimensions are type 1. SCD Type 2 is P4-08 only.
 
 ## Incremental Gold by changed period (ODP-103)
 
@@ -119,9 +120,9 @@ Gold holds aggregates and events, never a person's data ([`docs/BIOGUARDIA.md`](
 - Rows: `human_voice` segments and camera images with people (`is_human`) never enter a mart; the unit tests plant both.
 - A new BioGuardia Gold model goes in a `bioguardia_*` folder with the two tests; the CI test needs no change.
 
-Quarantined rows follow the other sources: `quarantine_flag` keeps them in Silver with `_quarantined = true`, the marts count them, and each BioGuardia Gold schema has a `fct_*_quality_findings` model with the contract violations (`silver_action` `flagged`) and its business anomalies. Contract violations come only from the quarantine sidecars of executions in force, which the Silver export manifest names (`bioguardia_quarantine_in_force`): each date at its greatest version (a version 2 supersedes all of version 1 in Silver while the version-1 sidecars stay staged, and a table that version 2 delivers clean has no version-2 sidecar), and for a snapshot table only the latest date that delivered it, as Silver holds that snapshot alone. A finding id includes its sidecar key, so a violation that persists in a snapshot gets a new id each time the snapshot moves to a new date; nothing keys on the id across builds. A change table (`patrols`) keeps the findings of every date in force, so a flagged row that a later date corrects is still reported from its earlier date, as for the other sources. The business anomalies are: `device_unknown`, `patrol_unknown`, `export_date_missing`, `zone_without_reserve` and `event_time_unparsed`; ODP-138 adds `incident_unknown` for an alert whose linked incident is not in Silver and `duration_negative`; ODP-157 adds `incident_unknown` for a notice whose incident is not in Silver (keyed by the notice id; `source_dataset` tells the two apart), `zone_unknown` (a carbon zone-month without a zone area), `soil_analyte_missing` and `survival_pct_out_of_range`. Two flagged values stay in the measures (Filipe, 2026-12-12): a negative fine stays in the enforcement sum, and a lot with `seedlings_count <= 0` stays in the planted counts but leaves the survival weights, where a negative weight would push survival past 100%. A row whose event time is missing or does not parse is reported once, as the contract violation (`null_violation` or `type_mismatch`) of that field (ODP-158). `event_time_unparsed` stays as a guard: it reports a row without an event day that no staged finding explains, so it is zero unless the drop was landed before ODP-158 or the landing rule and Silver disagree. `survival_pct_out_of_range` works the same way: a survival value that landing reported as `out_of_range` is the contract violation only (ODP-188). A row with a date outside its field's [range](data-contracts.md#date-ranges-odp-196) is an `out_of_range` contract violation and still counts in the period of that date (ODP-196). A row whose species or zone does not exist is a `missing_reference` contract violation and stays in the marts under that id (ODP-189); no business anomaly repeats it, except that a canopy survey or soil sample of a missing zone also gives a `zone_unknown` for its zone-month. An `event_time_unparsed` finding is keyed by the Bronze object and row index, never by the source key, because a track point's key is `patrol_id` and `seq`.
+Quarantined rows follow the other sources: `quarantine_flag` keeps them in Silver with `_quarantined = true`, the marts count them, and each BioGuardia Gold schema has a `fct_*_quality_findings` model with the contract violations (`silver_action` `flagged`) and its business anomalies. Contract violations come only from the quarantine sidecars of executions in force, which the Silver export manifest names (`bioguardia_quarantine_in_force`): each date at its greatest version (a version 2 supersedes all of version 1 in Silver while the version-1 sidecars stay staged, and a table that version 2 delivers clean has no version-2 sidecar), and for a snapshot table only the latest date that delivered it, as Silver holds that snapshot alone. A finding id includes its sidecar key, so a violation that persists in a snapshot gets a new id each time the snapshot moves to a new date; nothing keys on the id across builds. A change table (`patrols`) keeps the findings of every date in force, so a flagged row that a later date corrects is still reported from its earlier date, as for the other sources. The business anomalies are: `device_unknown`, `patrol_unknown`, `export_date_missing`, `zone_without_reserve` and `event_time_unparsed`; ODP-138 adds `incident_unknown` for an alert whose linked incident is not in Silver and `duration_negative`; ODP-157 adds `incident_unknown` for a notice whose incident is not in Silver (keyed by the notice id; `source_dataset` tells the two apart), `zone_unknown` (a carbon zone-month without a zone area), `soil_analyte_missing` and `survival_pct_out_of_range`; ODP-102 adds `fire_signal_without_zone`. Two flagged values stay in the measures (Filipe, 2026-12-12): a negative fine stays in the enforcement sum, and a lot with `seedlings_count <= 0` stays in the planted counts but leaves the survival weights, where a negative weight would push survival past 100%. A row whose event time is missing or does not parse is reported once, as the contract violation (`null_violation` or `type_mismatch`) of that field (ODP-158). `event_time_unparsed` stays as a guard: it reports a row without an event day that no staged finding explains, so it is zero unless the drop was landed before ODP-158 or the landing rule and Silver disagree. `survival_pct_out_of_range` works the same way: a survival value that landing reported as `out_of_range` is the contract violation only (ODP-188). A row with a date outside its field's [range](data-contracts.md#date-ranges-odp-196) is an `out_of_range` contract violation and still counts in the period of that date (ODP-196). A row whose species or zone does not exist is a `missing_reference` contract violation and stays in the marts under that id (ODP-189); no business anomaly repeats it, except that a canopy survey or soil sample of a missing zone also gives a `zone_unknown` for its zone-month. An `event_time_unparsed` finding is keyed by the Bronze object and row index, never by the source key, because a track point's key is `patrol_id` and `seq`.
 
-Reconciliation: every Gold model has a test under `dbt/tests/reconciliation/<schema>/` (tag `reconciliation`). The device-based marts reconcile zone-free totals against Silver (detections, individuals, images, camera-days), patrol coverage reconciles fixes and patrol-hours, export days reconcile against both manifests, planting survival reconciles lots, seedlings and exact surviving seedlings per check, carbon stock reconciles surveys and latest soil samples, incidents reconcile one row per Silver incident, enforcement reconciles notices and the exact BRL total, and `gold_pending_changes` checks that no changed day of a driver is left unapplied after a build.
+Reconciliation: every Gold model has a test under `dbt/tests/reconciliation/<schema>/` (tag `reconciliation`). The device-based marts reconcile zone-free totals against Silver (detections, individuals, images, camera-days), patrol coverage reconciles fixes and patrol-hours, export days reconcile against both manifests, planting survival reconciles lots, seedlings and exact surviving seedlings per check, carbon stock reconciles surveys and latest soil samples, incidents reconcile one row per Silver incident, enforcement reconciles notices and the exact BRL total, fire detection reconciles its alerts, hotspots and reports with Silver, zone fire risk reconciles its days and hotspots, and `gold_pending_changes` checks that no changed day of a driver is left unapplied after a build.
 
 One ephemeral helper (`int_order_primary_payment`) supports marketplace marts and is not a Gold table.
 
@@ -192,6 +193,56 @@ R2 compares the telemetry events each device generated (its own daily counters, 
 - **Unchecked or missing Silver.** `dbt-build` asks `lakehouse_state` whether every telemetry Silver run passed its checks, none is running or was killed halfway, and none left a rebuild unfinished. If not, it passes `bioguardia_stream_checked: false`: the three tables keep their last result, the batch marts build as always, and the next ops drop builds R2 again. A stack with no telemetry table reads as an empty stream. R2 also keeps its last result when some of the tables are missing (Bronze streams and Silver has not run yet; the build log names them) or when all of them disappear after their events were counted. To start over after a stream reset, run the three models with `--full-refresh`.
 - **Alarm.** An `unexplained_loss` finding fails the weekly reconciliation test, not the Gold build, as in R1.
 - **Evidence.** `scripts/odp_142_stream_check.sh` runs the live check; `scripts/odp_142_planted_compare.py` compares a day with the planted lists, the simulator and Bronze. Results are in the [epic report](../epics/bioguardia-gold.md#reports).
+
+## Wildfire (ODP-102)
+
+Two marts and a findings model in `bioguardia_wildfire` compare what the ground sensors, the satellite and the field reports saw of each fire. They follow the [telemetry mart rules](#telemetry-marts-by-local-day-odp-204): held while telemetry Silver is unchecked or partly missing, and part of the [record of loaded days](#record-of-loaded-days-odp-201).
+
+| Model | Grain | Build |
+| --- | --- | --- |
+| `mart_bioguardia_fire_detection` | fire (`fire_id`) | Computed whole, written by one `MERGE` (`replace_table`): a late signal can move a fire's start or join two fires. An unchanged fire is not rewritten |
+| `mart_bioguardia_zone_fire_risk` | zone, local (`-03:00`) day | Incremental by local day (`replace_local_days`), from the zone-hours, the hotspots and whether the day's ops drop landed |
+| `fct_bioguardia_wildfire_quality_findings` | finding | Computed whole, written by one `MERGE` |
+
+**Reported days.** Both marts cover the local days between the first and the last landed ops drop. Hotspots and incident reports arrive only with the daily drop, so a later day would show its fires as unseen by the satellite.
+
+**A fire.** No source has a fire id, so a fire is derived: the signals of one zone with no gap above 10 hours (`bioguardia_fire_gap_hours`). A generated fire lasts at most 10 hours and an overpass comes at most about 9 hours after the last one.
+
+| Signal | Source |
+| --- | --- |
+| Alert | `smoke_alarm` and `heat_spike` of `silver.bioguardia_telemetry__alerts`, in the zone the device had at the end of the local day (ODP-175) |
+| Hotspot | `fire_hotspots` with a zone; one without a zone is outside every zone and is left out |
+| Report | Incidents of type `wildfire`. `unauthorized_fire` is not a fire here (Filipe, 2026-12-23) |
+
+- **Leads** are minutes between the first signals of each kind: NULL when one is missing, negative when the signal named first came later.
+- **`sensor_status`** keeps "not detected" apart from "not observed": `alerted`; `silent` when a smoke sensor of the zone reported during the fire and raised nothing; `no_sensor_data` when none reported, which includes a stack without telemetry.
+- **`observation_open`** marks a fire whose 10 hours of silence end after the last landed drop, so a later drop can still extend it. **`export_gap_days`** counts the days without a landed drop where another of its signals could lie.
+- **`fire_id`** is the zone and the first signal in UTC. It can change while a late alert can still arrive (about 25 hours).
+
+**Fire risk** counts signals of the day (Filipe, 2026-12-23). The limits are dbt vars; a changed one needs `--full-refresh`.
+
+| Signal | True when |
+| --- | --- |
+| `smoke_signal` | The highest calibrated `smoke_ppm` is 100 ppm or more |
+| `heat_signal` | The highest `temp_c` of a smoke sensor is 35 °C or more |
+| `hotspot_signal` | A satellite hotspot fell in the zone |
+| `wind_signal` | The mean wind of an hour is 8 m/s or more and another signal is true |
+
+| Signals | `fire_risk_level` |
+| --- | --- |
+| 0 | low |
+| 1 | moderate |
+| 2 | high |
+| 3 | very_high |
+| 4 | extreme |
+
+- The level is an observation of the day. The zone's monthly `fire_risk_class` is an assessment and is not used.
+- A signal that was not observed is NULL and does not count, and `smoke_hours_observed` and `wind_hours_observed` say how much was. The level is NULL when neither smoke nor the satellite was observed, and for zone `unknown`. On a day whose drop did not land, the hotspot columns are NULL and `ops_drop_landed` is false.
+- A zone-day has a row when a smoke or weather sensor reported or a hotspot fell in the zone.
+
+**Findings.** Contract violations of `fire_hotspots`, `event_time_unparsed` for a hotspot without an event day that no violation explains, `device_unknown` for a fire alert of a device without a Type 2 version, and `fire_signal_without_zone` for a wildfire incident without a zone. Violations of incidents and devices are in the operations and biodiversity findings.
+
+**Live check.** `scripts/odp_102_wildfire_check.sh` runs the rounds. `scripts/odp_102_fires_compare.py` compares the marts with the fires the generator made, which the pipeline never reads.
 
 ## Quarantine staging
 

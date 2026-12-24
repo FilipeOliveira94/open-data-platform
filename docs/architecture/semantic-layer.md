@@ -25,6 +25,8 @@ The BioGuardia Gold metrics are dbt `semantic_models` and `metrics` ([ODP-140](h
 | `bioguardia_enforcement_outcomes` | `mart_bioguardia_enforcement_outcomes` | reserve, month, infraction type, offender type, status | `issued_month` (month) | none |
 | `bioguardia_planting_survival` | `mart_bioguardia_planting_survival` | zone, species, planting month, check_day | `planted_month` (month) | zone, species |
 | `bioguardia_carbon_stock` | `mart_bioguardia_carbon_stock` | zone, month | `month_start` (month) | zone |
+| `bioguardia_fire_detection` | `mart_bioguardia_fire_detection` | fire | `first_signal_day` (day) | fire (primary), zone |
+| `bioguardia_zone_fire_risk` | `mart_bioguardia_zone_fire_risk` | zone, local day | `event_day` (day) | zone |
 | `bioguardia_zones` | `dim_bioguardia_zones` | zone | none | zone (primary) |
 | `bioguardia_species` | `dim_bioguardia_species` | species | none | species (primary) |
 
@@ -32,7 +34,7 @@ The two dimension models carry no measure. A mart with a `zone` or `species` ent
 
 ## Metrics that need care
 
-The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` (38 metrics). Only `simple` and `ratio` metrics are used; the unit check refuses other types until it reads their expressions.
+The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` (42 metrics). Only `simple` and `ratio` metrics are used; the unit check refuses other types until it reads their expressions.
 
 | Metric | Aggregation | Read it as |
 | --- | --- | --- |
@@ -44,6 +46,8 @@ The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `t
 | `bioguardia_agb_carbon_stock_mg`, `_soil_`, `_total_` | semi-additive, filtered to measured months | Latest measured month per zone in the period, summed across zones, with no age limit (Filipe, 2026-12-22). See [Carbon stock at the latest measured month](#carbon-stock-at-the-latest-measured-month) |
 | `bioguardia_patrolled_zone_hours` | count of zone-hours | Not a count of patrols: Gold keeps no patrol id |
 | `bioguardia_fines_brl` | exact decimal sum | Fines issued after reduction, not fines paid |
+| `bioguardia_mean_alert_lead_over_report_minutes`, `_over_hotspot_` | average over fires | Only the fires that have both signals; negative when the alert came second. Read it with `bioguardia_fires` by `fire__sensor_status`, which shows the fires no sensor alerted on |
+| `bioguardia_high_fire_risk_zone_days` | count of zone-days | A signal that was not observed does not count, so few high days can also mean few sensors. Not the zone's monthly `fire_risk_class` |
 
 Left out because they do not add up: `cameras_active`, `device_count`, `active_days`, `patrol_count`, `days_landed`, the planting counts (repeated on each check_day row) and the carbon densities.
 

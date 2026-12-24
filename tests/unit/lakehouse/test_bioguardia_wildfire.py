@@ -6,9 +6,11 @@ These checks tie it to the generator's alert types and to the shared rules.
 
 from __future__ import annotations
 
+import importlib.util
 import re
+import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 import yaml
@@ -107,3 +109,75 @@ def test_the_limits_are_the_approved_ones() -> None:
         "bioguardia_fire_heat_c": 35,
         "bioguardia_fire_wind_ms": 8,
     }
+
+
+# --- live-check helpers ------------------------------------------------------
+
+
+def _script(path: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(Path(path).stem, ROOT / path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_fires_comparator_names_days_and_fields_never_a_zone() -> None:
+    compare = _script("scripts/odp_102_fires_compare.py")
+    noon = 1795878000  # 2026-11-28 12:00 local
+    fire = ("PLANTED-ZONE", (noon, noon + 60, None), (2, 1, 0))
+    assert compare.differences([fire], [fire]) == []
+    late = ("PLANTED-ZONE", (noon + 1, noon + 60, None), (1, 1, 0))
+    assert compare.differences([fire], [late]) == [
+        "2026-11-28: a fire differs in first_alert_at, alert_count"
+    ]
+    # A fire split in two, and one with no row.
+    assert len(compare.differences([fire], [late, late])) == 2
+    [missing] = compare.differences([fire], [])
+    [extra] = compare.differences([], [fire])
+    assert "has no row" in missing
+    assert "no generated fire" in extra
+    assert "PLANTED" not in missing + extra
+
+
+def test_the_build_cost_reads_the_statements_that_write_one_table() -> None:
+    cost = _script("scripts/lib/trino_build_cost.py")
+    sql = cost.writes_sql("gold.mart", "2026-12-23T10:00:00Z")
+    assert 'strpos(query, \'"gold"."mart"\') > 0' in sql
+    for statement in (
+        '/* {"app": "dbt"} */\n  create table "iceberg"."gold"."mart" as (',
+        'create or replace table "iceberg"."gold"."mart" as (',
+        'MERGE INTO "iceberg"."gold"."mart" as dbt_internal_dest',
+    ):
+        assert re.match(cost.WRITES, statement), statement
+    assert not re.match(cost.WRITES, 'select 1 from "gold"."mart"')
+    for table, since in (
+        ("gold.mart' or 'a", "2026-12-23T10:00:00Z"),
+        ("gold.mart", "2026-12-23T10:00:00"),
+        ("gold.mart", "now') or ('"),
+    ):
+        with pytest.raises(ValueError, match="schema.table|time zone|isoformat"):
+            cost.writes_sql(table, since)
+
+
+def test_the_build_cost_prints_no_query_text() -> None:
+    cost = _script("scripts/lib/trino_build_cost.py")
+    line = cost.summary(
+        {
+            "query": "PLANTED-SQL",
+            "updateType": "CREATE TABLE",
+            "state": "FINISHED",
+            "queryStats": {
+                "elapsedTime": "1.50s",
+                "peakUserMemoryReservation": "10B",
+                "peakTotalMemoryReservation": "20B",
+                "physicalInputPositions": 7,
+            },
+        }
+    )
+    assert line == (
+        "CREATE_TABLE FINISHED elapsed=1.50s peak_user_memory=10B "
+        "peak_total_memory=20B input_rows=7"
+    )
