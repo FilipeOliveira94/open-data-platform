@@ -1120,16 +1120,18 @@ def test_telemetry_silver_equals_the_oracle() -> None:
         s.sql(s.cleanup(), "cleanup")
 
     # Every write of hours sorted by event_hour: on tables without the property
-    # (runs 1 to 5) and in the rebuild. Four readings tables, two health ones.
-    both, readings_only = ["event_hour"] * 6, ["event_hour"] * 4
+    # (runs 1 to 5) and in the rebuild. Four readings tables, two health ones,
+    # two alerts ones; the upgrade writes the alerts ones alone.
+    every, readings_only = ["event_hour"] * 8, ["event_hour"] * 4
     assert s.sorts == {
-        "r1": both,
-        # The killed job's label is r2 too: its retry's writes replace it here.
-        "r2": both,
+        "r1": every,
+        # The killed jobs' label is r2 too: the retry's writes replace theirs.
+        "r2": every,
         "r3": readings_only,
         "r4": [],
-        "r5": both,
-        "r6": both,
+        "r5": every,
+        "r6": every,
+        "r7": ["event_hour"] * 2,
     }
 
     # Every table equals the oracle after each run that wrote it.

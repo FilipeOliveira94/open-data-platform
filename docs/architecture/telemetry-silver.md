@@ -90,9 +90,9 @@ The heap is not the whole footprint: the containers peaked at 7.9 GB (370 hours)
 
 - Landed distinct events per device, day and stream: readings and health are the Silver rows plus quarantine (a quarantined event is landed). R2 takes alerts from Bronze `bioguardia_telemetry__alerts` (distinct `event_id`), because it counts every landed id, quarantined ones included, so alerts Silver does not change its numbers; and the gateway-skipped class from Bronze `bioguardia_telemetry__gateway` (`skipped_detail`, deduplicated by `record_id`).
 - The day comes from `event_id` (`<device>-<yyyymmdd>-...`, the true emission day), not from `event_time`, which a skewed clock moves.
-- ODP-204 (watershed) and ODP-102 (wildfire): calibrated readings, the zone-hour aggregates on the ODP-175 zone rule, and alerts (high water, smoke and heat). An alert has no zone: the mart joins the devices Type 2 table for it.
 - `_copies` gives the duplicates per event.
 - R2 finds changed hours from the tables' `$files` metadata and the day a stream has passed from the accepted `event_time` per Kafka partition, not from `telemetry_changed_hours` or the run row's watermark ([gold layer](gold-layer.md#stream-completeness-odp-142)). `dbt-build` calls `telemetry_silver.checks_passed`: while a run is in flight or was killed, a run's check is `open` or `failed`, or a rebuild or backfill is unfinished, R2 keeps its last result.
+- ODP-204 (watershed) and ODP-102 (wildfire): calibrated readings, the zone-hour aggregates on the ODP-175 zone rule, and alerts (high water, smoke and heat). An alert has no zone: the mart joins the devices Type 2 table for it.
 
 ## Limits
 
@@ -105,13 +105,12 @@ The heap is not the whole footprint: the containers peaked at 7.9 GB (370 hours)
 - With no recorded run and an open devices check, a run waits (exit 99, the DAG task shows skipped) until the check passes; it says so in its log line.
 - If a run is killed after some commits and a devices write then opens the Type 2 check, the retry keeps the last recorded devices snapshot: hours restated at the newer one sit beside aggregates at the older one until the check passes and a later run reads the change.
 - Dedup and the Silver-or-quarantine check work per hour, on the premise that copies of an event share `event_time` (the producer re-sends the same message).
-- During a gateway replay that lags by more than 2 hours, an event from a clock 2 hours ahead is no longer ahead of its `gateway_time`, so it passes the window and lands in the wrong hour ([ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191)).
+- During a gateway replay that lags by more than 2 hours, an event from a clock 2 hours ahead is no longer ahead of its `gateway_time`, so it passes the window and lands in the wrong hour, alerts included ([ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191)).
 - A metric that is missing or does not parse is NULL; `value_count` below `reading_count` in the device-hour table counts them.
 - Health and alerts have no aggregates; the gateway topic has no Silver table (R2 reads Bronze).
 - An alert keeps `alert_type`, `severity` and `confidence` as sent. A value outside the documented list or range is not quarantined, and one that is missing or does not parse is NULL.
-- The first run that reads a stream whole does not count its old events in `after_watermark`: the watermark comes from runs that never read that stream.
-- The clock limit of ODP-191 applies to alerts too: after a gateway stop of more than 2 hours, an accepted alert can sit up to 2 hours late.
-- Past days are loaded four days at a time, each piece with one run ([telemetry backfill](telemetry-backfill.md)); the clock window compares with their scheduled send time.
+- The first run that reads a stream whole does not count its old events in `after_watermark`: the watermark comes from runs that never read that stream. The three streams share it, so one that lands ahead of another's backlog raises the backlog's count. The count is only reported: it selects no hour and no row.
+- Past days are loaded a week at a time, each piece with one run ([telemetry backfill](telemetry-backfill.md)); the clock window compares with their scheduled send time.
 
 ## Operations
 

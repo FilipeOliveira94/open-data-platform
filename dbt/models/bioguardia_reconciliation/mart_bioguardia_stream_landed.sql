@@ -2,8 +2,8 @@
 
 -- R2 step 1 (ODP-142): the telemetry events that landed, per device, UTC day
 -- and stream. Readings and health are the Silver rows plus the quarantine (a
--- quarantined event landed); alerts are the distinct Bronze ids (no Silver
--- yet, ODP-102).
+-- quarantined event landed); alerts are the distinct Bronze ids, the same
+-- events as Silver plus its quarantine (ODP-203).
 --   clock_date   UTC date of the event_time the device wrote, the partition
 --                read; 1970-01-01 when it did not parse. Only for incremental
 --                builds: a wrong clock moves it.

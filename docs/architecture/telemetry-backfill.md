@@ -11,7 +11,7 @@ make telemetry-backfill FROM=2026-11-08 TO=2026-11-14 LABEL=week-2
 
 `ODP_BIOGUARDIA_SEED`, `ODP_BIOGUARDIA_SCALE`, `ODP_TELEMETRY_RATE_SCALE` and `ODP_TELEMETRY_BUFFER_HOURS` come from the shell or `.env`. The target starts PostgreSQL, MinIO and Trino and creates the Iceberg catalog. A loader that has them running calls `scripts/telemetry_backfill.sh FROM TO [LABEL]`.
 
-The range is worked in pieces of 4 days (`ODP_BACKFILL_PIECE_DAYS`, 1 to 7). For each piece:
+The range is worked in pieces of 7 days (`ODP_BACKFILL_PIECE_DAYS`, 1 to 7). For each piece:
 
 | Stage | What it does |
 | --- | --- |
@@ -60,13 +60,13 @@ The next `docker compose` call that starts `kafka-init` applies the usual values
 | `gateway_time`, `kafka_ts` | The wall clock when sent | The scheduled send time, up to months before `_ingested_at` |
 | Producer stops | Gateway records, events skipped, copies re-sent after a crash | None: no gateway record, `_copies` holds only the planted retransmissions |
 | Lag | A few seconds, more while catching up | None |
-| Bronze and Silver runs | Every 2 minutes and every hour | One drain and one Silver run per piece of 4 days |
+| Bronze and Silver runs | Every 2 minutes and every hour | One drain and one Silver run per piece of 7 days |
 
 A live producer started later resumes from the end of the backfill. It replays the last hours the device buffer allows and records the stop on the gateway topic, like after any other stop. It does not read the backfill's state, so give it the same seed, scale, rate and buffer: `make telemetry-bronze-up` takes them from `.env.example` and `.env`, over the shell's.
 
 ## R2
 
-[R2](telemetry-silver.md#what-r2-odp-142-and-odp-102-read) compares day D when the stream started before D and has reached 15:00 UTC of D+1. To have days A to B compared, backfill A-1 to B+1. The BioGuardia history (ODP-187) starts on 1 November 2026 and ends on the last Sunday released when it loads, so its telemetry runs from 31 October to the Monday after that Sunday. The last step can run only after that Monday ends in UTC, 21:00 in Brasília (Filipe, 2026-12-23).
+[R2](telemetry-silver.md#what-r2-odp-142-and-gold-read) compares day D when the stream started before D and has reached 15:00 UTC of D+1. To have days A to B compared, backfill A-1 to B+1. The BioGuardia history (ODP-187) starts on 1 November 2026 and ends on the last Sunday released when it loads, so its telemetry runs from 31 October to the Monday after that Sunday. The last step can run only after that Monday ends in UTC, 21:00 in Brasília (Filipe, 2026-12-23).
 
 ## Pipeline design checklist
 
@@ -85,7 +85,7 @@ A live producer started later resumes from the end of the backfill. It replays t
 
 ## Live check
 
-`scripts/odp_199_backfill_check.sh drops load compare r2 again live`, on fresh volumes: 29 October to 1 November in two pieces, seed 7, scale 0.1. It kills the producer inside a day and a Silver run after a commit, and compares Bronze and Silver with the simulator per device and day.
+`scripts/odp_199_backfill_check.sh drops load compare r2 again week live`, on fresh volumes: 29 October to 1 November in two pieces, seed 7, scale 0.1. It kills the producer inside a day and a Silver run after a commit, and compares Bronze and Silver with the simulator per device and day.
 
 First run on 2026-12-23, without the `r2` step, which needs ODP-142 on `main` (own Compose project on fresh volumes, 16 cores, 30 GB of memory, other containers running):
 
@@ -98,7 +98,7 @@ First run on 2026-12-23, without the `r2` step, which needs ODP-142 on `main` (o
 | Planted skews | 135 events `clock_ahead` and 135 `clock_behind`; the 2 planted devices and no other |
 | ODP-99 reference | 0 differing rows on the six Silver tables |
 | Same range again | 0 messages; Bronze and Silver with the same rows and checksums; 316 s |
-| 2 to 8 November, one piece of 7 days | Silver failed out of memory at 2 GB; the same call with 4 GB finished it (446 s, 4.9 GB container peak) |
+| 2 to 8 November, one piece of 7 days | Silver failed out of memory at 2 GB, the cause that [ODP-207](telemetry-silver.md#memory-and-event-hours-odp-207) fixed; the same call with 4 GB finished it (446 s) |
 | 9 to 12 November, one piece of 4 days | Passed at 2 GB: 111 hours, 280 s of Silver, 3.4 GB container peak |
 | All 15 days against the simulator and the counters | 76,650 groups and 45,949 device-days: 0 differing |
 | Live producer started after it | One gateway record of the stop; Bronze drained across the switch, 0 problems. Kafka had deleted the past days by then |
@@ -119,6 +119,6 @@ During the 4-day and 7-day runs, free disk fell by up to 8 GB below its value at
 ## Limits
 
 - One producer process; the days of a range are sent in order.
-- Silver at the default 2 GB Spark heap handles 4 days and runs out of memory at 7 ([its limits](telemetry-silver.md#limits)). When the silver stage fails that way, smaller pieces do not help, because the retry reads everything since the last recorded run: make the same call with `ODP_SPARK_DRIVER_MEMORY=4g`.
+- A piece of 7 days needs about 8 GB of free disk while it runs, mostly the temporary files of Silver ([its limits](telemetry-silver.md#limits)). After a failed silver stage, a smaller piece does not make the retry smaller: it reads everything since the last recorded run.
 - Nothing can be sent before the first day already sent, or to topics that hold live messages. Use fresh volumes for that.
 - The state volume, the Kafka volume, the stream checkpoints and the lakehouse go together. With the state or the Kafka volume alone removed, the command refuses the topics; with both removed and Bronze still filled, the script refuses empty topics. `telemetry backfill` alone does not look at Bronze, so on volumes used before run the script.

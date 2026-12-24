@@ -78,7 +78,8 @@
   (clock_date, stream, source_state). It reads Iceberg metadata only. The
   sequence number is the commit that wrote a file, so any rewrite of an hour
   changes it. Rows with no event time (quarantine) are the date 1970-01-01.
-  Alerts have no Silver yet (ODP-102): their clock date is Bronze's event_day.
+  Alerts are read from Bronze, where every landed id is, although Silver has
+  them since ODP-203: their clock date is Bronze's event_day.
 #}
 {% macro bioguardia_stream_source_state() -%}
 (

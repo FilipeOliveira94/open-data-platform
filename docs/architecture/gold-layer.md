@@ -169,13 +169,13 @@ R2 compares the telemetry events each device generated (its own daily counters, 
 
 | Model | Grain | What it holds |
 | --- | --- | --- |
-| `mart_bioguardia_stream_landed` | clock date, UTC day, stream, device | Distinct events that landed, extra copies, events quarantined for a wrong clock, and where the group starts in Kafka. Readings and health are Silver plus its quarantine (a quarantined event landed); alerts are the distinct ids in Bronze until ODP-102 gives them a Silver table |
+| `mart_bioguardia_stream_landed` | clock date, UTC day, stream, device | Distinct events that landed, extra copies, events quarantined for a wrong clock, and where the group starts in Kafka. Readings and health are Silver plus its quarantine (a quarantined event landed); alerts are the distinct ids in Bronze, the same events as Silver plus its quarantine (ODP-203) |
 | `mart_bioguardia_stream_completeness` | UTC day, device | Generated, landed and missing per stream; the missing events of the device split into `device_dropped`, `gateway_skipped` and `unexplained`; `explained_above_missing`; `day_status` |
 | `fct_bioguardia_stream_findings` | finding | One finding per device and reason on a compared day, one per stream for duplicates and ids that name no device, one per day that is not compared. Keys and counts only |
 
 - **Days.** The day of an event comes from its `event_id` (`<device>-<yyyymmdd>-<R|H|A><position>`), so a wrong clock does not move it to another day's count.
 - **Causes.** Missing events go to the device's own dropped count first, then to the gateway's skipped count, and the rest is `unexplained`. Both sources count per device and day, not per stream, so the classes do too (Filipe, 2026-12-22). When the causes add up to more than the loss, the excess is an `explained_above_missing` finding, because a count that is too high could hide a real loss of up to that size. A producer that stops again before it saves a checkpoint reports the same stop twice; R2 counts it once, by its `last_checkpoint`.
-- **Reading bursts.** A `reading_burst` finding compares a device with the median of its type that day. The type comes from the devices Type 2 version valid on the day, behind the same guard as the device marts (ODP-175), so a later change of the devices table never changes the findings of a past day. The findings model fails, and the other two tables still build, while that Type 2 table lags Silver.
+- **Reading bursts.** A `reading_burst` finding compares a device with the median of its type that day. The type comes from the devices Type 2 version valid on the day, behind the same guard as the device marts (ODP-175), so a later change of the devices table never changes the findings of a past day. A device with no version that day gets no `reading_burst`. The findings model fails, and the other two tables still build, while that Type 2 table lags Silver.
 - **Which days are measured.** `day_status` is one value per day, and the loss columns are NULL unless it is `compared`:
 
 | `day_status` | Rule |

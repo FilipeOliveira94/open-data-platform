@@ -2,10 +2,11 @@
 
 Per device, UTC day of the event id, stream and quarantine reason, the number
 of events, the sum and the weighted sum of their sequence numbers, and the
-copies must equal the model's. Readings and health are read from Silver and its
-quarantine, alerts from Bronze. For every day before the last one, the events
-must also equal ``device_daily_counters`` (generated less dropped) in the
-simulator's day plan, which the daily export writes.
+copies must equal the model's. The three streams are read from Silver and its
+quarantine, and alerts also from Bronze, which has no reason. For every day
+before the last one, the events in Silver must also equal
+``device_daily_counters`` (generated less dropped) in the simulator's day plan,
+which the daily export writes.
 
 Prints counts only, never a device or event id. Exit 1 on a difference.
 
@@ -30,6 +31,7 @@ from open_data_platform.streaming import telemetry_silver_rules as r
 
 Key = tuple[str, str, str, str]  # stream, device, day, reason
 STREAMS = {"R": "readings", "H": "health", "A": "alerts"}
+BRONZE_ALERTS = "B"  # the same alerts, read from Bronze
 
 
 def model_day(day: date, first: date) -> dict[Key, list[int]]:
@@ -72,11 +74,21 @@ def model(days: list[date]) -> dict[Key, list[int]]:
     return out
 
 
+def bronze_alerts(expected: dict[Key, list[int]]) -> dict[Key, list[int]]:
+    """What Bronze must hold of the model's alerts: every reason together."""
+    out: dict[Key, list[int]] = defaultdict(lambda: [0, 0, 0, 0])
+    for (mark, device, day, _), values in expected.items():
+        if mark == "A":
+            key = (BRONZE_ALERTS, device, day, "")
+            out[key] = [a + b for a, b in zip(out[key], values, strict=True)]
+    return dict(out)
+
+
 def lake() -> dict[Key, list[int]]:
     ident = "substr(event_id, -16, 8), substr(event_id, 1, length(event_id) - 17)"
     seq = "cast(substr(event_id, -6) AS bigint)"
     selects = []
-    for mark in "RH":
+    for mark in STREAMS:
         for table, reason in (("", "''"), ("_quarantine", "reason")):
             name = r.qualified(f"{STREAMS[mark]}{table}")
             selects.append(
@@ -85,9 +97,9 @@ def lake() -> dict[Key, list[int]]:
                 " GROUP BY 1, 2, 3, 4"
             )
     selects.append(
-        f"SELECT 'A', {ident}, '', count(DISTINCT event_id), sum(DISTINCT {seq}),"
-        f" sum({seq}), count(*) FROM iceberg.bronze.bioguardia_telemetry__alerts"
-        " GROUP BY 1, 2, 3, 4"
+        f"SELECT '{BRONZE_ALERTS}', {ident}, '', count(DISTINCT event_id),"
+        f" sum(DISTINCT {seq}), sum({seq}), count(*)"
+        " FROM iceberg.bronze.bioguardia_telemetry__alerts GROUP BY 1, 2, 3, 4"
     )
     out: dict[Key, list[int]] = {}
     for sql in selects:
@@ -111,8 +123,9 @@ def against_counters(found: dict[Key, list[int]], days: list[date]) -> int:
     config = WorldConfig.from_env()
     fleet = fleet_for(build_world(config))
     events: Counter[tuple[str, str]] = Counter()
-    for (_, device, day, _), values in found.items():
-        events[(device, day)] += values[0]
+    for (mark, device, day, _), values in found.items():
+        if mark != BRONZE_ALERTS:
+            events[(device, day)] += values[0]
     differing = checked = 0
     for day in days:
         plan = fleet.plan(day)
@@ -139,23 +152,18 @@ def main() -> int:
     found = expected if args.model_only else lake()
     reasons: Counter[str] = Counter()
     for (mark, _, _, reason), values in expected.items():
-        # Bronze has no quarantine: an alert's clock reason is not stored.
         reasons[f"{STREAMS[mark]} {reason or 'accepted'}"] += values[0]
     for name, events in sorted(reasons.items()):
         print(f"model {name}: {events:,} events")
-    alerts: dict[Key, list[int]] = defaultdict(lambda: [0, 0, 0, 0])
-    for key in [k for k in expected if k[0] == "A"]:
-        same = (*key[:3], "")
-        values = expected.pop(key)
-        alerts[same] = [a + b for a, b in zip(alerts[same], values, strict=True)]
-    expected.update(alerts)
+    expected.update(bronze_alerts(expected))
     differing = sum(
         expected.get(key) != found.get(key) for key in expected.keys() | found.keys()
     )
-    copies = sum(v[3] - v[0] for v in found.values())
+    silver = [v for k, v in found.items() if k[0] != BRONZE_ALERTS]
+    copies = sum(v[3] - v[0] for v in silver)
     print(
         f"groups compared: {len(expected):,}, differing {differing};"
-        f" {sum(v[0] for v in found.values()):,} events, {copies:,} extra copies"
+        f" {sum(v[0] for v in silver):,} events, {copies:,} extra copies"
     )
     # The first day lacks nothing of its own; the last waits for later uploads.
     return 1 if differing + against_counters(found, days[:-1]) else 0
