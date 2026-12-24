@@ -87,6 +87,12 @@ unit_tests:
   - &no_planting_survival
     input: ref('mart_bioguardia_planting_survival')
     rows: []
+  - &no_river_gauge_hours
+    input: ref('mart_bioguardia_river_gauge_hours')
+    rows: []
+  - &no_soil_drought
+    input: ref('mart_bioguardia_soil_drought')
+    rows: []
   - &no_species_activity
     input: ref('mart_bioguardia_species_activity')
     rows: []
@@ -130,6 +136,8 @@ unit_tests:
   - *no_incident_lifecycle
   - *no_patrol_coverage
   - *no_planting_survival
+  - *no_river_gauge_hours
+  - *no_soil_drought
   - *no_species_activity
   - *no_zone_diversity
   - *no_fire_detection
@@ -160,6 +168,8 @@ unit_tests:
   - *no_incident_lifecycle
   - *no_patrol_coverage
   - *no_planting_survival
+  - *no_river_gauge_hours
+  - *no_soil_drought
   - *no_species_activity
   - *no_zone_diversity
   - *no_fire_detection

@@ -1,0 +1,213 @@
+version: 2
+# BioGuardia watershed Gold (ODP-204), from telemetry Silver. Both marts are
+# rebuilt by local day (macros/gold_local_days.sql) and held while telemetry
+# Silver cannot be read (macros/bioguardia_telemetry.sql).
+models:
+- name: mart_bioguardia_river_gauge_hours
+  description: >-
+    River level and flood alerts per gauge and local (-03:00) hour: minimum,
+    mean and maximum of the calibrated water level in cm, and the high and
+    critical water-level alerts. One row per gauge and hour with a reading or
+    an alert, from the first landed ops export date on. An hour with alerts
+    only has no level. The zone is the gauge's zone at the end of the local
+    day (ODP-175). In the generated data the alerts are drawn at random and do
+    not line up with high levels. Incremental by local day.
+  config:
+    meta:
+      # Every row comes from a reading or an alert.
+      telemetry_evidence: "true"
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          device_id: varchar
+          zone_id: varchar
+          hour_start: timestamp
+          event_day: date
+          reading_count: bigint
+          value_count: bigint
+          level_cm_min: double
+          level_cm_mean: double
+          level_cm_max: double
+          high_alerts: bigint
+          critical_alerts: bigint
+          provisional: boolean
+          day_build_id: varchar
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - device_id
+        - hour_start
+  columns:
+  - name: device_id
+    data_tests:
+    - not_null
+  - name: zone_id
+    description: The gauge's zone at the end of the local day; unknown without a devices version.
+    data_tests:
+    - not_null
+  - name: hour_start
+    description: Start of the local (-03:00) hour, without an offset.
+    data_tests:
+    - not_null
+  - name: event_day
+    data_tests:
+    - not_null
+  - name: value_count
+    description: Readings with a calibrated level; below reading_count when a level is missing or the gauge has no devices version.
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+  - name: level_cm_min
+    data_tests:
+    - finite
+  - name: level_cm_mean
+    data_tests:
+    - finite
+  - name: level_cm_max
+    data_tests:
+    - finite
+  - name: high_alerts
+    description: Alerts water_level_high. A flood that turns critical has one of each type.
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+  - name: critical_alerts
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+  - name: provisional
+    description: >-
+      True for a day after the last landed ops export date: the day may be
+      unfinished. Metrics leave it out. It turns false in the build after a
+      drop of that day or a later one lands.
+    data_tests:
+    - not_null
+  - name: day_build_id
+    description: Fingerprint of the input files the day was built from.
+    data_tests:
+    - not_null
+- name: mart_bioguardia_soil_drought
+  description: >-
+    Soil-moisture drought index per zone and local (-03:00) day. The day's
+    moisture is the mean of the zone's hourly means of calibrated volumetric
+    water content; the index is the Soil Water Deficit Index, 10 x (moisture -
+    field capacity) / (field capacity - wilting point), with the limits of
+    clay (vars bioguardia_soil_field_capacity_pct and
+    bioguardia_soil_wilting_point_pct). One row per zone and day with a soil
+    reading, from the first landed ops export date on. The generated data has
+    no dry spells: the index differs between zones and barely moves over time.
+    Incremental by local day.
+  config:
+    meta:
+      # Every row comes from a reading.
+      telemetry_evidence: "true"
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          zone_id: varchar
+          event_day: date
+          device_count: bigint
+          observed_hours: bigint
+          vwc_pct_mean: double
+          swdi: double
+          drought_level: varchar
+          provisional: boolean
+          day_build_id: varchar
+  - gold_boundary
+  - unique_combination:
+      arguments:
+        combination:
+        - zone_id
+        - event_day
+  columns:
+  - name: zone_id
+    description: The zone telemetry Silver gave the hour; unknown for sensors without a devices version.
+    data_tests:
+    - not_null
+  - name: event_day
+    data_tests:
+    - not_null
+  - name: device_count
+    description: The most soil sensors that reported in one hour of the day.
+  - name: observed_hours
+    description: Hours of the day with a moisture value, 24 on a full day.
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+          max_value: 24
+  - name: vwc_pct_mean
+    description: Volumetric water content in percent, rounded to 6 decimals so a rebuild gives the same value.
+    data_tests:
+    - finite
+  - name: swdi
+    description: NULL without a moisture value, and for zone unknown.
+    data_tests:
+    - finite
+  - name: drought_level
+    description: >-
+      none at an index of 0 or more, mild from -2 to below 0,
+      moderate_or_worse below -2. NULL without an index. Severe and extreme
+      are not told apart: no source for their limits was confirmed (Filipe,
+      2026-12-23).
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - none
+          - mild
+          - moderate_or_worse
+  - name: provisional
+    description: >-
+      True for a day after the last landed ops export date: the index may
+      cover part of the day (observed_hours). Metrics leave it out.
+    data_tests:
+    - not_null
+  - name: day_build_id
+    description: Fingerprint of the input files the day was built from.
+    data_tests:
+    - not_null
+- name: fct_bioguardia_watershed_findings
+  description: >-
+    Business anomalies of the watershed marts, one row per gauge or zone and
+    local day: device_unknown (no devices version at the end of the day) and
+    zone_unknown (a zone id that zones lacks). Provisional days are included.
+    Contract violations of devices are in the biodiversity findings.
+  data_tests:
+  - column_types:
+      arguments:
+        exact: true
+        expected:
+          finding_id: varchar
+          issue_class: varchar
+          reason: varchar
+          source_dataset: varchar
+          business_key: varchar
+          field: varchar
+          detail: varchar
+  - gold_boundary
+  columns:
+  - name: finding_id
+    data_tests:
+    - not_null
+    - unique
+  - name: reason
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - device_unknown
+          - zone_unknown
+  - name: business_key
+    description: The local day and the gauge id or zone id.
+    data_tests:
+    - not_null
+    - gold_boundary_keys

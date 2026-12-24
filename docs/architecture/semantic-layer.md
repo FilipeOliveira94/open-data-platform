@@ -7,6 +7,8 @@ The BioGuardia Gold metrics are dbt `semantic_models` and `metrics` ([ODP-140](h
 - A measure is defined only where the mart column adds up over every dimension its semantic model exposes. A column that does not (a distinct count, an index, a percentage, a value repeated across rows) becomes a ratio of two additive sums, an average with a description that says what it averages, or nothing.
 - Every column a semantic model or metric reads, including `expr` and metric filters, is a declared `column_types` column of its model and is allowed by the Gold boundary (`docs/BIOGUARDIA.md`). An `expr` holds column names, SQL words and literals only.
 - Every metric has a `description` and `config.meta.grain`: the mart grain and the grouping it is valid at. When a sum is only meaningful grouped by a dimension (method, species, check_day), both say so.
+- A maximum may be a measure: the maximum of a group's maximums is the group's maximum, whatever the grouping. Its description says it is not a sum.
+- A mart with `provisional` rows (days after the last landed drop, ODP-204) has `provisional = false` in the filter of each of its metrics. A unit test requires it.
 - The time dimension is the mart's own time column at its grain (`agg_time_dimension`).
 - Reconciliation marts (`bioguardia_reconciliation`) and the `fct_*_quality_findings` tables are control tables with no semantic model.
 
@@ -25,6 +27,8 @@ The BioGuardia Gold metrics are dbt `semantic_models` and `metrics` ([ODP-140](h
 | `bioguardia_enforcement_outcomes` | `mart_bioguardia_enforcement_outcomes` | reserve, month, infraction type, offender type, status | `issued_month` (month) | none |
 | `bioguardia_planting_survival` | `mart_bioguardia_planting_survival` | zone, species, planting month, check_day | `planted_month` (month) | zone, species |
 | `bioguardia_carbon_stock` | `mart_bioguardia_carbon_stock` | zone, month | `month_start` (month) | zone |
+| `bioguardia_river_gauge_hours` | `mart_bioguardia_river_gauge_hours` | gauge, local hour | `hour_start` (hour) | zone |
+| `bioguardia_soil_drought` | `mart_bioguardia_soil_drought` | zone, local day | `event_day` (day) | zone |
 | `bioguardia_fire_detection` | `mart_bioguardia_fire_detection` | fire | `first_signal_day` (day) | fire (primary), zone |
 | `bioguardia_zone_fire_risk` | `mart_bioguardia_zone_fire_risk` | zone, local day | `event_day` (day) | zone |
 | `bioguardia_zones` | `dim_bioguardia_zones` | zone | none | zone (primary) |
@@ -34,7 +38,7 @@ The two dimension models carry no measure. A mart with a `zone` or `species` ent
 
 ## Metrics that need care
 
-The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` (42 metrics). Only `simple` and `ratio` metrics are used; the unit check refuses other types until it reads their expressions.
+The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` (45 metrics). Only `simple` and `ratio` metrics are used; the unit check refuses other types until it reads their expressions.
 
 | Metric | Aggregation | Read it as |
 | --- | --- | --- |
@@ -48,8 +52,11 @@ The full list, with descriptions, is in the YAML and in `EXPECTED_METRICS` of `t
 | `bioguardia_fines_brl` | exact decimal sum | Fines issued after reduction, not fines paid |
 | `bioguardia_mean_alert_lead_over_report_minutes`, `_over_hotspot_` | average over fires | Only the fires that have both signals; negative when the alert came second. Read it with `bioguardia_fires` by `fire__sensor_status`, which shows the fires no sensor alerted on |
 | `bioguardia_high_fire_risk_zone_days` | count of zone-days | A signal that was not observed does not count, so few high days can also mean few sensors. Not the zone's monthly `fire_risk_class` |
+| `bioguardia_max_river_level_cm` | maximum | The highest calibrated level of any gauge in the group. Gauges have different usual levels, so follow one gauge (`river_gauge_hour__device_id`) or zone over time |
+| `bioguardia_flood_alerts` | sum | High and critical alerts together. A flood that turns critical counts once in each type |
+| `bioguardia_drought_zone_days` | count of zone-days | Zone-days in moderate drought or worse. A zone-day without a moisture value is not counted, so compare it with the zone-days that have a level |
 
-Left out because they do not add up: `cameras_active`, `device_count`, `active_days`, `patrol_count`, `days_landed`, the planting counts (repeated on each check_day row) and the carbon densities.
+Left out because they do not add up: `cameras_active`, `device_count`, `active_days`, `patrol_count`, `days_landed`, the planting counts (repeated on each check_day row), the carbon densities, the mean and minimum river level and the drought index.
 
 ### Carbon stock at the latest measured month
 

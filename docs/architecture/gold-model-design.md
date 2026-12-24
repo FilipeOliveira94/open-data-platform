@@ -20,6 +20,7 @@ Ingestion contracts label a source family on `governance.source_family`: `olist_
 | `storefront_behavior` | Storefront product and CRM | What does a shopper do in a session before buying? | Demo storefront clickstream |
 | `olist_synth_operations` | Operations on the live store database | The same operating questions as the marketplace, on the PostgreSQL stream | `olist_synth_cdc` customers, orders, items, sellers |
 | `bioguardia_shared`, `bioguardia_biodiversity`, `bioguardia_operations`, `bioguardia_restoration` | The BioGuardia agency and `governed-metrics-mcp` | Which species are active where, how diverse each zone is, where patrols went, how incidents and fines end, how many seedlings survive, how much carbon each zone holds, which export dates are missing? | BioGuardia daily exports (ODP-103, ODP-157) |
+| `bioguardia_watershed` | The BioGuardia agency and `governed-metrics-mcp` | How high is each river, where are flood alerts raised, and which zones are in drought? | BioGuardia telemetry stream (ODP-204) |
 
 `dim_date` sits outside those schemas. Every domain uses it.
 
@@ -148,7 +149,7 @@ The `purchase_city`, `purchase_state`, and `purchase_zip_prefix` columns on `fct
 
 ### BioGuardia (ODP-103, ODP-157)
 
-The BioGuardia daily exports ([domain](bioguardia-domain.md)), in four schemas: `bioguardia_shared`, `bioguardia_biodiversity`, `bioguardia_operations`, `bioguardia_restoration`. Aggregates and events only, under the [Gold boundary](gold-layer.md#bioguardia-gold-boundary-odp-103). Weeks start Monday on the agency's local event day (`_event_day`, `-03:00`); hours are local. A device-day takes the zone of the device's Type 2 version at the end of that local day (ODP-175, [as-of zone](gold-layer.md#incremental-gold-by-changed-period-odp-103)), so a camera-day is in one zone; a patrol's zone comes from its current Silver row. A device-day with no version, or a patrol missing from its table, counts under zone `unknown` and is a business finding. Flagged (quarantined) rows count. The restoration and incident models (ODP-157) are full tables over change tables and the monthly canopy surveys.
+The BioGuardia daily exports ([domain](bioguardia-domain.md)), in four schemas: `bioguardia_shared`, `bioguardia_biodiversity`, `bioguardia_operations`, `bioguardia_restoration`. Aggregates and events only, under the [Gold boundary](gold-layer.md#bioguardia-gold-boundary-odp-103). Weeks start Monday on the agency's local event day (`_event_day`, `-03:00`); hours are local. A device-day takes the zone of the device's Type 2 version at the end of that local day (ODP-175, [as-of zone](gold-layer.md#incremental-gold-by-changed-period-odp-103)), so a camera-day is in one zone; a patrol's zone comes from its current Silver row. A device-day with no version, or a patrol missing from its table, counts under zone `unknown` and is a business finding. Flagged (quarantined) rows count. The restoration and incident models (ODP-157) are full tables over change tables and the monthly canopy surveys. A fifth schema, `bioguardia_watershed` (ODP-204), reads the telemetry stream instead of the exports.
 
 | Model | Type | Grain | What you see |
 | --- | --- | --- | --- |
@@ -164,6 +165,9 @@ The BioGuardia daily exports ([domain](bioguardia-domain.md)), in four schemas: 
 | `mart_bioguardia_enforcement_outcomes` | Mart, full table | Reserve, issued month, infraction type, offender type, status | Notices and the exact decimal fine sum in BRL; the reserve comes from the notice's incident (`unknown` when it is not in Silver); no offender name or document |
 | `mart_bioguardia_planting_survival` | Mart, full table | Zone, species, planting month, check (30, 90, 365 days) | Lots and seedlings planted, lots and seedlings checked, exact surviving seedlings, seedling-weighted survival over the lots that had the check. A lot with `seedlings_count <= 0` stays in the planted counts but leaves the weights |
 | `mart_bioguardia_carbon_stock` | Mart, full table | Zone, month | Above-ground carbon (mean `agb_mg_ha` x 0.47), soil carbon (`organic_carbon` x `bulk_density` x 30 cm, latest `result_version`), stocks over the zone's current area. Nothing is carried from another month; totals need both parts; `survey_drop_landed` shows a missing survey drop |
+| `mart_bioguardia_river_gauge_hours` | Mart, incremental by local day | Gauge and local hour | Minimum, mean and maximum calibrated water level, high and critical flood alerts; `provisional` marks days after the last landed drop ([watershed marts](gold-layer.md#watershed-marts-odp-204)) |
+| `mart_bioguardia_soil_drought` | Mart, incremental by local day | Zone and local day | Mean calibrated soil moisture, hours observed, Soil Water Deficit Index and drought level (none, mild, moderate or worse); `provisional` as above |
+| `fct_bioguardia_watershed_findings` | Quality | One finding | Gauges and soil sensors without a devices version, and zones that the zones table lacks |
 | `fct_bioguardia_*_quality_findings` | Quality | One finding | Contract violations of the schema's datasets (`flagged`), missing export dates, zones without reserve, unknown devices, patrols, incidents and zones, unreadable soil analytes, survival outside 0 to 100 |
 
 ## What connects them

@@ -11,7 +11,7 @@ from __future__ import annotations
 import importlib.util
 import re
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 import yaml
@@ -144,12 +144,22 @@ def test_a_first_build_without_readable_telemetry_starts_empty(given: dict) -> N
 
 def test_the_local_day_is_read_as_utc_hour_ranges() -> None:
     dbt = Dbt()
-    text = dbt.gold_local_hours("event_hour", ["2026-11-26", "2026-11-27"])
-    start = "timestamp '2026-11-26 00:00:00 -03:00'"
-    assert (
-        f"(event_hour >= {start} and event_hour < {start} + interval '1' day)" in text
+    # Two days in a row over a month end, one alone, one twice.
+    days = ["2026-12-01", "2026-11-30", "2026-12-05", "2026-12-05"]
+    text = str(dbt.gold_local_hours("event_hour", days))
+
+    def between(first: str, end: str) -> str:
+        return (
+            f"(event_hour >= timestamp '{first} 00:00:00 -03:00' "
+            f"and event_hour < timestamp '{end} 00:00:00 -03:00')"
+        )
+
+    first, second = (
+        between("2026-11-30", "2026-12-02"),
+        between("2026-12-05", "2026-12-06"),
     )
-    assert text.count(" or ") == 1
+    assert text == f"({first} or {second})"
+    assert dbt.gold_local_hours("event_hour", []) == "false"
 
 
 def test_a_fingerprint_covers_files_drop_and_zones() -> None:
@@ -312,13 +322,48 @@ def test_the_sources_name_the_tables_the_checks_count() -> None:
 # --- the live check -------------------------------------------------------------
 
 
-def test_the_kill_drill_finds_the_merge_the_strategy_writes() -> None:
-    path = ROOT / "scripts" / "lib" / "kill_trino_merge.py"
-    spec = importlib.util.spec_from_file_location("kill_trino_merge", path)
+def _script(name: str) -> ModuleType:
+    path = ROOT / "scripts" / "lib" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None
     assert spec.loader is not None
-    drill = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(drill)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_query_cost_finds_the_writes_of_one_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "scripts" / "lib"))
+    cost = _script("trino_query_cost")
+    pattern = re.compile(cost.wrote("gold.mart"))
+
+    stats = {
+        "elapsedTime": "2.31s",
+        "peakUserMemoryReservation": "96.4MB",
+        "peakTotalMemoryReservation": "130.2MB",
+        "physicalInputPositions": 81234,
+    }
+    figures = "2.31s peak-user=96.4MB peak-total=130.2MB rows-read=81234"
+    # An incremental build writes __dbt_tmp and then merges; dbt-trino's
+    # create_table_as has two spaces before the relation.
+    for sql, kind in (
+        (_strategy("-- replace_local_days: 2026-11-26\nselect 1"), "MERGE"),
+        ('create table  "iceberg"."gold"."mart"\n as (', "CREATE"),
+        ('create table  "iceberg"."gold"."mart__dbt_tmp"\n as (', "CREATE __dbt_tmp"),
+    ):
+        line = cost.describe("gold.mart", {"query": sql, "queryStats": stats})
+        assert line == f"gold.mart {kind} {figures}"
+    assert not pattern.search('create table "iceberg"."gold"."mart_two" as (')
+    assert not pattern.search('create or replace view "iceberg"."gold"."mart" as')
+    assert not pattern.search('select * from "iceberg"."gold"."mart" ')
+    with pytest.raises(ValueError, match="schema.table"):
+        cost.wrote("gold.mart' or 'a")
+
+
+def test_the_kill_drill_finds_the_merge_the_strategy_writes() -> None:
+    drill = _script("kill_trino_merge")
 
     search = re.search(r"strpos\(query, '(.+)'\)", drill.running_merge("gold.mart"))
     assert search is not None

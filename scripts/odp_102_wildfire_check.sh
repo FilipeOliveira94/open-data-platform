@@ -3,31 +3,33 @@
 #
 #   COMPOSE_PROJECT_NAME=<project> scripts/odp_102_wildfire_check.sh STEP...
 #
-# Runs on volumes that hold the ops drops of 2026-11-26 to 12-01 and the
-# telemetry of 25 November to 2 December (UTC), seed 7, scale 0.1, up to Silver
-# and Type 2: the ones scripts/odp_203_alerts_check.sh leaves. Run the steps in
-# this order:
+# Runs on the volumes that scripts/odp_204_watershed_check.sh leaves: ops and
+# finance drops of 2026-11-26 to 12-02 (one river gauge moved on 12-02, which no
+# wildfire mart reads), telemetry of 25 November to 3 December (UTC), seed 7,
+# scale 0.1, the rest of Gold built and none pending. Run the steps in this
+# order:
 #
 #   batch    A first build with the telemetry tables away, as on a batch-only
-#            stack; then a build with them back.
-#   gold     The whole dbt-build that a loader runs, the time spines, then the
-#            dbt unit and reconciliation tests of the wildfire schema.
+#            stack; then a build with them back, with its time and memory.
+#   tests    The time spines, then the dbt unit and reconciliation tests of the
+#            wildfire schema.
 #   fires    The marts against the generator's own fires.
 #   metrics  The wildfire metrics against hand-written SQL, as the read-only
 #            user.
 #   rounds   The shared rounds (scripts/lib/telemetry_marts_check.sh): nothing
-#            new, a killed MERGE, a full refresh, the held states, a failed mart.
-#   cost     Peak Trino memory, time and days read of a full refresh of each
-#            mart, and of a risk build over half of the days.
-#   version2 A version 2 of 2026-11-30 with corrected hotspots changes the risk
-#            mart on that day only, to Silver's new values.
-#   gap      2026-12-02 rejected at landing, 12-03 landed: 12-02 joins the risk
+#            new, a killed MERGE, a full refresh over half of the days and over
+#            all of them with time and memory, the held states, a failed mart.
+#   version2 A version 2 of 2026-11-30 with corrected hotspots, built by the
+#            dbt-build a loader runs, changes the risk mart on that day only, to
+#            Silver's new values.
+#   gap      2026-12-03 rejected at landing, 12-04 landed: 12-03 joins the risk
 #            mart with its sensors and without hotspots.
-#   late     One more telemetry day (12-03): only the days whose zone-hours
-#            changed are built again, 12-03 for the first time.
+#   late     One more telemetry day (12-04): only the days whose zone-hours
+#            changed are built again, 12-04 for the first time.
 #
-# After gap and late, run fires again. No live producer may run. Output is
-# names, dates, counts, checksums, memory and times. Logs go to .local/odp-102/.
+# After gap and late, run fires again. No live producer may run. A step does not
+# start when it could take / below 15 GB free (exit 3). Output is names, dates,
+# counts, checksums, memory and times. Logs go to .local/odp-102/.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 OUT=".local/odp-102"
@@ -91,22 +93,14 @@ batch() {
   same "the telemetry tables are back" ready "$(tm_tables_seen)"
   check "the next build reads the telemetry" tm_build "${T_TAG}-batch-back"
   tm_days_built "${T_TAG}-batch-back"
+  tm_cost "${T_TAG}-batch-back"
   same "some fire has an alert and some zone-day a smoke sensor" "true" \
     "$(q "SELECT cast((SELECT max(alert_count) FROM iceberg.${FIRES}) > 0 AND (SELECT max(smoke_hours_observed) FROM iceberg.${RISK}) > 0 AS varchar)")"
   tm_totals "$(tm_days)" | lines
 }
 
-gold() {
-  local held mart
-  held="$(tm_days)"
-  check "dbt-build" medallion gold dbt-build
-  # Gold is pending once per landed drop, so a second run builds nothing.
-  for mart in "${MARTS[@]}"; do
-    check "it built ${mart#*.}" grep -qE "OK created .*model ${mart//./\\.}[ .]" \
-      <(sed 's/\x1b\[[0-9;]*m//g' "${OUT}/gold-dbt-build.out")
-  done
-  same "it leaves the marts as they were" "${held}" "$(tm_days)"
-  check "the time spines" timed gold-spines "${T_RUN[@]}" spark python -m open_data_platform.lakehouse.dbt_exec build \
+tests() {
+  check "the time spines" timed "${T_TAG}-spines" "${T_RUN[@]}" spark python -m open_data_platform.lakehouse.dbt_exec build \
     --select bioguardia_time_spine_day bioguardia_time_spine_hour --project-dir /opt/odp/repo/dbt \
     --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs
   check "dbt unit tests" tm_test "${T_TAG}-unit" test_type:unit,path:models/bioguardia_wildfire test_type:unit,path:models/bioguardia_shared
@@ -127,10 +121,12 @@ fires() {
 
 metrics() {
   local out="${OUT}/${T_TAG}-metrics.out"
-  check "metrics" timed "${T_TAG}-metrics" uv run pytest -q -s -m integration \
+  # pyproject.toml has one -q; a second one would hide the skipped count.
+  check "metrics" timed "${T_TAG}-metrics" uv run pytest -p no:warnings -s -m integration \
     tests/integration/lakehouse/test_bioguardia_metrics_live.py \
     -k "fire or alert_lead or validates or every_metric or spines"
   grep -E "groups with a value|NOT VERIFIED|passed|failed" "${out}" | lines
+  check "the metric checks ran" grep -qE '^[0-9]+ passed' "${out}"
   check "no metric check was skipped or empty" bash -c "! grep -qE 'skipped|NOT VERIFIED' '${out}'"
 }
 
@@ -145,35 +141,13 @@ rounds() {
   same "the findings table is as before" "${held}" "$(findings)"
 }
 
-cost() {
-  local since days middle mart
-  tm_need_day
-  since="$(now)"
-  check "a full refresh" tm_build "${T_TAG}-cost" --full-refresh
-  days="$(tm_days)"
-  tm_days_built "${T_TAG}-cost"
-  tm_totals "${days}" | lines
-  tm_model_times "${T_TAG}-cost"
-  for mart in "${MARTS[@]}"; do
-    check "${mart#*.}: its statements" timed "${T_TAG}-cost-${mart#*.}" uv run python scripts/lib/trino_build_cost.py "${mart}" "${since}"
-    lines < "${OUT}/${T_TAG}-cost-${mart#*.}.out"
-  done
-  # Fire detection reads every signal on each build, so only risk has a half.
-  middle="$(awk -v m="${RISK#*.}" '$1 == m { d[++n] = $2 } END { print d[int(n / 2) + 1] }' <<< "${days}")"
-  q "DELETE FROM iceberg.${RISK} WHERE event_day >= DATE '${middle}'" > /dev/null
-  since="$(now)"
-  check "a build of the days from ${middle} on" tm_build "${T_TAG}-half"
-  tm_days_built "${T_TAG}-half"
-  check "${RISK#*.}: its statements" timed "${T_TAG}-half-cost" uv run python scripts/lib/trino_build_cost.py "${RISK}" "${since}"
-  lines < "${OUT}/${T_TAG}-half-cost.out"
-  same "every mart is as after the full refresh" "${days}" "$(tm_days)"
-}
-
 frp_of() { # frp_of <day> <table> <day column> <power column>: the day's hotspots with a zone
   q "SELECT cast(coalesce(sum($4), 0) AS varchar) FROM iceberg.$2 WHERE $3 = DATE '$1' AND zone_id IS NOT NULL"
 }
 version2() {
-  local day=2026-11-30 before after
+  local day=2026-11-30 before after mart
+  room 4
+  tm_quiet
   before="$(frp_of "${day}" "${RISK}" event_day hotspot_frp_mw)"
   # The generator schedules no version 2 in these days, and corrects 1 hotspot
   # in 100, so write one that lowers the radiative power of all of them.
@@ -198,7 +172,12 @@ generate_drop(
 ' "${day}"
   check "landed" land version2 "${day}" 2
   pre_gold version2
-  tm_only_days "version 2 of ${day}" "${RISK}" "${day}" true
+  tm_only_days "version 2 of ${day}" "${RISK}" "${day}" medallion version2 dbt-build
+  # tm_only_days builds once more, so look for the marts in dbt-build's output.
+  for mart in "${MARTS[@]}"; do
+    check "dbt-build built ${mart#*.}" grep -qE "OK created .*model ${mart//./\\.}[ .]" \
+      <(sed 's/\x1b\[[0-9;]*m//g' "${OUT}/version2-dbt-build.out")
+  done
   # The day's checksum holds day_build_id, which any new file changes.
   after="$(frp_of "${day}" "${RISK}" event_day hotspot_frp_mw)"
   check "the radiative power of ${day} was above 0" grep -q '[1-9]' <<< "${before}"
@@ -209,43 +188,47 @@ generate_drop(
 
 gap() {
   local rc
+  room 4
+  tm_quiet
   check "two drops" timed gap-generate "${COMPOSE[@]}" --profile sources run --rm -T bioguardia-ops-export \
-    export generate --start 2026-12-02 --end 2026-12-03 --workers 2
-  check "2026-12-02 loses a file" timed gap-lose uv run python -c '
+    export generate --source ops --start 2026-12-03 --end 2026-12-04 --workers 2
+  check "2026-12-03 loses a file" timed gap-lose uv run python -c '
 import os
 from open_data_platform.object_storage import client_from_env
 client_from_env(os.environ).delete_object(
     Bucket=os.environ["ODP_LANDING_BUCKET"],
-    Key="bioguardia_ops/export_date=2026-12-02/export_version=1/zones.csv.gz",
+    Key="bioguardia_ops/export_date=2026-12-03/export_version=1/zones.csv.gz",
 )
 '
-  land gap 2026-12-02 1
+  land gap 2026-12-03 1
   rc=$?
   check "it is rejected at landing (rc=${rc})" test "${rc}" = 77
-  check "2026-12-03 landed" land gap 2026-12-03 1
+  check "2026-12-04 landed" land gap 2026-12-04 1
   pre_gold gap
-  # 12-03 has no telemetry yet and no generated fire, so it has no risk row.
-  tm_only_days "the gap and the day after" "${RISK}" 2026-12-02 true
-  same "2026-12-02 has risk rows, none with a landed drop or a hotspot count" "true" \
-    "$(q "SELECT cast(count(*) > 0 AND NOT bool_or(ops_drop_landed) AND count(hotspot_count) = 0 AS varchar) FROM iceberg.${RISK} WHERE event_day = DATE '2026-12-02'")"
+  # 12-04 has no telemetry yet and no generated fire, so it has no risk row.
+  tm_only_days "the gap and the day after" "${RISK}" 2026-12-03 true
+  same "2026-12-03 has risk rows, none with a landed drop or a hotspot count" "true" \
+    "$(q "SELECT cast(count(*) > 0 AND NOT bool_or(ops_drop_landed) AND count(hotspot_count) = 0 AS varchar) FROM iceberg.${RISK} WHERE event_day = DATE '2026-12-03'")"
 }
 
 late() {
   local before changed
+  room 4
+  tm_quiet
   before="$(hour_files)"
-  check "one more telemetry day" timed late-backfill scripts/telemetry_backfill.sh 2026-12-03 2026-12-03 odp102
+  check "one more telemetry day" timed late-backfill scripts/telemetry_backfill.sh 2026-12-04 2026-12-04 odp102
   changed="$(diff <(echo "${before}") <(hour_files) | sed -n 's/^[<>] //p' | cut -d' ' -f1 | sort -u \
-    | awk '$1 >= "2026-11-26" && $1 <= "2026-12-03"')"
+    | awk '$1 >= "2026-11-26" && $1 <= "2026-12-04"')"
   log "    days with new zone-hour files: $(tr '\n' ' ' <<< "${changed}")"
-  check "2026-12-03 is one of them" grep -qx 2026-12-03 <<< "${changed}"
+  check "2026-12-04 is one of them" grep -qx 2026-12-04 <<< "${changed}"
   tm_only_days "the late telemetry" "${RISK}" "${changed}" true
 }
 
-(($#)) || { sed -n '2,30p' "$0"; exit 2; }
+(($#)) || { sed -n '2,32p' "$0"; exit 2; }
 for name in "$@"; do
   SCENARIO="${name}"
   case "${name}" in
-    batch | gold | fires | metrics | rounds | cost | version2 | gap | late) "${name}" ;;
+    batch | tests | fires | metrics | rounds | version2 | gap | late) "${name}" ;;
     *) echo "unknown step ${name}" >&2; exit 2 ;;
   esac
 done

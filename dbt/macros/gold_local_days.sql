@@ -76,23 +76,32 @@
 {%- for name in daily -%}
   {%- do inputs.append(_gold_file_parts(source('silver', 'bioguardia_ops__' ~ name), 'files.partition._event_day', 'files.partition._event_day', name)) -%}
 {%- endfor -%}
+{%- if not inputs -%}
+  {%- do inputs.append('select cast(null as date) as event_day, cast(null as varchar) as part where false') -%}
+{%- endif -%}
+{{ gold_local_day_fingerprints(
+    '(' ~ inputs | join('\n    union all\n') ~ ')',
+    ref('gold_bioguardia_export_days'),
+    source('silver_scd2', 'bioguardia_ops__devices_scd2'),
+    provisional_days,
+    zones_of
+) }}
+{%- endmacro %}
+
+{# The rules of gold_local_day_state over given relations: `parts` (event_day,
+   part), the calendar of drops and the devices Type 2 table. Its positive
+   control is dbt/tests/controls/local_days_follow_files_drops_and_zones.sql. #}
+{% macro gold_local_day_fingerprints(parts, calendar, devices_scd2, provisional_days, zones_of) -%}
 (
   with drops as (
     select export_date, drop_landed
-    from {{ ref('gold_bioguardia_export_days') }}
+    from {{ calendar }}
     where source_id = 'bioguardia_ops'
   ),
   bounds as (
     select min(export_date) as first_day, max(export_date) as last_day
     from drops
     where drop_landed
-  ),
-  parts as (
-    {%- if inputs %}
-{{ inputs | join('\n    union all\n') }}
-    {%- else %}
-    select cast(null as date) as event_day, cast(null as varchar) as part where false
-    {%- endif %}
   ),
   days as (
     select
@@ -102,7 +111,7 @@
       p.files
     from (
       select event_day, xxhash64(to_utf8(array_join(array_agg(part order by part), ','))) as files
-      from parts
+      from {{ parts }} as file_parts
       group by event_day
     ) as p
     cross join bounds as b
@@ -115,7 +124,7 @@
   {%- if zones_of %},
   devices as (
     select distinct device_id
-    from {{ source('silver_scd2', 'bioguardia_ops__devices_scd2') }}
+    from {{ devices_scd2 }} as versions
     where device_type = '{{ zones_of }}'
   ),
   device_days as (
@@ -126,7 +135,7 @@
   zones as (
     select f.event_day, checksum(cast(row(f.device_id, s.zone_id) as row(a varchar, b varchar))) as zones
     from device_days as f
-    inner join {{ source('silver_scd2', 'bioguardia_ops__devices_scd2') }} as s
+    inner join {{ devices_scd2 }} as s
       on {{ bioguardia_device_as_of('s', 'f', 'event_day') }}
     group by f.event_day
   )
@@ -195,13 +204,20 @@
 {%- endmacro %}
 
 {# A filter on a UTC hour column for a list of local days, as plain ranges so
-   Trino prunes the hour partitions. #}
+   Trino prunes the hour partitions. Days in a row are one range: a full
+   refresh of a year is one comparison, not 365. #}
 {% macro gold_local_hours(column, days) -%}
-  {%- if not days -%}false
+  {%- set ranges = [] -%}
+  {%- for d in days | unique | sort -%}
+    {%- set next = (modules.datetime.date.fromisoformat(d) + modules.datetime.timedelta(days=1)).isoformat() -%}
+    {%- set first = ranges.pop()[0] if ranges and ranges[-1][1] == d else d -%}
+    {%- do ranges.append([first, next]) -%}
+  {%- endfor -%}
+  {%- if not ranges -%}false
   {%- else -%}
 (
-    {%- for d in days -%}
-    ({{ column }} >= timestamp '{{ d }} 00:00:00 -03:00' and {{ column }} < timestamp '{{ d }} 00:00:00 -03:00' + interval '1' day)
+    {%- for first, next in ranges -%}
+    ({{ column }} >= timestamp '{{ first }} 00:00:00 -03:00' and {{ column }} < timestamp '{{ next }} 00:00:00 -03:00')
     {%- if not loop.last %} or {% endif -%}
     {%- endfor -%}
 )

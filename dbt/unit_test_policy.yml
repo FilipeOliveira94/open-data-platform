@@ -15,6 +15,7 @@ covered:
 - fct_bioguardia_restoration_quality_findings
 - fct_bioguardia_shared_quality_findings
 - fct_bioguardia_stream_findings
+- fct_bioguardia_watershed_findings
 - fct_bioguardia_wildfire_quality_findings
 - fct_catalog_quality_findings
 - fct_crm_quality_findings
@@ -38,6 +39,8 @@ covered:
 - mart_bioguardia_incident_lifecycle
 - mart_bioguardia_patrol_coverage
 - mart_bioguardia_planting_survival
+- mart_bioguardia_river_gauge_hours
+- mart_bioguardia_soil_drought
 - mart_bioguardia_species_activity
 - mart_bioguardia_stream_completeness
 - mart_bioguardia_stream_landed

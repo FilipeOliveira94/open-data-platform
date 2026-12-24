@@ -8,6 +8,7 @@ and hands back the value itself. A test sets what dbt would supply (``var``,
 
 from __future__ import annotations
 
+import datetime
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -81,7 +82,8 @@ class Dbt:
             {
                 "execute": True,
                 "return": _return,
-                "modules": SimpleNamespace(re=re),
+                "config": lambda **_config: "",
+                "modules": SimpleNamespace(re=re, datetime=datetime),
                 "exceptions": SimpleNamespace(raise_compiler_error=_raise),
                 "adapter": SimpleNamespace(quote=lambda name: f'"{name}"'),
                 "var": lambda name, default=None: given.get(name, default),
@@ -115,6 +117,10 @@ class Dbt:
                 return returned.value
 
         return call
+
+    def compile(self, sql: str) -> str:
+        """A model file or a singular test, rendered with these macros."""
+        return self._env.from_string(sql).render()
 
     def __getattr__(self, name: str) -> Any:
         return self._env.globals[name]

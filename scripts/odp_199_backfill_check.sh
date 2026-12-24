@@ -13,11 +13,15 @@
 #            (scripts/odp_199_backfill_compare.py), the ODP-99 reference and
 #            the planted clock skews.
 #   r2       The R2 models (ODP-142): 30 and 31 October are compared, with no
-#            unexplained loss.
+#            unexplained loss, and equal the planted lists, the simulator and
+#            Bronze (scripts/odp_142_planted_compare.py).
 #   again    The same range and R2 build again: no message sent, every table as
 #            before.
+#   week     One piece of 7 days, 2 to 8 November, at the default Spark heap;
+#            then every day so far against the simulator.
 #   live     The live producer starts after the backfill, records the stop on
-#            the gateway topic, and is stopped again.
+#            the gateway topic, and is stopped again. Bronze, Silver and R2 take
+#            its events, and the two October days stay as they were.
 #
 # Writes to this checkout's own volumes only. Output is names, dates, counts
 # and durations. Logs go to .local/odp-199/.
@@ -34,6 +38,7 @@ export ODP_BIOGUARDIA_HISTORY_START=2026-10-22 ODP_BACKFILL_PIECE_DAYS=2
 FROM=2026-10-29
 R2=iceberg.bioguardia_reconciliation.mart_bioguardia_stream_completeness
 TO=2026-11-01
+WEEK=2026-11-08
 RUN=("${COMPOSE[@]}" --profile lakehouse run --rm -T spark)
 PROJECT="$("${COMPOSE[@]}" config | sed -n 's/^name: //p')"
 ALL=("${COMPOSE[@]}" --profile streaming --profile lakehouse --profile telemetry)
@@ -48,6 +53,15 @@ timed() { # timed <name> <command...>; logs rc and seconds
   return "${rc}"
 }
 backfill() { scripts/telemetry_backfill.sh "${FROM}" "${TO}" odp199; }
+r2_build() { # only R2's models: the others of the schema need the finance drops
+  r2_dbt "$1" "build --select mart_bioguardia_stream_landed mart_bioguardia_stream_completeness fct_bioguardia_stream_findings --exclude tag:reconciliation test_type:unit"
+}
+r2_days() {
+  q "SELECT cast(utc_date AS varchar) || ' ' || day_status || ' missing=' || coalesce(cast(sum(missing_events) AS varchar), '-') || ' dropped=' || coalesce(cast(sum(device_dropped) AS varchar), '-') || ' unexplained=' || coalesce(cast(sum(unexplained) AS varchar), '-') FROM ${R2} GROUP BY utc_date, day_status ORDER BY 1" \
+    | while IFS= read -r line; do log "    ${line}"; done
+  check "30 and 31 October are compared, without unexplained loss" \
+    test "$(q "SELECT count(DISTINCT utc_date) = 2 AND count_if(day_status <> 'compared') = 0 AND sum(unexplained) = 0 FROM ${R2} WHERE utc_date IN (DATE '2026-10-30', DATE '2026-10-31')")" = true
+}
 show() { grep -E "telemetry-backfill:|telemetry backfill" "${OUT}/$1.out" | while IFS= read -r line; do log "    ${line}"; done; }
 q() { trino "$1" </dev/null | tr -d '"'; }
 messages() { # records per telemetry topic, from the broker
@@ -65,9 +79,9 @@ tables() { # rows and checksums of Silver, Bronze and the R2 counts
   done
   q "SELECT 'r2 ' || cast(count(*) AS varchar) || ' ' || to_hex(checksum(ROW(utc_date, device_id, day_status, missing_events, device_dropped, unexplained))) FROM ${R2}"
 }
-r2_build() { # r2_build <name>
+r2_dbt() { # r2_dbt <name> <dbt arguments>
   timed "$1" "${COMPOSE[@]}" --profile lakehouse run --rm -T --entrypoint bash spark -c \
-    "python -m open_data_platform.lakehouse.dbt_exec build --select +path:models/bioguardia_reconciliation --exclude tag:reconciliation test_type:unit --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
+    "python -m open_data_platform.lakehouse.dbt_exec $2 --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
 }
 
 drops() {
@@ -148,10 +162,32 @@ again() {
 }
 r2() {
   check "R2 build" r2_build r2-build
-  q "SELECT cast(utc_date AS varchar) || ' ' || day_status || ' missing=' || coalesce(cast(sum(missing_events) AS varchar), '-') || ' dropped=' || coalesce(cast(sum(device_dropped) AS varchar), '-') || ' unexplained=' || coalesce(cast(sum(unexplained) AS varchar), '-') FROM ${R2} GROUP BY utc_date, day_status ORDER BY 1" \
-    | while IFS= read -r line; do log "    ${line}"; done
-  check "30 and 31 October are compared, without unexplained loss" \
-    test "$(q "SELECT count(DISTINCT utc_date) = 2 AND count_if(day_status <> 'compared') = 0 AND sum(unexplained) = 0 FROM ${R2} WHERE utc_date IN (DATE '2026-10-30', DATE '2026-10-31')")" = true
+  r2_days
+  check "R2 reconciliation tests" r2_dbt r2-tests \
+    "test --select path:tests/reconciliation/bioguardia_reconciliation/fct_bioguardia_stream_findings.sql path:tests/reconciliation/bioguardia_reconciliation/mart_bioguardia_stream_completeness.sql path:tests/reconciliation/bioguardia_reconciliation/mart_bioguardia_stream_landed.sql"
+  planted 2026-10-30 "skipped events, chattering"
+  planted 2026-10-31 "skipped events"
+}
+# planted <day> <classes the day does not hold>: a backfill sends no gateway
+# stop, and 30 October has no chattering device. Any other failure counts.
+planted() {
+  local out="r2-planted-$1"
+  timed "${out}" uv run python scripts/odp_142_planted_compare.py --day "$1"
+  while IFS= read -r line; do log "    ${line}"; done <"${OUT}/${out}.out"
+  check "$1 equals the planted lists, the simulator and Bronze" \
+    test "$(grep -E '^(FAIL|Traceback)' "${OUT}/${out}.out")" = "FAIL the day holds every class: $2"
+}
+week() {
+  local free
+  free="$(df --output=avail -BM / | tail -1 | tr -dc 0-9)"
+  check "one piece of 7 days" timed week env ODP_BACKFILL_PIECE_DAYS=7 \
+    scripts/telemetry_backfill.sh 2026-11-02 "${WEEK}" odp199
+  show week
+  grep -E "telemetry_silver: (readings|health): new rows" "${OUT}/week.out" | while IFS= read -r line; do log "    ${line}"; done
+  log "    free on /: ${free} MB before, $(df --output=avail -BM / | tail -1 | tr -dc 0-9) MB after"
+  check "every day equals the simulator" timed week-model \
+    uv run python scripts/odp_199_backfill_compare.py --start "${FROM}" --end "${WEEK}"
+  while IFS= read -r line; do log "    ${line}"; done <"${OUT}/week-model.out"
 }
 live() {
   local before
@@ -160,12 +196,22 @@ live() {
   "${ALL[@]}" logs --no-log-prefix bioguardia-telemetry | tail -5 | while IFS= read -r line; do log "    ${line}"; done
   check "it recorded the stop on the gateway topic" test "$(messages | tail -1)" != "${before}"
   "${ALL[@]}" stop bioguardia-telemetry
+  check "Bronze takes the live events" timed live-drain "${ALL[@]}" run --rm -T telemetry-bronze drain
+  messages >"${OUT}/live-end.txt"
+  check "Bronze is complete across the switch" timed live-check "${ALL[@]}" run --rm -T \
+    -v "${PWD}/${OUT}/live-end.txt:/opt/odp/backfill/end.txt:ro" telemetry-bronze check \
+    --broker-end /opt/odp/backfill/end.txt --from-start
+  check "Silver takes them" timed live-silver "${RUN[@]}" python -m open_data_platform.streaming.telemetry_silver \
+    run --run-label "live-${TAG}"
+  check "the Silver checks" timed live-silver-check "${RUN[@]}" python -m open_data_platform.streaming.telemetry_silver check
+  check "the R2 build after the live start" r2_build live-r2
+  r2_days
 }
 
 for name in "$@"; do
   SCENARIO="check-${name}"
   case "${name}" in
-    drops | load | compare | again | r2 | live) "${name}" ;;
+    drops | load | compare | again | r2 | week | live) "${name}" ;;
     *) echo "unknown step ${name}" >&2; exit 2 ;;
   esac
 done

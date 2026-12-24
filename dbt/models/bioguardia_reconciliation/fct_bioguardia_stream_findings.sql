@@ -20,6 +20,7 @@
 --   event_unidentified       events whose id does not name a device and day
 -- The device type is the one of the Type 2 version at the end of that date
 -- (ODP-175), so a later change of the devices table never changes a past day.
+-- A device with no version that day has no type to compare with: no burst.
 -- A day is rebuilt when its day_build_id in the completeness mart changes.
 -- For bioguardia_stream_checked, which asks whether that table holds events:
 -- depends_on: {{ ref('mart_bioguardia_stream_landed') }}
@@ -75,7 +76,7 @@ device_reasons as (
       row('counters_missing', case when c.counters_execution_id is null then cast(1 as bigint) end),
       row('device_outage', case when c.outage_seconds > 0 and c.device_dropped = 0 then cast(1 as bigint) end),
       row('clock_skew', c.clock_skew_events),
-      row('reading_burst', case when c.readings_generated > 2 * m.median_readings then c.readings_generated end)
+      row('reading_burst', case when c.device_type <> 'unknown' and c.readings_generated > 2 * m.median_readings then c.readings_generated end)
     ]
   ) as r (reason, records)
   where r.records > 0

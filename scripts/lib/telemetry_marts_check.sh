@@ -14,7 +14,8 @@
 #   tm_only_days     a change to the inputs changes only the days it names
 #   tm_kill          a MERGE killed in Trino leaves its mart alone; the retry
 #                    gives the same rows
-#   tm_full_refresh  a full refresh equals the table built day by day
+#   tm_full_refresh  a full refresh equals the table built day by day; before it
+#                    one over half of the days, for the growth of time and memory
 #   tm_held          unchecked, partly missing and missing telemetry Silver
 #                    leave the marts and the record alone; the next good build
 #                    catches up
@@ -108,6 +109,7 @@ tm_forgotten() {  # tm_forgotten <description> <days before>: DAY was there, and
 # tests, then the record. PROJECT_DIR is another dbt project to build.
 tm_build() {
   local name="$1"; shift
+  TM_SINCE="$(now)"
   timed "${name}" "${T_RUN[@]}" -v "${PWD}/${PROJECT_DIR:-dbt}:/opt/odp/repo/dbt:ro" spark \
     python -m open_data_platform.lakehouse.dbt_exec build "$@" \
     --select "${T_CALENDAR}" "${SELECT[@]}" "${T_RECORD#*.}" \
@@ -115,17 +117,23 @@ tm_build() {
     --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt \
     --target-path /tmp/dbt-target --log-path /tmp/dbt-logs
 }
-tm_test() {  # tm_test <name> <selectors...>: dbt tests alone
+tm_test() {  # tm_test <name> <selectors...>: dbt tests alone; fails when none ran
   local name="$1"; shift
   timed "${name}" "${T_RUN[@]}" spark python -m open_data_platform.lakehouse.dbt_exec test --select "$@" \
     --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt \
-    --target-path "/tmp/${name}" --log-path "/tmp/${name}-logs"
+    --target-path "/tmp/${name}" --log-path "/tmp/${name}-logs" \
+    && grep -qE "PASS=[1-9]" "${OUT}/${name}.out"
 }
 tm_model_times() {  # tm_model_times <name>: seconds of each model of a build
   sed 's/\x1b\[[0-9;]*m//g' "${OUT}/$1.out" | grep -oE "OK created .* in [0-9.]+s" | lines
 }
 tm_days_built() {  # tm_days_built <name>: what each mart said it had to build
   sed 's/\x1b\[[0-9;]*m//g' "${OUT}/$1.out" | grep -oE "[a-z_]+: [0-9]+ local days to build" | sort -u | lines
+}
+tm_cost() {  # tm_cost <name>: time and peak memory of the queries that wrote each mart in the last build
+  uv run python scripts/lib/trino_query_cost.py "${TM_SINCE}" "${MARTS[@]}" > "${OUT}/$1-cost.out" 2>&1
+  check "$1: Trino's figures for every mart" test $? = 0
+  lines < "${OUT}/$1-cost.out"
 }
 tm_tables_seen() {  # what dbt-build passes to dbt: ready, partial or absent
   "${T_RUN[@]}" spark python -c 'import os; from open_data_platform.lakehouse.medallion_build import telemetry_mart_tables; print("tables", telemetry_mart_tables(os.environ))' \
@@ -154,8 +162,12 @@ tm_only_days() {
   after="$(tm_days)"
   changed="$(diff <(sort <<< "${before}") <(sort <<< "${after}") | sed -n 's/^[<>] //p' | cut -d' ' -f1,2 | sort -u)"
   lines <<< "${changed:-no day changed}"
-  same "${what}: ${mart} changed on $(tr '\n' ' ' <<< "${expected}")and on no other day" \
-    "$(sort -u <<< "${expected}")" "$(awk -v m="${mart}" '$1 == m { print $2 }' <<< "${changed}")"
+  TM_CHANGED="${changed}"
+  tm_same_days "${what}" "${mart}" "${expected}"
+}
+tm_same_days() {  # tm_same_days <description> <table> <days, one per line>: of the last tm_only_days
+  same "$1: ${2#*.} changed on $(tr '\n' ' ' <<< "$3")and on no other day" \
+    "$(sort -u <<< "$3")" "$(awk -v m="${2#*.}" '$1 == m { print $2 }' <<< "${TM_CHANGED}")"
 }
 
 tm_kill() {
@@ -190,9 +202,22 @@ tm_kill() {
 }
 
 tm_full_refresh() {
-  local before record
+  local before record half
   before="$(tm_days)"; record="$(tm_record)"
+  # First over about half of the days, to see how time and memory grow.
+  half="$(awk '{ print $2 }' <<< "${before}" | sort -u | awk '{ d[NR] = $1 } END { print d[int((NR + 1) / 2)] }')"
+  rm -rf "${OUT}/half"; cp -R dbt "${OUT}/half"
+  sed -i "s/^    where p.event_day >= b.first_day\$/& and p.event_day <= date '${half}'/" "${OUT}/half/macros/gold_local_days.sql"
+  check "a copy of the project stops at ${half}" test "$(diff dbt/macros/gold_local_days.sql "${OUT}/half/macros/gold_local_days.sql" | grep -c "^>")" = 1
+  if PROJECT_DIR="${OUT}/half" tm_build "${T_TAG}-half" --full-refresh; then
+    tm_days_built "${T_TAG}-half"
+    tm_cost "${T_TAG}-half"
+  else
+    check "a full refresh up to ${half}" false
+  fi
   check "a full refresh" tm_build "${T_TAG}-refresh" --full-refresh
+  tm_days_built "${T_TAG}-refresh"
+  tm_cost "${T_TAG}-refresh"
   tm_model_times "${T_TAG}-refresh"
   tm_totals "${before}" | lines
   same "every mart equals the one built day by day" "${before}" "$(tm_days)"

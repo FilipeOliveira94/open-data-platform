@@ -76,20 +76,20 @@ def test_pieces_run_in_order_and_silver_is_labelled_by_the_last_day(
     tmp_path: Path,
 ) -> None:
     result, calls = _run(
-        tmp_path, "2026-10-29", "2026-11-05", "history", ODP_BIOGUARDIA_SEED="7"
+        tmp_path, "2026-10-29", "2026-11-06", "history", ODP_BIOGUARDIA_SEED="7"
     )
     assert result.returncode == 0, result.stderr
     silver = "spark python -m open_data_platform.streaming.telemetry_silver"
     assert _steps(calls) == [
-        "bioguardia-telemetry telemetry backfill --start 2026-10-29 --end 2026-11-01",
+        "bioguardia-telemetry telemetry backfill --start 2026-10-29 --end 2026-11-04",
         "telemetry-bronze drain",
         "telemetry-bronze check --broker-end --from-start",
-        f"{silver} run --run-label history-20261101",
+        f"{silver} run --run-label history-20261104",
         f"{silver} check",
-        "bioguardia-telemetry telemetry backfill --start 2026-11-02 --end 2026-11-05",
+        "bioguardia-telemetry telemetry backfill --start 2026-11-05 --end 2026-11-06",
         "telemetry-bronze drain",
         "telemetry-bronze check --broker-end --from-start",
-        f"{silver} run --run-label history-20261105",
+        f"{silver} run --run-label history-20261106",
         f"{silver} check",
     ]
     # Compose may run kafka-init at any call, so each one carries the settings,
@@ -98,7 +98,7 @@ def test_pieces_run_in_order_and_silver_is_labelled_by_the_last_day(
         retention, segment, seed, *_ = call.split()
         assert int(retention) > 30 * 24
         assert (segment, seed) == ("168", "7")
-    assert "done: 2026-10-29 to 2026-11-05" in result.stdout
+    assert "done: 2026-10-29 to 2026-11-06" in result.stdout
 
 
 def test_nothing_new_in_silver_is_not_a_failure(tmp_path: Path) -> None:
@@ -116,7 +116,7 @@ def test_nothing_new_in_silver_is_not_a_failure(tmp_path: Path) -> None:
 
 def _decision(*, open_check: bool) -> str:
     """What telemetry Silver says when it exits 99."""
-    now = Snapshots(1, 1, 1, 1)
+    now = Snapshots(readings=1, health=1, alerts=1, devices=1)
     last = None if open_check else LastRun("run", now, None)
     found = decide(last, now, devices_check_open=open_check)
     return f"{found.action}: {found.reason}"
@@ -175,7 +175,7 @@ def test_the_first_failure_stops_the_run_and_names_the_stage(
         tmp_path, "2026-10-29", "2026-11-06", FAKE_MATCH=match, FAKE_STATUS=status
     )
     assert result.returncode == 1
-    assert f"FAIL 2026-11-01 {stage}: exit {status}. To resume" in result.stderr
+    assert f"FAIL 2026-11-04 {stage}: exit {status}. To resume" in result.stderr
     assert len(_steps(calls)) == steps
 
 

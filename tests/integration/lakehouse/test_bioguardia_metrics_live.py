@@ -54,6 +54,10 @@ BIO = f"{RO}.bioguardia_biodiversity"
 OPS = f"{RO}.bioguardia_operations"
 RES = f"{RO}.bioguardia_restoration"
 SHARED = f"{RO}.bioguardia_shared"
+WATER = f"{RO}.bioguardia_watershed"
+GAUGES = f"{WATER}.mart_bioguardia_river_gauge_hours"
+DROUGHT = f"{WATER}.mart_bioguardia_soil_drought"
+NO_TELEMETRY = "a stack without telemetry Silver has empty watershed marts"
 ACTIVITY = f"{BIO}.mart_bioguardia_species_activity"
 DIVERSITY = f"{BIO}.mart_bioguardia_zone_diversity"
 EFFORT = f"{BIO}.mart_bioguardia_camera_effort"
@@ -427,6 +431,32 @@ COVERAGE_CHECKS = (
         (),
         f"select sum(soil_samples) from {CARBON}",
     ),
+    Check(
+        "river_gauge_hours",
+        "bioguardia_max_river_level_cm",
+        ("metric_time__day", "zone"),
+        "select cast(hour_start as date), zone_id, max(level_cm_max) "
+        f"from {GAUGES} where not provisional group by 1, 2",
+        sparse=NO_TELEMETRY,
+    ),
+    Check(
+        "flood alerts by gauge",
+        "bioguardia_flood_alerts",
+        ("river_gauge_hour__device_id",),
+        "select device_id, sum(high_alerts) + sum(critical_alerts) "
+        f"from {GAUGES} where not provisional group by 1",
+        sparse=NO_TELEMETRY,
+    ),
+    Check(
+        "soil_drought",
+        "bioguardia_drought_zone_days",
+        ("metric_time__day", "zone__reserve_id"),
+        "select d.event_day, z.reserve_id, "
+        "count_if(d.drought_level = 'moderate_or_worse') "
+        f"from {DROUGHT} as d left join {ZONES} as z on d.zone_id = z.zone_id "
+        "where not d.provisional group by 1, 2",
+        sparse=NO_TELEMETRY,
+    ),
 )
 
 ALL_CHECKS = CHECKS + EXTRA_CHECKS + COVERAGE_CHECKS
@@ -445,6 +475,8 @@ TIME_COLUMNS = (
     (NOTICES, "issued_month", "month"),
     (SURVIVAL, "planted_month", "month"),
     (CARBON, "month_start", "month"),
+    (GAUGES, "hour_start", "hour"),
+    (DROUGHT, "event_day", "day"),
 )
 
 
@@ -740,6 +772,9 @@ def test_time_columns_sit_on_their_grain_inside_the_spine(
     # NULL times compare as unknown above; the column must hold values at all.
     present = _mcp(f"select count({column}) from {table}")
     assert (misaligned, outside) == ("0", "0")
+    if present == "0" and table in (GAUGES, DROUGHT):
+        print(f"\nNOT VERIFIED BY VALUE: {table}.{column}: {NO_TELEMETRY}")
+        return
     assert int(present) > 0
 
 

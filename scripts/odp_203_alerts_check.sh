@@ -7,15 +7,26 @@
 #   drops    Ops drops of 2026-11-26 to 12-01 at scale 0.1, landed and promoted
 #            to Silver and Type 2: calibration and R2 need them.
 #   before   The backfill of 25 to 28 November (ODP-199) with the Silver code of
-#            BASE (default: where this branch left origin/main), which knows no
+#            BASE (default: where this branch left origin/main; set it to the
+#            tip of ODP-199's branch while stacked on it), which knows no
 #            alerts; then the R2 models. This is a stack from before ODP-203.
 #   upgrade  One Silver run with this checkout's code and no new event: it reads
 #            every alert once and commits nothing to the readings and health
 #            tables. The alerts equal the ODP-99 reference, and R2 built from
 #            nothing gives the same three tables as in `before`.
 #   kill     The backfill of 29 November to 2 December, its Silver run killed
-#            after the alerts quarantine commit; the same call resumes it.
+#            after the alerts quarantine commit; the same call resumes it. Then
+#            Silver and Bronze equal the simulator. Its eight days hold 192
+#            alerts and none with a skewed clock: only the Spark integration
+#            test covers a quarantined alert.
 #   rebuild  --full-rebuild gives the same eight tables; then R2 again.
+#   timing   Draft queries of the ODP-204 and ODP-102 marts as full builds, over
+#            the six local days of the drops and over half of them, projected to
+#            one year at scale 1: the build mode (scripts/odp_203_build_mode.py).
+#            Beside it, the time of the `upgrade` run, which built alerts alone.
+#            The step and its script go when the result is recorded.
+#
+# A step does not start when it could take / below 15 GB free (exit 3).
 #
 # Writes to this checkout's own volumes only; no live producer may run. Output
 # is names, dates, counts and durations. Logs go to .local/odp-203/.
@@ -54,9 +65,10 @@ snapshots() { # newest snapshot of each readings and health table
   done
 }
 r2_tables() { # rows and an order-free checksum of each R2 table
+  # Without source_state: it names the Silver files, which a rebuild rewrites.
   local t columns
   for t in "${R2[@]}"; do
-    columns="$(q "SELECT array_join(array_agg(column_name ORDER BY ordinal_position), ', ') FROM iceberg.information_schema.columns WHERE table_schema = 'bioguardia_reconciliation' AND table_name = '${t}'")"
+    columns="$(q "SELECT array_join(array_agg(column_name ORDER BY ordinal_position), ', ') FROM iceberg.information_schema.columns WHERE table_schema = 'bioguardia_reconciliation' AND table_name = '${t}' AND column_name <> 'source_state'")"
     q "SELECT '${t} ' || cast(count(*) AS varchar) || ' ' || coalesce(to_hex(checksum(ROW(${columns}))), '-') FROM ${R2_SCHEMA}.${t}"
   done
 }
@@ -72,6 +84,9 @@ backfill() { scripts/telemetry_backfill.sh "$1" "$2" odp203; }
 verified() { # the reference and the planted skews on the last run
   check "every Silver table equals the ODP-99 reference" timed "$1-reference" \
     uv run python scripts/odp_99_telemetry_reference.py
+  # The reference exits 0 when the last run did not read a stream.
+  check "the reference compared every stream" test \
+    "$(grep -c "NOT compared" "${OUT}/$1-reference.out")" = 0
   tail -n 12 "${OUT}/$1-reference.out" | lines
 }
 alerts() { # alert events by outcome
@@ -107,6 +122,12 @@ before() {
   base="$(git rev-parse --verify "${BASE:-$(git merge-base HEAD origin/main)}^{commit}")" || exit 2
   if git grep -q alerts_snapshot_id "${base}" -- src; then
     log "FAIL ${base} already has the alerts stream; set BASE"
+    exit 2
+  fi
+  # R2 and the backfill read what ODP-142 and ODP-199 added to src.
+  if ! git grep -q telemetry_silver_started "${base}" -- src ||
+    ! git cat-file -e "${base}:scripts/telemetry_backfill.sh" 2>/dev/null; then
+    log "FAIL ${base} lacks ODP-142 or ODP-199; set BASE to the tip this branch is stacked on"
     exit 2
   fi
   rm -rf "${OUT}/before" && mkdir -p "${OUT}/before"
@@ -165,6 +186,9 @@ kill_run() {
   same "one run more is recorded" "$((runs + 1))" "$(pgq "${CATALOG_DB}" "${held}")"
   alerts
   verified kill
+  check "Silver and Bronze equal the simulator, alerts included" timed kill-compare \
+    uv run python scripts/odp_199_backfill_compare.py --start 2026-11-25 --end 2026-12-02
+  lines <"${OUT}/kill-compare.out"
 }
 rebuild() {
   local held
@@ -180,11 +204,31 @@ rebuild() {
   same "R2 is as before the rebuild" "$(cat "${OUT}/rebuild-r2.txt")" "$(r2_tables)"
   q "SELECT cast(utc_date AS varchar) || ' ' || day_status || ' missing=' || coalesce(cast(sum(missing_events) AS varchar), '-') || ' unexplained=' || coalesce(cast(sum(unexplained) AS varchar), '-') FROM ${R2_SCHEMA}.mart_bioguardia_stream_completeness GROUP BY utc_date, day_status ORDER BY 1" | lines
 }
+timing() {
+  grep -h "upgrade-run: rc=" "${OUT}/check-upgrade.log" | tail -n 1 | lines
+  check "the build-mode measurement" timed timing-marts \
+    uv run python scripts/odp_203_build_mode.py --from 2026-11-26 --to 2026-12-01
+  lines <"${OUT}/timing-marts.out"
+}
+room() { # room <GB the step can take>; estimates from ODP-199 and ODP-207
+  local free
+  free="$(df -BG --output=avail / | tail -n 1 | tr -dc 0-9)"
+  log "    / has ${free} GB free; the step can take $1 GB"
+  ((free - $1 >= 15)) && return
+  log "FAIL not enough disk; stopped before the step"
+  exit 3
+}
 
 for name in "$@"; do
   SCENARIO="check-${name}"
   case "${name}" in
-    drops | before | upgrade | rebuild) "${name}" ;;
+    before | kill) room 9 ;;
+    rebuild) room 7 ;;
+    drops | upgrade) room 3 ;;
+    timing) room 1 ;;
+  esac
+  case "${name}" in
+    drops | before | upgrade | rebuild | timing) "${name}" ;;
     kill) kill_run ;;
     *)
       echo "unknown step ${name}" >&2
