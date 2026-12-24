@@ -36,7 +36,9 @@
 #              and a report of rows and levels.
 #
 # No live producer, Bronze stream or Airflow scheduler may run. A step does not
-# start when it could take / below 15 GB free (exit 3). Output is names, dates,
+# start when it could take / below 15 GB free (exit 3), or after a step with a
+# failure. `batch` stops at its first failure up to the Gold build, and does not
+# run again once the watershed marts are there. Output is names, dates,
 # counts, checksums and times. Logs go to .local/odp-204/.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -59,6 +61,13 @@ DAY="${DAY:-2026-11-30}"
 DROPS=(2026-11-26 2026-11-27 2026-11-28 2026-11-29 2026-11-30 2026-12-01)
 RECONCILE=path:tests/reconciliation/bioguardia_watershed
 
+need() {  # need <check|same> <its arguments...>: stops the script when it fails
+  local before="${FAILURES}"
+  "$@"
+  (( FAILURES == before )) && return
+  log "stopped: the rest needs this"
+  exit 1
+}
 silver() {  # silver <name> <telemetry_silver mode and flags...>
   local name="$1"; shift
   timed "${name}" "${T_RUN[@]}" spark python -m open_data_platform.streaming.telemetry_silver "$@"
@@ -96,28 +105,28 @@ batch() {
   room 4
   tm_quiet
   # What `make stack-names trino-auth spark-ivy-warm` does, with ENV_FILE's values.
-  timed batch-names scripts/stack_names.sh || { check "the container names are free" false; return; }
-  check "Trino secrets" timed batch-trino-auth uv run python -m open_data_platform.trino_auth setup
-  timed batch-services "${COMPOSE[@]}" --profile lakehouse up -d --wait postgres minio trino \
-    || { check "services" false; return; }
+  need check "the container names are free" timed batch-names scripts/stack_names.sh
+  need check "Trino secrets" timed batch-trino-auth uv run python -m open_data_platform.trino_auth setup
+  need check "services" timed batch-services "${COMPOSE[@]}" --profile lakehouse up -d --wait postgres minio trino
   mkdir -p .local/spark-ivy/{cache,jars,local}
   chmod -R a+rwX .local/spark-ivy 2> /dev/null  # jars of an earlier uid stay readable
-  check "Spark jars" timed batch-jars "${T_RUN[@]}" spark /opt/odp/spark/warm_ivy.sh
-  check "buckets" timed batch-buckets uv run python -c '
+  need check "Spark jars" timed batch-jars "${T_RUN[@]}" spark /opt/odp/spark/warm_ivy.sh
+  # Before a bucket or a table is written: these are ODP-203's volumes, unused.
+  need same "ODP-203's volumes: the telemetry tables are" ready "$(tm_tables_seen)"
+  need same "Gold has no watershed mart yet" 0 \
+    "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_schema = 'bioguardia_watershed'")"
+  need check "buckets" timed batch-buckets uv run python -c '
 import os
 from open_data_platform.object_storage import client_from_env, ensure_bucket
 client = client_from_env(os.environ)
 for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "ODP_WAREHOUSE_BUCKET", "ODP_DBT_ARTIFACTS_BUCKET"):
     ensure_bucket(client, os.environ[name])
 '
-  same "ODP-203's volumes: the telemetry tables are" ready "$(tm_tables_seen)"
-  same "Gold has no watershed mart yet" 0 \
-    "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_schema = 'bioguardia_watershed'")"
-  check "finance drops" generate finance "${DROPS[0]}" "${DROPS[-1]}"
-  for d in "${DROPS[@]}"; do check "land finance ${d}" land finance "${d}"; done
-  medallion batch ensure-catalog "${to_gold[@]}" || { check "to Silver" false; return; }
+  need check "finance drops" generate finance "${DROPS[0]}" "${DROPS[-1]}"
+  for d in "${DROPS[@]}"; do need check "land finance ${d}" land finance "${d}"; done
+  need check "to Silver" medallion batch ensure-catalog "${to_gold[@]}"
   tm_tables_away "${T_TABLES[@]}"
-  same "dbt-build sees no telemetry table" absent "$(tm_tables_seen)"
+  need same "dbt-build sees no telemetry table" absent "$(tm_tables_seen)"  # an exit puts them back
   check "the first Gold build is green" medallion batch dbt-build
   tm_tables_back
   same "the telemetry tables are back" ready "$(tm_tables_seen)"
@@ -244,7 +253,14 @@ final() {
 }
 
 (( $# > 0 )) || { echo "usage: $0 batch|telemetry|idle|late|gauge|kill|held|failed|refresh|final ..." >&2; exit 2; }
+# A wrong project name would start the stack on empty volumes.
+[[ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}")" ]] \
+  || { echo "no Docker volume belongs to the project ${COMPOSE_PROJECT_NAME}" >&2; exit 2; }
 for name in "$@"; do
+  if (( FAILURES > 0 )); then
+    log "stopped before ${name}: each step starts from what the one before left"
+    break
+  fi
   SCENARIO="check-${name}"
   case "${name}" in
     batch | telemetry | late | gauge | final) "${name}" || FAILURES=$((FAILURES + 1)) ;;
