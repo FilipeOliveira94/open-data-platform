@@ -107,6 +107,7 @@ The heap is not the whole footprint: the containers peaked at 7.9 GB (370 hours)
 - During a gateway replay that lags by more than 2 hours, an event from a clock 2 hours ahead is no longer ahead of its `gateway_time`, so it passes the window and lands in the wrong hour ([ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191)).
 - A metric that is missing or does not parse is NULL; `value_count` below `reading_count` in the device-hour table counts them.
 - Health has no aggregates; alerts and gateway have no Silver table (ODP-102 and R2 read Bronze).
+- Past days are loaded a week at a time, each piece with one run ([telemetry backfill](telemetry-backfill.md)); the clock window compares with their scheduled send time.
 
 ## Operations
 

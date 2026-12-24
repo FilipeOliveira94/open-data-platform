@@ -6,15 +6,18 @@ set -euo pipefail
 bin=/opt/kafka/bin
 server=kafka:9092
 retention_ms=$((RETENTION_HOURS * 3600 * 1000))
+# Kafka starts a new segment after this much message time. A backfill (ODP-199)
+# raises it: 1 hour would leave one segment per hour of history and partition.
+segment_ms=$((${SEGMENT_HOURS:-1} * 3600 * 1000))
 
 topic() {
   local name=$1 partitions=$2 bytes=$3
   "$bin/kafka-topics.sh" --bootstrap-server "$server" --create --if-not-exists \
     --topic "$name" --partitions "$partitions" --replication-factor 1 \
     --config "retention.ms=$retention_ms" --config "retention.bytes=$bytes" \
-    --config segment.ms=3600000 --config compression.type=producer
+    --config "segment.ms=$segment_ms" --config compression.type=producer
   "$bin/kafka-configs.sh" --bootstrap-server "$server" --alter --entity-type topics \
-    --entity-name "$name" --add-config "retention.ms=$retention_ms,retention.bytes=$bytes"
+    --entity-name "$name" --add-config "retention.ms=$retention_ms,retention.bytes=$bytes,segment.ms=$segment_ms"
 }
 
 # Kafka Connect state (ODP-44): compacted, never time-expired.

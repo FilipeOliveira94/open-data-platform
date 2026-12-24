@@ -23,7 +23,7 @@ The producer replays the same world model as the [daily export](bioguardia-ops-e
 | `bioguardia.telemetry.alerts.v1` | 3 | Bursts | Alerts raised on the device |
 | `bioguardia.telemetry.gateway.v1` | 1 | One per restart | Gateway restart and skip records |
 
-The message key is `device_id`, so one device's events keep their order inside a partition. Retention is `ODP_KAFKA_RETENTION_HOURS` (default 72) with a `retention.bytes` cap per partition (4 GiB for readings and health, 1 GiB for alerts and gateway). Messages are JSON, UTF-8, compressed with zstd by the producer. The model's baseline is about 1.03M events per hour at scale 1 (P11-03 measures it); fire bursts and chattering devices add to it.
+The message key is `device_id`, so one device's events keep their order inside a partition. Retention is `ODP_KAFKA_RETENTION_HOURS` (default 72, counted from each message's timestamp) with a `retention.bytes` cap per partition (4 GiB for readings and health, 1 GiB for alerts and gateway). Messages are JSON, UTF-8, compressed with zstd by the producer. The model's baseline is about 1.03M events per hour at scale 1 (P11-03 measures it); fire bursts and chattering devices add to it.
 
 ## Delivery semantics
 
@@ -35,6 +35,10 @@ The message key is `device_id`, so one device's events keep their order inside a
 - **Clock skew:** on some days a few devices report `event_time` two hours ahead, or counted from 2000-01-01, for one to six hours. The planted list names them.
 - **Bursts:** while a fire burns in a zone, its smoke sensors send a reading every second; on some days a few smoke or weather devices "chatter" at 30 times their cadence for two to six hours.
 - **Raw values:** the primary metric of each reading is uncalibrated: `calibrated = raw * calibration_gain + calibration_offset`, using the device calibration in force at `event_time` (`devices.calibrated_at`). Primary metrics: `smoke_ppm` (smoke_heat), `temp_c` (weather), `water_level_cm` (river_gauge), `vwc_pct` (soil_moisture). Other metrics are factory-calibrated.
+
+## Past days
+
+`telemetry backfill` sends the messages of past UTC days, once each, with the scheduled send time as `gateway_time` and Kafka timestamp. The live producer cannot: it starts at the current second and stamps its own clock. How to run it and what differs from live data: [telemetry backfill](../architecture/telemetry-backfill.md).
 
 ## Producer restarts and the gateway topic
 

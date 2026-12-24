@@ -173,6 +173,19 @@ class Schedule:
 # -- payloads -----------------------------------------------------------------
 
 
+def active_fires(schedule: Schedule, today: date) -> dict[int, list[Any]]:
+    """The fires by zone that messages sent on UTC ``today`` can carry.
+
+    Backlog uploads carry events of the day before: use its fires too.
+    """
+    fires: dict[int, list[Any]] = {}
+    for day in (today - timedelta(days=1), today):
+        for fire in schedule.plan(day).fires:
+            if fire not in fires.get(fire.zone, ()):
+                fires.setdefault(fire.zone, []).append(fire)
+    return fires
+
+
 def _diurnal(t: int, peak_hour: float) -> float:
     local_hours = ((t - 3 * 3600) % DAY_SECONDS) / 3600
     return math.cos(2 * math.pi * (local_hours - peak_hour) / 24)
@@ -507,13 +520,7 @@ def run(
         start_minute = cursor - cursor % 60
         if minute != start_minute:
             batch = schedule.deliveries(start_minute, start_minute + 60)
-            fires = {}
-            # Backlog uploads carry events of earlier days: use their fires too.
-            today = utc_date_of(start_minute)
-            for day in (today - timedelta(days=1), today):
-                for fire in schedule.plan(day).fires:
-                    if fire not in fires.get(fire.zone, ()):
-                        fires.setdefault(fire.zone, []).append(fire)
+            fires = active_fires(schedule, utc_date_of(start_minute))
             minute = start_minute
             position = 0
             while position < len(batch) and batch[position].at < cursor:

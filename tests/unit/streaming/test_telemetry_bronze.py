@@ -262,6 +262,12 @@ def test_landed_offsets_against_the_broker_end() -> None:
     ]
 
 
+def test_from_start_wants_every_partition_from_offset_zero() -> None:
+    landed = tb.partition_offsets([(0, 0), (0, 1), (1, 0), (2, 40), (2, 41)])
+    assert tb.head_problems(landed[:2]) == [] and tb.head_problems([]) == []
+    assert tb.head_problems(landed) == ["partition 2: first landed 40, not 0"]
+
+
 def test_broker_end_file_is_read_by_topic(tmp_path: Path) -> None:
     path = tmp_path / "end.txt"
     path.write_text(
