@@ -31,10 +31,11 @@ Silver remains the **Spark** writer. Gold only reads `iceberg.silver.*`.
 | `bioguardia_biodiversity` | Species activity, zone diversity, camera effort and occupancy, quality findings (ODP-103) |
 | `bioguardia_operations` | Patrol coverage, quality findings (ODP-103); deforestation alert response time (ODP-138); incident lifecycle, enforcement outcomes (ODP-157) |
 | `bioguardia_restoration` | Planting survival, carbon stock, quality findings (ODP-157) |
+| `bioguardia_watershed` | River level and flood alerts, soil-moisture drought, findings ([ODP-204](#watershed-marts-odp-204)) |
 | `bioguardia_reconciliation` | Export control totals, duplicate keys, Bronze-to-Silver row lineage (ODP-101 R1), fines against payments (R3) and the reconciliation findings; generated against landed telemetry events (ODP-142 R2) and their findings |
 | `gold_audit` | `gold_pending_changes` and `gold_applied_changes`, the bookkeeping of incremental Gold (ODP-103) |
 
-Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)), three BioGuardia reconciliation tables, which are incremental by export execution ([below](#bioguardia-reconciliation-odp-101)), and the three stream completeness tables, which are incremental by day ([below](#stream-completeness-odp-142)). Dimensions are type 1. SCD Type 2 is P4-08 only.
+Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)), three BioGuardia reconciliation tables, which are incremental by export execution ([below](#bioguardia-reconciliation-odp-101)), the three stream completeness tables, which are incremental by day ([below](#stream-completeness-odp-142)), and the marts over telemetry Silver, which are incremental by local day ([below](#telemetry-marts-by-local-day-odp-204)). Dimensions are type 1. SCD Type 2 is P4-08 only.
 
 ## Incremental Gold by changed period (ODP-103)
 
@@ -81,7 +82,30 @@ There is no watermark, so a late, missed or failed build needs no repair: the ne
 
 `dbt-build` looks at the tables once and passes the answer to dbt, so every mart and the record below agree on it. A first build and a full refresh are never held: with telemetry unchecked or missing they give a mart without it, and the next good build adds it.
 
-`scripts/lib/telemetry_marts_check.sh` holds the live rounds the telemetry marts share: a build with nothing new, a late Silver run, a `MERGE` killed in Trino, a full refresh, the held states and a failed mart.
+`scripts/lib/telemetry_marts_check.sh` holds the live rounds the telemetry marts share: a build with nothing new, a late Silver run, a `MERGE` killed in Trino, a full refresh, the held states and a failed mart. `dbt/tests/controls/local_days_follow_files_drops_and_zones.sql` is the positive control of the day rules.
+
+### Watershed marts (ODP-204)
+
+Two marts in `bioguardia_watershed`. Their days start at the first landed ops drop, and they build with whatever telemetry is there: backfilled days, live days, or none.
+
+| Mart | Grain | Rules |
+| --- | --- | --- |
+| `mart_bioguardia_river_gauge_hours` | Gauge, local (`-03:00`) hour | Minimum, mean and maximum of the calibrated `water_level_cm`, and the `water_level_high` and `water_level_critical` alerts. An hour with an alert and no reading has a row with a NULL level. The zone is the gauge's as-of zone (ODP-175), so a devices change that moves a gauge rebuilds the days since the move |
+| `mart_bioguardia_soil_drought` | Zone, local day | Mean of the zone's hourly means of the calibrated `vwc_pct`, the drought index and its level. The zone comes from telemetry Silver, which rewrites the hours of a moved sensor |
+
+- **Drought index.** `SWDI = 10 x (moisture - field capacity) / (field capacity - wilting point)`, the Soil Water Deficit Index of Martínez-Fernández et al. (2015); the formula was checked in Remote Sensing 9(11):1168. Every zone is taken as clay, 36% and 22%, the middle of the ranges in FAO-56 Table 19 (dbt vars `bioguardia_soil_field_capacity_pct` and `bioguardia_soil_wilting_point_pct`; a change needs `--full-refresh`). The levels are `none` (0 or more), `mild` (-2 to below 0) and `moderate_or_worse` (below -2). Severe and extreme are not told apart, because no source for their limits was confirmed (Filipe, 2026-12-23).
+- **Provisional days.** Rows after the last landed ops export date are there with `provisional = true`: the current hours of a live stack, or the last local hours of a backfill. Every watershed metric leaves them out, so the metrics and the record of loaded days end on the same day. The flag turns false when a drop of that day or a later one lands and Gold is built. A rejected drop with later ones landed is not provisional.
+- **No reading is not a normal level.** A gauge without readings or alerts has no row. A zone-day without a moisture value has no index and no level. A sensor without a devices version counts under zone `unknown`, which has no index, and gives a `device_unknown` finding. `fct_bioguardia_watershed_findings` also reports `zone_unknown`, a zone that the zones table lacks. The contract violations of `devices` are in the biodiversity findings.
+- **Alerts and levels.** In the generated data a gauge's level is noise around a fixed value and flood alerts are drawn at random, so high alerts do not line up with high levels. A flood that turns critical raises one alert of each type.
+- **Reconciliation.** Each mart's test recomputes its days from telemetry Silver and compares keys, counts and values. It compares the days whose fingerprint is current, and it fails on a landed day that has inputs and is missing from the mart. While telemetry Silver cannot be read it compares nothing.
+
+Limits:
+
+- A named day says the marts were built with that day's drop. It does not say the day's telemetry is complete: stream completeness (R2) does.
+- When a mart is new and its first build runs while telemetry is unchecked or partly missing, the days the record already named stay named without it, until the next good build. It happens once per mart.
+- After a gateway stop of more than 2 hours, an accepted reading or alert can sit up to 2 hours late ([ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191)): in the wrong hour or, near midnight, on the next local day. Backfilled history has no such stop.
+
+The live check is `scripts/odp_204_watershed_check.sh`.
 
 ## Record of loaded days (ODP-201)
 

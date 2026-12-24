@@ -36,6 +36,11 @@ BioGuardia Gold answers the agency's use cases from reconciled data.
   - `fire_hotspots` joins the wildfire findings when ODP-102 lands, because a mart then reads it. This changes the ODP-188 decision of 2026-12-22 for that table only.
   - Only `wildfire` incidents count as fires. `unauthorized_fire` is left out: the generator gives it no sensor or satellite trace.
   - When a new mart's first build is held, the days already in the record of loaded days (ODP-201) stay named without it. This happens once per mart.
+- 2026-12-23 (Filipe, ODP-204 plan):
+  - The drought levels are none, mild, and moderate or worse. Severe and extreme are not published, because no source for their limits was confirmed.
+  - The loaded-days check of ODP-201 may accept missing days only while a build deliberately holds a telemetry mart back (`telemetry_held`).
+  - Days after the last landed ops drop are in the watershed marts as `provisional`. Metrics leave them out, so metrics and the record of loaded days end on the same day.
+  - The marts over telemetry share one strategy, `replace_local_days`, and one rule for when a mart is held ([gold layer](../architecture/gold-layer.md#telemetry-marts-by-local-day-odp-204)). ODP-102 uses both.
 
 ## Reports
 
@@ -78,6 +83,12 @@ None recorded yet.
 - R3 classes the current Silver state, so a notice whose history began before the first landed drop is classed on what Silver holds: a missing earlier payment shows as `partial` or `refund_without_payment`, and a payment of a notice never delivered as `unmatched_payment`. A notice paid on a day whose finance drop was rejected stays `in_transit` until a version 2 of that drop lands. R3 is a full table and reads every notice and payment on each build (ODP-101).
 - A pending alert whose validation was in a failed drop stays pending, marked by `export_gap_days`; a drop failing after the last landed date is not yet a known gap.
 - R2 (ODP-142) knows causes per device and day only. A dropped or skipped count that is too high can hide a real loss of up to the excess, which it reports as `explained_above_missing`; after a gateway stop longer than 12 h that is a few seconds of events per stop. When the producer stops again during the catch-up of such a stop, after a checkpoint, late uploads that both restarts skipped are in both counts (a simulation at scale 0.1 gave 111 to 1,093 events on 5 to 15 device-days). A loss of alerts alone on a stalled alerts query shows as unexplained once the day is compared. An event from a clock 2 h ahead that Silver accepted during a replay is counted but has no `clock_skew` finding (ODP-191). While a telemetry Silver run is in flight, unfinished or unchecked, or a telemetry table is missing, R2 keeps its last result, only the build log says so, and the next ops drop builds it again; after the last drop of a history, build the three models by hand. `dbt-build` looks at telemetry Silver once, before dbt starts: the DAGs share a pool, but a `make telemetry-silver` started by hand during a build can show a false `unexplained_loss` until the next build. Until R2 is built again the weekly reconciliation test fails on the counters that R2 has not taken in. Only a compared day is protected from a lost start of the stream: one still `open` or without counters can turn into `not_streamed`. A `--full-refresh` forgets which days were compared, so events lost since then can turn those days into `not_streamed`. A device type corrected later does not redo the `reading_burst` findings of past days. A stream that stops leaves its days `open`; the hourly landing report (ODP-98) is the alarm for that. A day with neither counters nor events has no R2 row; the rejected drop is an `export_date_missing` finding.
+- The watershed marts (ODP-204):
+  - Until ODP-205, only a Gold build that has an ops drop pending builds them. Telemetry that arrives later waits for the next drop, or for a build by hand.
+  - A day in the record of loaded days does not say its telemetry is complete; R2 does.
+  - When a mart is new and its first build finds telemetry unchecked or partly missing, the days already named stay named without it until the next good build.
+  - After a gateway stop of more than 2 hours, an accepted reading or alert can sit up to 2 hours late (ODP-191), so in the wrong hour or on the next local day. Backfilled history is not affected.
+  - The drought index uses one soil type for every zone, and the generated data has no dry spells: the index differs between zones and barely moves over time.
 
 ## Risks
 
