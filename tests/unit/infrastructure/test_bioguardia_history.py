@@ -325,7 +325,19 @@ def test_a_resumed_backfill_does_not_ask_for_its_space_again(
     # A new process reads what the stopped one saved.
     loading.item.state = history.State(loading.path)
     loading.item.telemetry()
-    assert asked == [history.MIN_FREE_TELEMETRY, history.MIN_FREE_ROOT]
+    assert asked == [history.MIN_FREE_TELEMETRY, history.MIN_FREE_PIECE]
+
+
+def test_each_telemetry_mart_is_listed_with_a_column_it_has(history) -> None:
+    models = history.gold_models()
+    assert history.marts_without_a_day_check(models) == []
+    for model in set(history.MART_DAYS) & set(models):
+        schema, _, name = model.partition(".")
+        path = ROOT / "dbt" / "models" / schema / "schema.yml"
+        described = yaml.safe_load(path.read_text(encoding="utf-8"))["models"]
+        columns = next(m["columns"] for m in described if m["name"] == name)
+        column = history.MART_DAYS[model]
+        assert column is None or column in {c["name"] for c in columns}
 
 
 def test_status_shows_the_saved_range_and_its_gaps(history, tmp_path, capsys) -> None:

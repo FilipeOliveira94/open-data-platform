@@ -141,7 +141,7 @@ Run it from the commit that loaded the history: a later checkout may hold newer 
 | Failure | The step stops the load and names its log; tables keep their last commit. The history stays unsealed until `verify` passes. An unplanned rejection stops the load, and so does a planned gap that lands |
 | Evidence | `verify` on the loaded history. Its gaps, a resumed load and each failure of `verify` are unit tests; re-runs and kills of each step were tested live by the issue that built it |
 
-Disk: a new load needs 50 GB free on `/home` and 10 GB on `/`; the backfill needs 30 GB on `/home` when it first starts, and 10 GB when it resumes. Spark's shuffle files go to the work volume, not to `/`. Before generating anything, `load` starts Kafka once and writes to the producer's state volume, so that a volume a container cannot write shows up in the first minutes.
+Disk: a new load needs 55 GB free on `/home` and 10 GB on `/`; the backfill needs 35 GB on `/home` when it first starts, and 15 GB when it resumes. A 7-day piece takes 9.8 GB while it runs and keeps 2.2 GB ([ODP-199](telemetry-backfill.md#live-check)). Spark's shuffle files go to the work volume, not to `/`. Before generating anything, `load` starts Kafka once and writes to the producer's state volume, so that a volume a container cannot write shows up in the first minutes.
 
 ### A failed history
 

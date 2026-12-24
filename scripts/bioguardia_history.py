@@ -107,12 +107,17 @@ BLOCKERS = {
     "ODP-204": "dbt/models/bioguardia_watershed",
     "ODP-102": "dbt/models/bioguardia_wildfire",
 }
-# The day column of each mart of ODP-204 and ODP-102, whose names their merges
-# settle. ``load`` refuses a mart of these schemas that is not here, because
-# ``verify`` could then not tell a mart that holds only some days of the range.
+# The day column of each mart of ODP-204 and ODP-102. ``load`` refuses a mart of
+# these schemas that is not here, because ``verify`` could then not tell a mart
+# that holds only some days of the range.
 # None: the mart has one row per event, so a day without one is no fault.
 MART_DAY_SCHEMAS = ("bioguardia_watershed", "bioguardia_wildfire")
-MART_DAYS: dict[str, str | None] = {}
+MART_DAYS: dict[str, str | None] = {
+    "bioguardia_watershed.mart_bioguardia_river_gauge_hours": "event_day",
+    "bioguardia_watershed.mart_bioguardia_soil_drought": "event_day",
+    "bioguardia_wildfire.mart_bioguardia_fire_detection": None,
+    "bioguardia_wildfire.mart_bioguardia_zone_fire_risk": "event_day",
+}
 TELEMETRY_LABEL = "bioguardia-history-telemetry"
 STREAMS = ("readings", "health", "alerts")
 # R2 reasons that the generator plants, or that show a planted device. A
@@ -128,8 +133,10 @@ R2_PLANTED = frozenset(
 )
 LAND_WORKERS = 4
 GB = 1024**3
-# Estimate from ODP-199: about 20 GB of telemetry, and 8 GB more while it runs.
-MIN_FREE_TELEMETRY = 30 * GB
+# ODP-199 measured 0.31 GB a day kept, so about 21 GB for 66 days, and 9.8 GB
+# taken for a while by one piece of 7 days.
+MIN_FREE_PIECE = 15 * GB
+MIN_FREE_TELEMETRY = 35 * GB
 MIN_FREE_HISTORY = MIN_FREE_TELEMETRY + 20 * GB
 # Containers still write their own layers to Docker's data root on `/`, which
 # other projects share.
@@ -775,7 +782,7 @@ class History:
         first, last = telemetry_range(self.state.end)
         # A resumed backfill has used part of the space already.
         started = self.state.data.get("telemetry_started")
-        require_space(self.root, MIN_FREE_ROOT if started else MIN_FREE_TELEMETRY)
+        require_space(self.root, MIN_FREE_PIECE if started else MIN_FREE_TELEMETRY)
         wait_until_over(last)
         self.state.data["telemetry_started"] = True
         self.state.save()
