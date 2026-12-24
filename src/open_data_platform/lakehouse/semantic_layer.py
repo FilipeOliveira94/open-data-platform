@@ -45,6 +45,10 @@ MART_PREFIX = "mart_bioguardia_"
 # Control tables, not metric marts: ODP-101 adds its own semantic models if
 # its marts need any.
 EXCLUDED_DIRS = frozenset({"bioguardia_reconciliation"})
+# The record of loaded days that readers use, written last in a Gold build, and
+# the calendar it copies, which the marts read while the build runs (ODP-201).
+LOADED_DAYS = "mart_bioguardia_export_days"
+LOADED_DAYS_CALENDAR = "gold_bioguardia_export_days"
 # Words an ``expr`` or a filter may hold besides column names. Anything else
 # is an identifier and must be a declared column of the model.
 SQL_WORDS = frozenset(
@@ -74,6 +78,9 @@ _REF = re.compile(r"^\s*ref\(\s*['\"]([A-Za-z0-9_]+)['\"]\s*\)\s*$")
 _STRING = re.compile(r"'(?:[^']|'')*'")
 _IDENTIFIER = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
 _JINJA = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
+_JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
+_JINJA_BLOCK = re.compile(r"\{\{.*?\}\}|\{%.*?%\}", re.DOTALL)
+_JINJA_REF = re.compile(r"\bref\(\s*['\"]([A-Za-z0-9_]+)['\"]\s*\)")
 _JINJA_CALL = re.compile(
     r"^\s*(Dimension|TimeDimension|Entity)\(\s*'([A-Za-z0-9_]+)'"
     r"(?:\s*,\s*'[a-z]+'\s*)?\s*\)\s*$"
@@ -436,6 +443,39 @@ def _metric_problems(
                 for word in violations(identifiers(expression), boundary)
             )
     return problems
+
+
+def model_refs(sql: str) -> set[str]:
+    """Models a dbt model depends on: every ``ref('...')`` in a Jinja block.
+
+    dbt renders Jinja inside a ``--`` line (that is how ``-- depends_on:``
+    works) but not inside a ``{# #}`` comment.
+    """
+    blocks = _JINJA_BLOCK.findall(_JINJA_COMMENT.sub(" ", sql))
+    return {name for block in blocks for name in _JINJA_REF.findall(block)}
+
+
+def loaded_days_problems(layer: SemanticLayer, refs: Iterable[str]) -> list[str]:
+    """Problems of the loaded-days record's dependencies, one line each (ODP-201).
+
+    ``refs`` are the models :data:`LOADED_DAYS` depends on. dbt writes the
+    record after them and skips it when one fails, so they must be exactly the
+    models behind the semantic models (a dimension's attributes are part of an
+    answer too) and the calendar the record copies.
+    """
+    refs = set(refs)
+    behind = {model.model for model in layer.semantic_models.values()} - {LOADED_DAYS}
+    problems = [
+        f"{model}: behind a metric, but {LOADED_DAYS} does not wait for it"
+        for model in behind - refs
+    ]
+    problems.extend(
+        f"{model}: {LOADED_DAYS} waits for it, but no metric reads it"
+        for model in refs - behind - {LOADED_DAYS_CALENDAR}
+    )
+    if LOADED_DAYS_CALENDAR not in refs:
+        problems.append(f"{LOADED_DAYS} does not read {LOADED_DAYS_CALENDAR}")
+    return sorted(problems)
 
 
 def layer_problems(

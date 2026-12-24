@@ -57,6 +57,30 @@ As-of zone (ODP-175, Filipe, 2026-12-20): the device marts (species activity, ca
 - The Type 2 table is a lookup, not a driver: a refresh that changes only it leaves nothing pending. A Type 2 run changes versions only inside its window, from the end of the previous applied devices date to the end of its own (zone is an undated group: a change lands at `updated_at` inside the window, else at the window start; a delete closes at the window start; a version 2 of a date older than the latest applied is not applied). The refresh applies a day's devices drop in the same run as that day's detections, so a device-day is built once its zone is final, and the live rebuild equalled the incremental marts. Two cases leave built device-days on their old zone until `make live-rebuild`: a devices drop for a date whose detections Gold already built (its changes land inside its window, which can reach back over earlier days since the previous applied devices date), and a version 2 of the latest applied devices date (it restates its date's window; not exercised live). A devices drop older than the latest applied date is `behind` and changes nothing. A Type 2 `--full-rebuild` can restate older windows too; `make live-rebuild` rebuilds Gold after it.
 - Guard: each device mart cross joins `bioguardia_devices_scd2_ready()` and filters on it, so in every build path its own `MERGE` query fails before it commits when the devices Type 2 watermark is older than the latest devices execution in the Silver manifest (by date, then version). The watermark is the writer's own: the latest execution that `silver_audit.scd2_applied` records as applied or that the table holds in `_written_execution`, so a run whose table commit landed before a lost audit row does not hold Gold. One case differs from the writer: a Type 2 table dropped by hand while `scd2_applied` still lists the latest execution passes the guard, and device-days built before `silver-scd2` refills it count under `unknown`; rebuild the Type 2 table, then Gold (`make live-rebuild`). A stack where `silver-scd2` never ran has no `scd2_applied` table, and the device marts fail on it. The changed days stay pending. The refresh's own order (`silver-scd2` before `dbt-build`) and its Type 2 checks hold Gold first; the guard covers a build started another way, such as `make live-gold` after a failed `silver-scd2`. `dbt/tests/controls/devices_scd2_guard_catches_a_lag.sql` is its positive control. Every `unique_key` column is NOT NULL, because the `MERGE` matches keys with `=`. `MERGE` writes delete files in Gold; compaction is ODP-60.
 
+## Record of loaded days (ODP-201)
+
+`bioguardia_shared.mart_bioguardia_export_days` tells a reader which export days are loaded. It never names a day before every model behind a BioGuardia metric has it. Gold tables are written one at a time, so two tables hold the days:
+
+| Table | Written | Read by |
+| --- | --- | --- |
+| `gold_audit.gold_bioguardia_export_days` | Early in the build, from the Silver manifests | The models that need the days while the build runs. The read-only Trino user cannot see `gold_audit` |
+| `bioguardia_shared.mart_bioguardia_export_days` | Last, as a copy of the calendar | Readers: the metric `bioguardia_export_days_landed` and SQL. No model reads it |
+
+- **Order.** The record has one `-- depends_on` line per model with a semantic model (the marts, and the zone and species dimensions). dbt writes it after all of them and skips it when one of them, or one of its error-level tests, fails. Readers then keep the days of the last good build. A model no metric reads (findings, reconciliation) does not hold it back.
+- **Selection.** `dbt-build` selects everything downstream of the pending Silver tables, so a build that reaches any of those models also reaches the record. A failed build clears no Gold mark: the next one selects the failed model again before it writes the record.
+- **Gaps.** A rejected drop stays a `drop_landed = false` row in both tables.
+- **A new model behind a metric** adds its `-- depends_on` line to the record and, if it needs the days, reads the calendar. `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` fails without the line; reading the record would be a cycle, which dbt refuses.
+- **By hand.** Build with `dbt-build`. A `dbt build --select` that includes the record but not a mart that failed before it would name a day that mart lacks. So would `make live-gold` after a Silver run that failed halfway, once `silver-checks` was run by hand and passed: until then Gold is blocked, but it does not check for datasets still pending in Silver. The scheduled DAG stops at the failed Silver task, and `make live-refresh` at the failed step.
+- **Reconciliation.** After a failed build the record trails the Silver manifests on purpose, so its reconciliation test fails until the next good build.
+
+A stack whose Gold was built before ODP-201 creates the calendar once. Until then, or until the next BioGuardia drop, the weekly reconciliation tests that read the calendar fail, and so does any build that reaches a model behind a metric, because the record itself reads it. The record keeps its days:
+
+```bash
+docker compose --profile lakehouse run --rm -T spark python -m open_data_platform.lakehouse.dbt_exec run --select gold_bioguardia_export_days --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /opt/odp/work/dbt-target --log-path /opt/odp/work/dbt-logs
+```
+
+The live check is `scripts/odp_201_loaded_days_check.sh`.
+
 ## BioGuardia Gold boundary (ODP-103)
 
 Gold holds aggregates and events, never a person's data ([`docs/BIOGUARDIA.md`](../BIOGUARDIA.md)). The forbidden column names and patterns are one dbt var, `bioguardia_gold_boundary` in `dbt/dbt_project.yml`, which names every `classification: pii` field of the BioGuardia contracts plus person ids, track keys, free text and image fields.

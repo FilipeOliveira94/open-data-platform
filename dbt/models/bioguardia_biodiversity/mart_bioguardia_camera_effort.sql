@@ -35,7 +35,7 @@ devices as (
 
 landed as (
   select {{ bioguardia_week('export_date') }} as week_start, count(*) as days_landed
-  from {{ ref('mart_bioguardia_export_days') }}
+  from {{ ref('gold_bioguardia_export_days') }}
   where source_id = 'bioguardia_ops' and drop_landed
   group by 1
 ),
