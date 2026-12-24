@@ -65,7 +65,7 @@ device_unknown as (
     'device_id' as field,
     'Fire alert of a device with no version on that day; it has no zone, so it joins no fire' as detail,
     cast(null as varchar) as silver_action
-  from {{ bioguardia_fire_alerts() }} as a
+  from {{ bioguardia_fire_alerts(source('silver_telemetry_marts', 'bioguardia_telemetry__alerts')) }} as a
   cross join reported as r
   where not a.device_known
     and a.event_day between r.first_day and r.last_day

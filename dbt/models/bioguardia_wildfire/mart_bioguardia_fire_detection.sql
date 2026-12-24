@@ -35,7 +35,7 @@ reported as (
 
 signals as (
   select zone_id, signal_at, event_day, 'alert' as signal, false as flagged
-  from {{ bioguardia_fire_alerts() }} as a
+  from {{ bioguardia_fire_alerts(source('silver_telemetry_marts', 'bioguardia_telemetry__alerts')) }} as a
   union all
   select zone_id, detected_at, _event_day, 'hotspot', coalesce(_quarantined, false)
   from {{ source('silver', 'bioguardia_ops__fire_hotspots') }}
@@ -91,7 +91,7 @@ fires as (
 observed as (
   select f.zone_id, f.fire_number, count(*) as smoke_hours
   from fires as f
-  inner join {{ bioguardia_fire_weather_hours() }} as h
+  inner join {{ bioguardia_fire_weather_hours(source('silver_telemetry_marts', 'bioguardia_telemetry__readings_zone_hour')) }} as h
     on h.zone_id = f.zone_id
     and h.event_hour >= date_trunc('hour', f.first_signal_at)
     and h.event_hour <= f.last_signal_at

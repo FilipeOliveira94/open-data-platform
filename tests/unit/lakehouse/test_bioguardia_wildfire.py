@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
+from dbt_macros import Dbt, Relation, node
 
 ROOT = Path(__file__).resolve().parents[3]
 DBT = ROOT / "dbt"
@@ -48,12 +50,18 @@ def test_the_fire_alert_types_are_the_ones_a_generated_fire_raises() -> None:
 
 
 @pytest.mark.parametrize("name", sorted(MODELS))
-def test_a_model_uses_zone_ids_and_no_telemetry_table_directly(name: str) -> None:
-    # A zone code can repeat (ODP-200), and a telemetry table can be absent or
-    # unchecked: only the macros that ask first may name one.
+def test_a_telemetry_table_reaches_a_model_only_through_the_macros(name: str) -> None:
+    # The table can be absent or unchecked; the macros ask before they name it.
     code = _code(MODELS[name])
-    assert "zone_code" not in code
-    assert "silver_telemetry" not in code
+    reads = re.findall(r"(\w+)\(source\('silver_telemetry_marts'", code)
+    assert len(reads) == code.count("silver_telemetry_marts") > 0
+    assert set(reads) <= {"bioguardia_fire_alerts", "bioguardia_fire_weather_hours"}
+    assert MACROS.count("{%- if bioguardia_telemetry_readable() %}") == 2
+
+
+@pytest.mark.parametrize("name", sorted(MODELS))
+def test_a_model_uses_zone_ids_never_codes(name: str) -> None:
+    assert "zone_code" not in _code(MODELS[name])  # A code can repeat (ODP-200).
 
 
 @pytest.mark.parametrize("name", sorted(MODELS))
@@ -66,6 +74,27 @@ def test_a_model_reads_a_batch_table_so_every_ops_drop_builds_it(name: str) -> N
 def test_a_model_reads_the_calendar_never_the_record(name: str) -> None:
     assert "ref('gold_bioguardia_export_days')" in _code(MODELS[name])
     assert "ref('mart_bioguardia_export_days')" not in MODELS[name]
+
+
+def test_a_held_build_writes_nothing_and_another_replaces_the_whole_table() -> None:
+    target = {"target_relation": Relation("gold", "mart")}
+    source = {"temp_relation": Relation("gold", "mart__dbt_tmp")}
+    columns = [
+        SimpleNamespace(name=name, data_type="varchar")
+        for name in ("fire_id", "zone_id")
+    ]
+    arguments = {**target, **source, "unique_key": ["fire_id"], "dest_columns": columns}
+    model = SimpleNamespace(**node(telemetry_evidence="true"))
+    unchecked = {
+        "bioguardia_stream_checked": False,
+        "bioguardia_telemetry_tables": "ready",
+    }
+    held = Dbt(dbt_vars=unchecked, model=model)
+    assert "merge" not in str(held.get_incremental_replace_table_sql(arguments))
+    good = Dbt(dbt_vars={"bioguardia_telemetry_tables": "ready"}, model=model)
+    merge = str(good.get_incremental_replace_table_sql(arguments))
+    assert merge.count("merge into") == 1
+    assert re.search(r"where true\s+and not exists \(", merge)
 
 
 def test_the_limits_are_the_approved_ones() -> None:

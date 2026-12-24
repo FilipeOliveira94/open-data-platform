@@ -8,9 +8,12 @@ models:
     signals of one zone with no gap above 10 hours: smoke_alarm and heat_spike
     alerts, satellite hotspots and incidents of type wildfire. Covers the local
     (-03:00) days from the first to the last landed ops drop. Computed whole on
-    each build; a build whose telemetry Silver is unchecked changes nothing.
+    each build; a build that may not read telemetry Silver changes nothing.
     fire_id can change for about a day, while a late upload can still bring an
     earlier signal. No reporter, notes or coordinate.
+  config:
+    meta:
+      telemetry_evidence: "sensor_status <> 'no_sensor_data'"
   data_tests:
   - column_types:
       arguments:
@@ -105,7 +108,11 @@ models:
     first to the last landed ops drop. The level counts four signals: smoke,
     heat, satellite hotspot, and strong wind next to another signal. It is not
     the zone's monthly fire_risk_class, an assessment. A missing sensor is NULL
-    with 0 observed hours, never "no smoke".
+    with 0 observed hours, never "no smoke". Incremental by local day
+    (replace_local_days).
+  config:
+    meta:
+      telemetry_evidence: smoke_hours_observed + wind_hours_observed > 0 or heat_c_max is not null
   data_tests:
   - column_types:
       arguments:
@@ -128,6 +135,7 @@ models:
           smoke_hours_observed: bigint
           wind_hours_observed: bigint
           ops_drop_landed: boolean
+          day_build_id: varchar
   - gold_boundary
   - unique_combination:
       arguments:
@@ -204,6 +212,10 @@ models:
     description: Whether the day's ops drop, which brings the hotspots, landed.
     data_tests:
     - not_null
+  - name: day_build_id
+    description: Fingerprint of the input files the day was built from (macros/gold_local_days.sql).
+    data_tests:
+    - not_null
 - name: fct_bioguardia_wildfire_quality_findings
   description: >-
     Quality findings of the wildfire marts: contract violations of
@@ -211,6 +223,9 @@ models:
     did not parse, fire alerts of a device with no devices version on their
     day, and wildfire incidents without a zone. Violations of incidents are in
     the operations findings and those of devices in the biodiversity findings.
+  config:
+    meta:
+      telemetry_evidence: "source_dataset = 'bioguardia_telemetry.alerts'"
   data_tests:
   - column_types:
       arguments:

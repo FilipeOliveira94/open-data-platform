@@ -93,6 +93,12 @@ unit_tests:
   - &no_zone_diversity
     input: ref('mart_bioguardia_zone_diversity')
     rows: []
+  - &no_fire_detection
+    input: ref('mart_bioguardia_fire_detection')
+    rows: []
+  - &no_zone_fire_risk
+    input: ref('mart_bioguardia_zone_fire_risk')
+    rows: []
   expect:
     rows:
     - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 2, tables_in_drop: 1, tables_landed: 1, rows_landed: 6}
@@ -126,6 +132,8 @@ unit_tests:
   - *no_planting_survival
   - *no_species_activity
   - *no_zone_diversity
+  - *no_fire_detection
+  - *no_zone_fire_risk
   expect:
     rows:
     - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true, export_version: 1, tables_in_drop: 1, tables_landed: 1, rows_landed: 5}
@@ -154,5 +162,7 @@ unit_tests:
   - *no_planting_survival
   - *no_species_activity
   - *no_zone_diversity
+  - *no_fire_detection
+  - *no_zone_fire_risk
   expect:
     rows: []

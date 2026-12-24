@@ -1,4 +1,4 @@
-{{ bioguardia_wildfire_table('mart_bioguardia_zone_fire_risk', ['zone_id', 'event_day']) }}
+{{ gold_local_days_config('bioguardia_wildfire', 'mart_bioguardia_zone_fire_risk', ['zone_id', 'event_day']) }}
 
 -- Fire signals per zone and local (-03:00) day (ODP-102): smoke, heat, a
 -- satellite hotspot and strong wind, and the risk level their number gives. A
@@ -16,10 +16,18 @@
 -- are NULL on a day whose drop did not land and that has none. The level is
 -- NULL when neither smoke nor the satellite was observed, and for zone unknown,
 -- which gathers the sensors without a zone.
+--
+-- Incremental by local day (macros/gold_local_days.sql): only the days whose
+-- zone-hours, hotspots or landed drop changed are read. A changed limit
+-- (dbt_project.yml) changes no input, so it needs --full-refresh.
+{%- set changes = gold_local_day_changes(telemetry=['readings_zone_hour'], daily=['fire_hotspots']) %}
+{{ gold_local_days_marker(changes) }}
 with days as (
-  select export_date, drop_landed
-  from {{ ref('gold_bioguardia_export_days') }}
-  where source_id = 'bioguardia_ops'
+  select local_days.event_day, local_days.day_build_id, c.drop_landed
+  from {{ gold_local_day_rows(changes) }}
+  inner join {{ ref('gold_bioguardia_export_days') }} as c
+    on c.source_id = 'bioguardia_ops'
+    and c.export_date = local_days.event_day
 ),
 
 sensors as (
@@ -32,7 +40,8 @@ sensors as (
     max(case when metric = 'wind_speed_ms' then value_mean end) as wind_speed_ms_peak_hour,
     count_if(metric = 'smoke_ppm') as smoke_hours_observed,
     count_if(metric = 'wind_speed_ms') as wind_hours_observed
-  from {{ bioguardia_fire_weather_hours() }} as h
+  from {{ bioguardia_fire_weather_hours(source('silver_telemetry_marts', 'bioguardia_telemetry__readings_zone_hour')) }} as h
+  where {{ gold_local_hours('event_hour', changes['days']) }}
   group by zone_id, {{ bioguardia_local_day('event_hour') }}
 ),
 
@@ -44,7 +53,7 @@ hotspots as (
     sum(frp_mw) as hotspot_frp_mw
   from {{ source('silver', 'bioguardia_ops__fire_hotspots') }}
   where zone_id is not null
-    and _event_day is not null
+    and {{ _gold_in_dates('_event_day', changes['days']) }}
   group by zone_id, _event_day
 ),
 
@@ -70,10 +79,11 @@ measured as (
     s.wind_speed_ms_peak_hour >= {{ var('bioguardia_fire_wind_ms') }} as windy,
     coalesce(s.smoke_hours_observed, 0) as smoke_hours_observed,
     coalesce(s.wind_hours_observed, 0) as wind_hours_observed,
-    d.drop_landed as ops_drop_landed
+    d.drop_landed as ops_drop_landed,
+    d.day_build_id
   from zone_days as z
   inner join days as d
-    on d.export_date = z.event_day
+    on d.event_day = z.event_day
   left join sensors as s
     on s.zone_id = z.zone_id
     and s.event_day = z.event_day
@@ -126,5 +136,6 @@ select
   end as fire_risk_level,
   smoke_hours_observed,
   wind_hours_observed,
-  ops_drop_landed
+  ops_drop_landed,
+  day_build_id
 from counted

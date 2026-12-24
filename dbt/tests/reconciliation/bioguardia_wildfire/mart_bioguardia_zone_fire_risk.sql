@@ -22,8 +22,8 @@ union all
   "select count(*) from " ~ mart ~ " where fire_risk_level is not null and element_at(array['low', 'moderate', 'high', 'very_high', 'extreme'], cast(fire_signals as integer) + 1) <> fire_risk_level",
   "select 0"
 ) }}
-{%- if bioguardia_wildfire_reads_telemetry() %}
-{%- set hours = source('silver_telemetry', 'bioguardia_telemetry__readings_zone_hour') ~ " as h cross join " ~ calendar ~ " as c where h.value_count > 0 and h.event_hour >= with_timezone(cast(c.first_day as timestamp(6)), '-03:00') and h.event_hour < with_timezone(cast(c.last_day - interval '1' day as timestamp(6)), '-03:00')" %}
+{%- if bioguardia_telemetry_readable() %}
+{%- set hours = source('silver_telemetry_marts', 'bioguardia_telemetry__readings_zone_hour') ~ " as h cross join " ~ calendar ~ " as c where h.value_count > 0 and h.event_hour >= with_timezone(cast(c.first_day as timestamp(6)), '-03:00') and h.event_hour < with_timezone(cast(c.last_day - interval '1' day as timestamp(6)), '-03:00')" %}
 {%- set settled = mart ~ " as m cross join " ~ calendar ~ " as c where m.event_day <= c.last_day - interval '2' day" %}
 {%- for check, column, device_type, metric in [('smoke', 'smoke_hours_observed', 'smoke_heat', 'smoke_ppm'), ('wind', 'wind_hours_observed', 'weather', 'wind_speed_ms')] %}
 union all

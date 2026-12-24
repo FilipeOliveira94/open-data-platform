@@ -4,7 +4,7 @@
    up to two days before the last landed drop: a device uploads up to 25 h
    late, so a later day can gain alerts after the build. #}
 {%- set mart = ref('mart_bioguardia_fire_detection') %}
-{%- set telemetry = bioguardia_wildfire_reads_telemetry() %}
+{%- set telemetry = bioguardia_telemetry_readable() %}
 {%- set calendar = "(select min(export_date) as first_day, max(export_date) as last_day from " ~ ref('gold_bioguardia_export_days') ~ " where source_id = 'bioguardia_ops')" %}
 {%- set signals %}
 (
@@ -47,7 +47,7 @@ union all
 {%- set alerts %}
 (
   select a.zone_id, a.signal_at
-  from {{ bioguardia_fire_alerts() }} as a
+  from {{ bioguardia_fire_alerts(source('silver_telemetry_marts', 'bioguardia_telemetry__alerts')) }} as a
   cross join {{ calendar }} as c
   where a.zone_id is not null and a.event_day between c.first_day and c.last_day - interval '2' day
 )
