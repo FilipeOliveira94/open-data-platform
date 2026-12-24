@@ -35,10 +35,11 @@
 #   late     One more telemetry day (12-04): only the days whose zone-hours
 #            changed are built again, 12-04 for the first time.
 #
-# After version2, gap and late, run fires again. No live producer may run. No
-# step starts after one with a failure, and one that writes data does not start
-# with / near 15 GB free (exit 3). Output is names, dates, counts, checksums,
-# memory and times. Logs go to .local/odp-102/.
+# version2, gap and late run once, in this order, each on the drops the one
+# before left (exit 1 on others). After each, run fires again. No live producer
+# may run. No step starts after one with a failure, and one that writes data
+# does not start with / near 15 GB free (exit 3). Output is names, dates,
+# counts, checksums, memory and times. Logs go to .local/odp-102/.
 set -u
 (($#)) || { sed -n '2,/^set -u/{/^#/p}' "$0"; exit 2; }
 : "${ENV_FILE:?path of the .env to load}" "${COMPOSE_PROJECT_NAME:?project whose volumes to use}"
@@ -85,6 +86,11 @@ land() { # land <name> <date> <version>; the exit code is the landing's
 drops_in_force() { # DAY:VERSION,... of the landed ops drops, from the calendar
   q "SELECT array_join(array_agg(cast(export_date AS varchar) || ':' || cast(export_version AS varchar) ORDER BY export_date), ',') FROM iceberg.gold_audit.${T_CALENDAR} WHERE source_id = 'bioguardia_ops' AND drop_landed"
 }
+expect_drops() { # expect_drops <version of 11-30> [,later drops]: the volumes are this run's, at this step
+  need same "the landed drops are those this step starts from" \
+    "2026-11-26:1,2026-11-27:1,2026-11-28:1,2026-11-29:1,2026-11-30:$1,2026-12-01:1,2026-12-02:1${2:-}" \
+    "$(drops_in_force)"
+}
 telemetry_to() { # the last UTC day of the backfill in Silver
   q "SELECT cast(max(cast(event_hour AT TIME ZONE 'UTC' AS date)) AS varchar) FROM ${T_SILVER}.bioguardia_telemetry__readings_device_hour"
 }
@@ -110,8 +116,7 @@ batch() {
   room 1
   tm_quiet
   need same "the telemetry tables" ready "$(tm_tables_seen)"
-  need same "the landed drops are those ODP-204 leaves" \
-    "$(printf '2026-%s:1,' 11-26 11-27 11-28 11-29 11-30 12-01)2026-12-02:1" "$(drops_in_force)"
+  expect_drops 1
   need same "the wildfire marts do not exist yet" 0 \
     "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_schema = 'bioguardia_wildfire'")"
   tm_tables_away "${T_TABLES[@]}"
@@ -132,6 +137,7 @@ batch() {
 }
 
 tests() {
+  room 1
   check "the time spines" timed "${T_TAG}-spines" "${T_RUN[@]}" spark python -m open_data_platform.lakehouse.dbt_exec build \
     --select bioguardia_time_spine_day bioguardia_time_spine_hour --project-dir /opt/odp/repo/dbt \
     --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs
@@ -163,11 +169,15 @@ metrics() {
 }
 
 daily() {
-  local DAY before record read
+  local DAY before record read days
   check "a full refresh" tm_build "${T_TAG}-whole" --full-refresh
   before="$(tm_days)"
   record="$(tm_record)"
-  for DAY in $(awk -v m="${RISK#*.}" '$1 == m { print $2 }' <<< "${before}"); do
+  days="$(awk -v m="${RISK#*.}" '$1 == m { print $2 }' <<< "${before}")"
+  need check "the risk mart has days" test -n "${days}"
+  need check "every day of a fire is one of them" test -z \
+    "$(awk -v m="${FIRES#*.}" '$1 == m { print $2 }' <<< "${before}" | grep -vxF "${days}")"
+  for DAY in ${days}; do
     tm_forget
     check "${DAY} built alone" tm_build "${T_TAG}-daily-${DAY}"
     read="$(tm_days_built "${T_TAG}-daily-${DAY}" | grep -oE "${RISK#*.}: [0-9]+")"
@@ -192,6 +202,7 @@ version2() {
   local day=2026-11-30 before after mart
   room 4
   tm_quiet
+  expect_drops 1
   before="$(frp_of "${day}" "${RISK}" event_day hotspot_frp_mw)"
   # The generator schedules no version 2 in these days, and corrects 1 hotspot
   # in 100, so write one that lowers the radiative power of all of them.
@@ -234,6 +245,7 @@ gap() {
   local rc
   room 4
   tm_quiet
+  expect_drops 2
   need check "two drops" timed gap-generate "${COMPOSE[@]}" --profile sources run --rm -T bioguardia-ops-export \
     export generate --source ops --start 2026-12-03 --end 2026-12-04 --workers 2
   need check "2026-12-03 loses a file" timed gap-lose uv run python -c '
@@ -259,6 +271,7 @@ late() {
   local before changed
   room 4
   tm_quiet
+  expect_drops 2 ,2026-12-04:1
   before="$(hour_files)"
   need check "one more telemetry day" timed late-backfill scripts/telemetry_backfill.sh 2026-12-04 2026-12-04 odp102
   changed="$(diff <(echo "${before}") <(hour_files) | sed -n 's/^[<>] //p' | cut -d' ' -f1 | sort -u \

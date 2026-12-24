@@ -62,18 +62,19 @@ unit_tests:
         (timestamp '2026-10-02 16:00:00.000000 UTC', 'z3', 'smoke_heat', 'smoke_ppm', bigint '0', cast(null as double), cast(null as double)),
         (timestamp '2026-10-02 16:00:00.000000 UTC', 'z3', 'smoke_heat', 'temp_c', bigint '9', double '25', double '24')
       ) as t (event_hour, zone_id, device_type, metric, value_count, value_max, value_mean)
+  # In UTC, as Trino returns Silver's times: dbt compares the text of a time.
   - input: source('silver', 'bioguardia_ops__fire_hotspots')
     rows:
-    - {hotspot_id: h1, zone_id: z1, detected_at: "2026-10-02 13:30:00 -03:00", _event_day: "2026-10-02", _quarantined: true}
-    - {hotspot_id: h2, zone_id: z1, detected_at: "2026-10-02 13:30:00 -03:00", _event_day: "2026-10-02", _quarantined: false}
-    - {hotspot_id: h3, zone_id: z2, detected_at: "2026-10-02 13:30:00 -03:00", _event_day: "2026-10-02", _quarantined: null}
+    - {hotspot_id: h1, zone_id: z1, detected_at: "2026-10-02 16:30:00 UTC", _event_day: "2026-10-02", _quarantined: true}
+    - {hotspot_id: h2, zone_id: z1, detected_at: "2026-10-02 16:30:00 UTC", _event_day: "2026-10-02", _quarantined: false}
+    - {hotspot_id: h3, zone_id: z2, detected_at: "2026-10-02 16:30:00 UTC", _event_day: "2026-10-02", _quarantined: null}
   # Planted personal values: no output column carries them (Gold boundary).
   - input: source('silver', 'bioguardia_ops__incidents')
     rows:
-    - {incident_id: i1, incident_type: wildfire, zone_id: z1, reported_at: "2026-10-02 11:30:00 -03:00", _event_day: "2026-10-02", _quarantined: false, notes: "PLANTED-NOTE", lat: -3.123456, lon: -60.123456}
-    - {incident_id: i2, incident_type: unauthorized_fire, zone_id: z1, reported_at: "2026-10-02 08:00:00 -03:00", _event_day: "2026-10-02", _quarantined: false, notes: null, lat: null, lon: null}
-    - {incident_id: i3, incident_type: wildfire, zone_id: z2, reported_at: "2026-10-02 13:30:00 -03:00", _event_day: "2026-10-02", _quarantined: false, notes: null, lat: null, lon: null}
-    - {incident_id: i4, incident_type: wildfire, zone_id: z3, reported_at: "2026-10-02 13:30:00 -03:00", _event_day: "2026-10-02", _quarantined: false, notes: null, lat: null, lon: null}
+    - {incident_id: i1, incident_type: wildfire, zone_id: z1, reported_at: "2026-10-02 14:30:00 UTC", _event_day: "2026-10-02", _quarantined: false, notes: "PLANTED-NOTE", lat: -3.123456, lon: -60.123456}
+    - {incident_id: i2, incident_type: unauthorized_fire, zone_id: z1, reported_at: "2026-10-02 11:00:00 UTC", _event_day: "2026-10-02", _quarantined: false, notes: null, lat: null, lon: null}
+    - {incident_id: i3, incident_type: wildfire, zone_id: z2, reported_at: "2026-10-02 16:30:00 UTC", _event_day: "2026-10-02", _quarantined: false, notes: null, lat: null, lon: null}
+    - {incident_id: i4, incident_type: wildfire, zone_id: z3, reported_at: "2026-10-02 16:30:00 UTC", _event_day: "2026-10-02", _quarantined: false, notes: null, lat: null, lon: null}
   expect:
     rows:
     - {fire_id: z1-20261002T1300, zone_id: z1, first_signal_day: "2026-10-02", first_signal_at: "2026-10-02 13:00:00.000000 UTC", last_signal_at: "2026-10-02 16:30:00.000000 UTC", first_alert_at: "2026-10-02 13:00:00.000000 UTC", first_hotspot_at: "2026-10-02 16:30:00.000000 UTC", first_report_at: "2026-10-02 14:30:00.000000 UTC", first_detected_by: alert, alert_lead_minutes_over_report: 90, alert_lead_minutes_over_hotspot: 210, hotspot_lead_minutes_over_report: -120, alert_count: 3, hotspot_count: 2, report_count: 1, sensor_status: alerted, observation_open: false, export_gap_days: 0, flagged_signal_count: 1}
@@ -105,14 +106,14 @@ unit_tests:
       select timestamp '2026-10-02 13:00:00.000000 UTC' as event_hour, 'z1' as zone_id, 'smoke_heat' as device_type, 'smoke_ppm' as metric, bigint '9' as value_count, double '900' as value_max, double '900' as value_mean
   - input: source('silver', 'bioguardia_ops__fire_hotspots')
     rows:
-    - {hotspot_id: h1, zone_id: z1, detected_at: "2026-10-01 00:00:00 -03:00", _event_day: "2026-10-01", _quarantined: false}
-    - {hotspot_id: h2, zone_id: z1, detected_at: "2026-10-01 09:59:00 -03:00", _event_day: "2026-10-01", _quarantined: false}
-    - {hotspot_id: h3, zone_id: z1, detected_at: "2026-10-02 06:59:00 -03:00", _event_day: "2026-10-02", _quarantined: false}
-    - {hotspot_id: h4, zone_id: z2, detected_at: "2026-10-01 00:00:00 -03:00", _event_day: "2026-10-01", _quarantined: false}
-    - {hotspot_id: h5, zone_id: z2, detected_at: "2026-10-01 10:00:01 -03:00", _event_day: "2026-10-01", _quarantined: false}
+    - {hotspot_id: h1, zone_id: z1, detected_at: "2026-10-01 03:00:00 UTC", _event_day: "2026-10-01", _quarantined: false}
+    - {hotspot_id: h2, zone_id: z1, detected_at: "2026-10-01 12:59:00 UTC", _event_day: "2026-10-01", _quarantined: false}
+    - {hotspot_id: h3, zone_id: z1, detected_at: "2026-10-02 09:59:00 UTC", _event_day: "2026-10-02", _quarantined: false}
+    - {hotspot_id: h4, zone_id: z2, detected_at: "2026-10-01 03:00:00 UTC", _event_day: "2026-10-01", _quarantined: false}
+    - {hotspot_id: h5, zone_id: z2, detected_at: "2026-10-01 13:00:01 UTC", _event_day: "2026-10-01", _quarantined: false}
   - input: source('silver', 'bioguardia_ops__incidents')
     rows:
-    - {incident_id: i1, incident_type: wildfire, zone_id: z1, reported_at: "2026-10-01 19:59:00 -03:00", _event_day: "2026-10-01", _quarantined: false}
+    - {incident_id: i1, incident_type: wildfire, zone_id: z1, reported_at: "2026-10-01 22:59:00 UTC", _event_day: "2026-10-01", _quarantined: false}
   expect:
     rows:
     - {fire_id: z1-20261001T0300, last_signal_at: "2026-10-01 22:59:00.000000 UTC", hotspot_count: 2, report_count: 1, alert_count: 0, sensor_status: no_sensor_data}
