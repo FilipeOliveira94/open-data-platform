@@ -57,7 +57,7 @@ Rows reach Spark as data frames; statements carry table names, hours and run lab
 | Readers during and after a failed write | Each table commit is atomic. A run killed between commits leaves some tables of an hour newer than others (readings ahead of the aggregates or health) until the retry, which starts from the same snapshots and recomputes a superset of hours. The run row, written last, marks a whole run |
 | Ownership and concurrency | Only this job writes these tables; the advisory lock and `max_active_runs=1` keep one run at a time. The stream appends to Bronze during a run, and `transform_lakehouse` may write the devices table: the pinned snapshots isolate both |
 | Triggers | The hourly `bronze_bioguardia_telemetry` Asset (ODP-98), which needs a fresh stream; several queued events make one run |
-| Failure state | Before the first commit nothing changes. After some commits the run is not recorded; the changed-hours rows already list its hours. The DAG task fails and the checks task does not run. A failed rebuild or backfill stays pending, and the next run redoes it |
+| Failure state | Before the first commit nothing changes. After some commits the run is not recorded; the changed-hours rows already list its hours. The DAG task fails and the checks task does not run. A failed rebuild or backfill stays pending, and the next run redoes it. A run is listed in `telemetry_silver_started` from before its Spark job until a run is recorded, so readers that ask `checks_passed` (R2) skip a half-written state |
 | Evidence | Unit and property tests, the Spark test against the oracle (duplicates, both skews and their bounds, late upload, a killed run and its retry, a devices change, nothing new, backfill, rebuild), the DAG run-state tests and the live check below |
 
 ## Memory and event hours (ODP-207)
@@ -89,7 +89,8 @@ The heap is not the whole footprint: the containers peaked at 7.9 GB (370 hours)
 
 - Landed distinct events per device, day and stream: readings and health are the Silver rows plus quarantine (a quarantined event is landed). Alerts come from Bronze `bioguardia_telemetry__alerts` (distinct `event_id`), and the gateway-skipped class from Bronze `bioguardia_telemetry__gateway` (`skipped_detail`, deduplicated by `record_id`).
 - The day comes from `event_id` (`<device>-<yyyymmdd>-...`, the true emission day), not from `event_time`, which a skewed clock moves.
-- `_copies` gives the duplicates per event; `silver_audit.telemetry_changed_hours` gives the hours to recompute; the run row's watermark says which hours are closed to device-buffered uploads.
+- `_copies` gives the duplicates per event.
+- R2 finds changed hours from the tables' `$files` metadata and the day a stream has passed from the accepted `event_time` per Kafka partition, not from `telemetry_changed_hours` or the run row's watermark ([gold layer](gold-layer.md#stream-completeness-odp-142)). `dbt-build` calls `telemetry_silver.checks_passed`: while a run is in flight or was killed, a run's check is `open` or `failed`, or a rebuild or backfill is unfinished, R2 keeps its last result.
 - ODP-102: calibrated readings and the zone-hour aggregates on the ODP-175 zone rule. Alerts Silver is not built here; ODP-102 adds it on the same dedup and skew path.
 
 ## Limits
@@ -103,6 +104,7 @@ The heap is not the whole footprint: the containers peaked at 7.9 GB (370 hours)
 - With no recorded run and an open devices check, a run waits (exit 99, the DAG task shows skipped) until the check passes; it says so in its log line.
 - If a run is killed after some commits and a devices write then opens the Type 2 check, the retry keeps the last recorded devices snapshot: hours restated at the newer one sit beside aggregates at the older one until the check passes and a later run reads the change.
 - Dedup and the Silver-or-quarantine check work per hour, on the premise that copies of an event share `event_time` (the producer re-sends the same message).
+- During a gateway replay that lags by more than 2 hours, an event from a clock 2 hours ahead is no longer ahead of its `gateway_time`, so it passes the window and lands in the wrong hour ([ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191)).
 - A metric that is missing or does not parse is NULL; `value_count` below `reading_count` in the device-hour table counts them.
 - Health has no aggregates; alerts and gateway have no Silver table (ODP-102 and R2 read Bronze).
 
