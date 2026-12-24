@@ -50,6 +50,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-162](https://github.com/FilipeOliveira94/open-data-platform/issues/162) | Contracts: state that lots, soil results and notices have no hard deletes | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-176](https://github.com/FilipeOliveira94/open-data-platform/issues/176) | Generator reserves updated_at never goes backwards | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-190](https://github.com/FilipeOliveira94/open-data-platform/issues/190) | Carbon stock metrics use each zone's latest measured month | metrics-access | fix | - | Med/- | Sm/- | Planned |
+| [ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191) | Telemetry Silver accepts a clock 2 hours ahead during a gateway replay | bioguardia-ingest | fix | - | Med/- | Sm/- | Planned |
 | [ODP-193](https://github.com/FilipeOliveira94/open-data-platform/issues/193) | Live metric check times out on naive occupancy | metrics-access | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-200](https://github.com/FilipeOliveira94/open-data-platform/issues/200) | Generator: one zone code per BioGuardia zone | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
 | [ODP-207](https://github.com/FilipeOliveira94/open-data-platform/issues/207) | Telemetry Silver runs out of memory when a run covers many hours | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |

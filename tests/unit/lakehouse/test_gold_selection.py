@@ -19,6 +19,7 @@ from open_data_platform.lakehouse.promotion_registry import (
     GOLD_DATASET,
     SILVER,
     InMemoryPromotionRegistry,
+    RegistryError,
 )
 from open_data_platform.lakehouse.silver.common import silver_table_name
 
@@ -35,6 +36,12 @@ DECLARED = frozenset(
     }
 )
 T0 = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _telemetry_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """dbt-build asks the state database about telemetry Silver (ODP-142)."""
+    monkeypatch.setattr(medallion_build, "telemetry_checked", lambda _env: True)
 
 
 class _Dbt:
@@ -422,3 +429,50 @@ def test_stage_quarantine_still_skips_without_marks_and_is_gated(
         with pytest.raises(MedallionBuildError, match="gold blocked"):
             medallion_build.run_step(step, tmp_path, ENV, dbt, registry=registry)
     assert dbt.calls == []
+
+
+# --- the stream reconciliation's gate (ODP-142) --------------------------------
+
+
+def test_an_unchecked_telemetry_run_tells_dbt_to_leave_r2_alone(
+    tmp_path: Path,
+    static_missing: dict[str, bool],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(medallion_build, "telemetry_checked", lambda _env: False)
+    registry = _marked(STOREFRONT)
+    dbt = _Dbt()
+    assert _build(registry, tmp_path / "r", dbt)
+    command = dbt.calls[0]
+    given = json.loads(command[command.index("--vars") + 1])
+    assert given == {"bioguardia_stream_checked": False}
+    # The batch marts build as always, and their marks clear.
+    assert _selected(command) == ["source:silver.demo_storefront__clickstream+"]
+    assert refresh.gold_marks(registry) == {}
+    assert "R2" in capsys.readouterr().out
+
+
+def test_a_checked_telemetry_run_passes_no_var(
+    tmp_path: Path, static_missing: dict[str, bool]
+) -> None:
+    dbt = _Dbt()
+    assert _build(_marked(STOREFRONT), tmp_path / "r", dbt)
+    assert "--vars" not in dbt.calls[0]
+
+
+def test_a_state_error_on_the_telemetry_gate_keeps_the_marks(
+    tmp_path: Path,
+    static_missing: dict[str, bool],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(_env) -> bool:
+        raise RegistryError("telemetry silver statement failed: OperationalError")
+
+    monkeypatch.setattr(medallion_build, "telemetry_checked", broken)
+    registry = _marked(STOREFRONT)
+    dbt = _Dbt()
+    with pytest.raises(MedallionBuildError, match="telemetry silver"):
+        _build(registry, tmp_path / "r", dbt)
+    assert dbt.calls == []
+    assert set(refresh.gold_marks(registry)) == {STOREFRONT}

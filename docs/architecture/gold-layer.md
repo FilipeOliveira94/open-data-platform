@@ -31,10 +31,10 @@ Silver remains the **Spark** writer. Gold only reads `iceberg.silver.*`.
 | `bioguardia_biodiversity` | Species activity, zone diversity, camera effort and occupancy, quality findings (ODP-103) |
 | `bioguardia_operations` | Patrol coverage, quality findings (ODP-103); deforestation alert response time (ODP-138); incident lifecycle, enforcement outcomes (ODP-157) |
 | `bioguardia_restoration` | Planting survival, carbon stock, quality findings (ODP-157) |
-| `bioguardia_reconciliation` | Export control totals, duplicate keys, Bronze-to-Silver row lineage (ODP-101 R1), fines against payments (R3) and the reconciliation findings |
+| `bioguardia_reconciliation` | Export control totals, duplicate keys, Bronze-to-Silver row lineage (ODP-101 R1), fines against payments (R3) and the reconciliation findings; generated against landed telemetry events (ODP-142 R2) and their findings |
 | `gold_audit` | `gold_pending_changes` and `gold_applied_changes`, the bookkeeping of incremental Gold (ODP-103) |
 
-Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)), and three BioGuardia reconciliation tables, which are incremental by export execution ([below](#bioguardia-reconciliation-odp-101)). Dimensions are type 1. SCD Type 2 is P4-08 only.
+Every model is a **full refresh** (`table` + `on_table_exists: replace`), except the BioGuardia marts that read an append table, which are incremental by period ([below](#incremental-gold-by-changed-period-odp-103)), three BioGuardia reconciliation tables, which are incremental by export execution ([below](#bioguardia-reconciliation-odp-101)), and the three stream completeness tables, which are incremental by day ([below](#stream-completeness-odp-142)). Dimensions are type 1. SCD Type 2 is P4-08 only.
 
 ## Incremental Gold by changed period (ODP-103)
 
@@ -134,6 +134,36 @@ R3 compares every Silver infraction notice with the finance payments that name i
 - Amounts compare with `=` on decimals, with no tolerance. The reconciliation test checks that the classes add up to Silver exactly: every notice once, every payment row once, and the fines, payments and refunds to the cent.
 - The classes describe the state on the `ops_as_of` and `finance_as_of` dates. A notice whose history began before the first landed drop shows what Silver holds: a payment posted before it is missing, so a cancelled notice with only its refund is `refund_without_payment`, and a payment of a notice never delivered is `unmatched_payment`.
 - Personal data: no offender or payer column is read; findings carry notice and payment ids, which name no person. The mart publishes class totals only, but a class that holds one notice shows that notice's own fine and payments; fines are not personal data, and offenders stay out of Gold (Stage 1 rule).
+
+### Stream completeness (ODP-142)
+
+R2 compares the telemetry events each device generated (its own daily counters, in the ops drop) with the ones that landed, per device and UTC day. Rules: `dbt/macros/bioguardia_stream.sql` and the three models, each fed by the one before.
+
+| Model | Grain | What it holds |
+| --- | --- | --- |
+| `mart_bioguardia_stream_landed` | clock date, UTC day, stream, device | Distinct events that landed, extra copies, events quarantined for a wrong clock, and where the group starts in Kafka. Readings and health are Silver plus its quarantine (a quarantined event landed); alerts are the distinct ids in Bronze until ODP-102 gives them a Silver table |
+| `mart_bioguardia_stream_completeness` | UTC day, device | Generated, landed and missing per stream; the missing events of the device split into `device_dropped`, `gateway_skipped` and `unexplained`; `explained_above_missing`; `day_status` |
+| `fct_bioguardia_stream_findings` | finding | One finding per device and reason on a compared day, one per stream for duplicates and ids that name no device, one per day that is not compared. Keys and counts only |
+
+- **Days.** The day of an event comes from its `event_id` (`<device>-<yyyymmdd>-<R|H|A><position>`), so a wrong clock does not move it to another day's count.
+- **Causes.** Missing events go to the device's own dropped count first, then to the gateway's skipped count, and the rest is `unexplained`. Both sources count per device and day, not per stream, so the classes do too (Filipe, 2026-12-22). When the causes add up to more than the loss, the excess is an `explained_above_missing` finding, because a count that is too high could hide a real loss of up to that size. A producer that stops again before it saves a checkpoint reports the same stop twice; R2 counts it once, by its `last_checkpoint`.
+- **Reading bursts.** A `reading_burst` finding compares a device with the median of its type that day. The type comes from the devices Type 2 version valid on the day, behind the same guard as the device marts (ODP-175), so a later change of the devices table never changes the findings of a past day. The findings model fails, and the other two tables still build, while that Type 2 table lags Silver.
+- **Which days are measured.** `day_status` is one value per day, and the loss columns are NULL unless it is `compared`:
+
+| `day_status` | Rule |
+| --- | --- |
+| `not_streamed` | The day ended before the first landed event, or there is no telemetry. On a batch-only stack every day is this |
+| `stream_partial` | The first landed event falls inside the day. A Kafka partition whose first landed offset is above 0 had expired events before it, so its first event counts as a start too |
+| `no_counters` | The ops drop with the day's counters has not landed, or was rejected |
+| `compared` | Every partition of readings and health holds an accepted event from 15:00Z of the next day or later: the 12 h device buffer (`bioguardia_stream_buffer_hours`), 2 h for a fast clock that Silver accepted (ODP-191), and 1 h of latency. A day compared once stays compared while its counters exist: events that vanish later show as loss, also when they were the first of the stream |
+| `open` | None of the above: events of the day can still arrive |
+
+- **What a build reads.** R2 compares state instead of reading `silver_audit.telemetry_changed_hours`: a Silver run killed after it wrote its audit rows, then retried under the same label, would leave its later commits unnoticed. The landed table stores a fingerprint of the Iceberg files behind each clock date (hour, last commit sequence, file and row counts from `$files`) and reads a date again when it differs, in either direction, so a rollback counts too. The other two tables store a fingerprint of each day's inputs (`day_build_id`). A build with nothing new writes nothing, and a missed or failed build is caught up by the next one.
+- **Writing.** The strategy `replace_days` uses the same `MERGE` as `replace_periods` (`gold_replace_merge_sql`): one commit per table replaces the changed days and removes the rows that are gone, such as a device a counters version 2 no longer has. Between the commits of two tables, the later one is a build behind.
+- **Trigger.** The landed table declares the counters as a `depends_on` source, so every ops drop builds R2 through `source:silver.bioguardia_ops__device_daily_counters+`. A day D is compared by the first ops drop after D+1 15:00Z. There is no separate DAG.
+- **Unchecked or missing Silver.** `dbt-build` asks `lakehouse_state` whether every telemetry Silver run passed its checks, none is running or was killed halfway, and none left a rebuild unfinished. If not, it passes `bioguardia_stream_checked: false`: the three tables keep their last result, the batch marts build as always, and the next ops drop builds R2 again. A stack with no telemetry table reads as an empty stream. R2 also keeps its last result when some of the tables are missing (Bronze streams and Silver has not run yet; the build log names them) or when all of them disappear after their events were counted. To start over after a stream reset, run the three models with `--full-refresh`.
+- **Alarm.** An `unexplained_loss` finding fails the weekly reconciliation test, not the Gold build, as in R1.
+- **Evidence.** `scripts/odp_142_stream_check.sh` runs the live check; `scripts/odp_142_planted_compare.py` compares a day with the planted lists, the simulator and Bronze. Results are in the [epic report](../epics/bioguardia-gold.md#reports).
 
 ## Quarantine staging
 

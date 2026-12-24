@@ -351,6 +351,7 @@ def gateway_records(
 ) -> tuple[list[dict[str, Any]], int, int]:
     """Restart records after ``checkpoint``: a summary and per-device skips.
 
+    Skips count events, not messages: a skipped retransmission adds nothing.
     Walks the stop hour by hour (about 10 s per hour at scale 1) and calls
     ``beat`` after each hour so the health check sees progress.
     """
@@ -363,6 +364,10 @@ def gateway_records(
         hi = min(now, lo - lo % 3600 + 3600)
         for delivery in schedule.deliveries(lo, hi):
             if delivery.emitted < cut:
+                # A retransmitted copy is not another lost event: R2 (ODP-142)
+                # subtracts these counts from the events that never landed.
+                if delivery.duplicate:
+                    continue
                 key = (delivery.day.isoformat(), delivery.device_day.device.device_id)
                 skipped[key] = skipped.get(key, 0) + 1
             else:
