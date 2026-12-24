@@ -14,7 +14,10 @@
 #            tables. The alerts equal the ODP-99 reference, and R2 built from
 #            nothing gives the same three tables as in `before`.
 #   kill     The backfill of 29 November to 2 December, its Silver run killed
-#            after the alerts quarantine commit; the same call resumes it.
+#            after the alerts quarantine commit; the same call resumes it. Then
+#            Silver and Bronze equal the simulator. Its eight days hold 192
+#            alerts and none with a skewed clock: only the Spark integration
+#            test covers a quarantined alert.
 #   rebuild  --full-rebuild gives the same eight tables; then R2 again.
 #   timing   Draft queries of the ODP-204 and ODP-102 marts as full builds, over
 #            the six local days of the drops and over half of them, projected to
@@ -178,6 +181,9 @@ kill_run() {
   same "one run more is recorded" "$((runs + 1))" "$(pgq "${CATALOG_DB}" "${held}")"
   alerts
   verified kill
+  check "Silver and Bronze equal the simulator, alerts included" timed kill-compare \
+    uv run python scripts/odp_199_backfill_compare.py --start 2026-11-25 --end 2026-12-02
+  lines <"${OUT}/kill-compare.out"
 }
 rebuild() {
   local held

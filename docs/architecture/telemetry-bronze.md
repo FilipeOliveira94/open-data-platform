@@ -61,7 +61,7 @@ At-least-once; there is no exactly-once claim. A batch that was planned and not 
 
 ### Landing floor
 
-A new checkpoint starts at the earliest offset Kafka still retains, so events older than the retention at the first start are never landed. R2 starts its comparison at the first landed `kafka_ts` of each partition, which `check` prints. `check` finds gaps from the first landed offset on; it does not compare that offset with the broker's earliest one, so it cannot tell a floor from a head that was never read.
+A new checkpoint starts at the earliest offset Kafka still retains, so events older than the retention at the first start are never landed. R2 starts its comparison at the first landed `kafka_ts` of each partition, which `check` prints. `check` finds gaps from the first landed offset on; it does not compare that offset with the broker's earliest one, so it cannot tell a floor from a head that was never read. `check --from-start` does: it fails on a partition that does not start at offset 0. The [backfill of past days](telemetry-backfill.md) uses it, on topics it filled itself.
 
 ## Hourly landing report
 

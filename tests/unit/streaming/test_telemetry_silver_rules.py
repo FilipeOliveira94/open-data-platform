@@ -478,3 +478,12 @@ def test_every_dataset_has_an_event_hour_partition() -> None:
         assert "PARTITIONED BY (`event_hour`)" in r.create_table_sql(
             "b-1", "silver", dataset
         )
+
+
+def test_created_and_rebuilt_tables_are_written_without_fanout() -> None:
+    """With Iceberg's fanout writer a task keeps a file open per event hour,
+    and a run over many hours runs out of heap (ODP-207)."""
+    wanted = "'write.spark.fanout.enabled' = 'false'"
+    for dataset in r.COLUMNS:
+        assert wanted in r.create_table_sql("b-1", "silver", dataset), dataset
+        assert wanted in r.replace_table_sql("b-1", "silver", dataset, "v"), dataset

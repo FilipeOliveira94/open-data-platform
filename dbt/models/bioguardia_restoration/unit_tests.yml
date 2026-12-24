@@ -69,7 +69,7 @@ unit_tests:
     rows:
     - {zone_id: z1, area_ha: 10.00}
     - {zone_id: z2, area_ha: 4.00}
-  - input: ref('mart_bioguardia_export_days')
+  - input: ref('gold_bioguardia_export_days')
     rows:
     - {source_id: bioguardia_ops, export_date: "2026-10-01", drop_landed: true}
     - {source_id: bioguardia_ops, export_date: "2026-11-01", drop_landed: false}

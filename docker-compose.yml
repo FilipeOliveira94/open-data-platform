@@ -516,6 +516,7 @@ services:
         condition: service_healthy
     environment:
       RETENTION_HOURS: ${ODP_KAFKA_RETENTION_HOURS:-72}
+      SEGMENT_HOURS: ${ODP_KAFKA_SEGMENT_HOURS:-1}
     volumes:
       - ./docker/kafka/create-topics.sh:/opt/odp/create-topics.sh:ro
     entrypoint: ["/bin/bash", "/opt/odp/create-topics.sh"]

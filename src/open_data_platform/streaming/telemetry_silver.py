@@ -96,6 +96,13 @@ DDL = (
         run_label text NOT NULL,
         started_at timestamptz NOT NULL
     )""",
+    # A run whose Spark job started and that is not recorded yet: in flight, or
+    # killed between two table commits. checks_passed reads it (ODP-142). The
+    # next recorded run starts from the same snapshots, so it clears them all.
+    f"""CREATE TABLE IF NOT EXISTS {SCHEMA}.telemetry_silver_started (
+        run_label text PRIMARY KEY,
+        started_at timestamptz NOT NULL
+    )""",
 )
 REBUILD = "rebuild"
 BACKFILL = "backfill"
@@ -338,19 +345,24 @@ def _locked_run(
     plan_path.write_text(plan.to_json() + "\n", encoding="utf-8")
     result_path.unlink(missing_ok=True)
     kinds = ([REBUILD] if full_rebuild else []) + ([BACKFILL] if backfill else [])
-    if kinds:
-        with state_transaction(env, "telemetry silver") as conn:
-            for kind in kinds:
-                low, high = (None, None) if kind == REBUILD else backfill  # type: ignore[misc]
-                conn.execute(
-                    f"INSERT INTO {SCHEMA}.telemetry_silver_pending (kind, hours_from,"
-                    " hours_to, run_label, started_at) VALUES (%s, %s, %s, %s, %s)"
-                    " ON CONFLICT (kind) DO UPDATE SET"
-                    " hours_from = EXCLUDED.hours_from,"
-                    " hours_to = EXCLUDED.hours_to, run_label = EXCLUDED.run_label,"
-                    " started_at = EXCLUDED.started_at",
-                    (kind, low, high, run_label, started),
-                )
+    with state_transaction(env, "telemetry silver") as conn:
+        conn.execute(
+            f"INSERT INTO {SCHEMA}.telemetry_silver_started (run_label, started_at)"
+            " VALUES (%s, %s) ON CONFLICT (run_label) DO UPDATE SET"
+            " started_at = EXCLUDED.started_at",
+            (run_label, started),
+        )
+        for kind in kinds:
+            low, high = (None, None) if kind == REBUILD else backfill  # type: ignore[misc]
+            conn.execute(
+                f"INSERT INTO {SCHEMA}.telemetry_silver_pending (kind, hours_from,"
+                " hours_to, run_label, started_at) VALUES (%s, %s, %s, %s, %s)"
+                " ON CONFLICT (kind) DO UPDATE SET"
+                " hours_from = EXCLUDED.hours_from,"
+                " hours_to = EXCLUDED.hours_to, run_label = EXCLUDED.run_label,"
+                " started_at = EXCLUDED.started_at",
+                (kind, low, high, run_label, started),
+            )
     spark_dir = env.get("ODP_SPARK_DIR", "/opt/odp/spark")
     status = run_command(
         [
@@ -396,6 +408,7 @@ def _locked_run(
                 f"DELETE FROM {SCHEMA}.telemetry_silver_pending WHERE kind = ANY(%s)",
                 (done,),
             )
+        conn.execute(f"DELETE FROM {SCHEMA}.telemetry_silver_started")
     _say(f"recorded run {run_label}; check open")
     return 0
 
@@ -596,6 +609,38 @@ def _locked_check(
         )
     _say(f"check {status}: {len(labels)} runs, {len(statements)} checks")
     return 1 if failed else 0
+
+
+def checks_passed(env: Mapping[str, str]) -> bool:
+    """Whether every run so far passed its checks and none left work undone:
+    no rebuild or backfill to redo, no run in flight or killed halfway.
+
+    True on a stack that never ran telemetry Silver. ``dbt-build`` asks this
+    before the stream reconciliation reads the tables (ODP-142).
+    """
+    with state_transaction(env, "telemetry silver") as conn:
+        found = conn.execute(
+            f"SELECT to_regclass('{SCHEMA}.telemetry_silver_runs'),"
+            f" to_regclass('{SCHEMA}.telemetry_silver_pending'),"
+            f" to_regclass('{SCHEMA}.telemetry_silver_started')"
+        ).fetchone()
+        if found is None or found[0] is None:
+            return True
+        undone = [
+            f"(SELECT count(*) FROM {SCHEMA}.{table})"
+            for table, held in (
+                ("telemetry_silver_pending", found[1]),
+                # Added by ODP-142: absent until the next Silver run.
+                ("telemetry_silver_started", found[2]),
+            )
+            if held is not None
+        ]
+        row = conn.execute(
+            f"SELECT (SELECT count(*) FROM {SCHEMA}.telemetry_silver_runs"
+            " WHERE check_status <> %s)" + "".join(f" + {count}" for count in undone),
+            (CHECK_PASSED,),
+        ).fetchone()
+    return row is not None and row[0] == 0
 
 
 def status(env: Mapping[str, str], limit: int = 10) -> int:

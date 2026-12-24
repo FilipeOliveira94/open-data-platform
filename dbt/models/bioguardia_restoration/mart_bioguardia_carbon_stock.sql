@@ -11,7 +11,7 @@
 -- next build. Nothing is carried from another month: a month without a
 -- survey has NULL above-ground carbon, and survey_drop_landed says whether
 -- the drop of the next month's first day, which carries the month's flights,
--- landed (mart_bioguardia_export_days). Totals need both parts.
+-- landed (gold_bioguardia_export_days). Totals need both parts.
 with surveys as (
   select
     coalesce(zone_id, 'unknown') as zone_id,
@@ -54,7 +54,7 @@ months as (
 
 landed as (
   select export_date, drop_landed
-  from {{ ref('mart_bioguardia_export_days') }}
+  from {{ ref('gold_bioguardia_export_days') }}
   where source_id = 'bioguardia_ops'
 )
 
