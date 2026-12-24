@@ -167,8 +167,9 @@ unit_tests:
     Field capacity 36 and wilting point 22. wet is at field capacity: index 0,
     none. edge averages 36.0 and 30.4 to 33.2: index -2, still mild; its third
     hour is a sensor outage without a value and does not count. dry is just
-    below: moderate_or_worse. off has readings and no value: no index, not
-    none. unknown has a moisture and no index. dry at 02:00 UTC on 11-28 is
+    below: moderate_or_worse. tie averages to 30.2690005, half way between two
+    roundings, where a mean of doubles falls just below. off has
+    readings and no value: no index, not none. unknown has a moisture and no index. dry at 02:00 UTC on 11-28 is
     23:00 on the provisional 11-27. Another metric, another device type and
     11-28 are left out.
   model: mart_bioguardia_soil_drought
@@ -193,6 +194,8 @@ unit_tests:
         ('2026-11-26 05:00:00 UTC', 'edge', 'soil_moisture', 'vwc_pct', 1, null),
         ('2026-11-26 03:00:00 UTC', 'dry', 'soil_moisture', 'vwc_pct', 1, 33.1),
         ('2026-11-28 02:00:00 UTC', 'dry', 'soil_moisture', 'vwc_pct', 1, 29.0),
+        ('2026-11-26 03:00:00 UTC', 'tie', 'soil_moisture', 'vwc_pct', 1, 30.146001),
+        ('2026-11-26 04:00:00 UTC', 'tie', 'soil_moisture', 'vwc_pct', 1, 30.392),
         ('2026-11-26 03:00:00 UTC', 'off', 'soil_moisture', 'vwc_pct', 1, null),
         ('2026-11-26 03:00:00 UTC', 'unknown', 'soil_moisture', 'vwc_pct', 1, 22.0),
         ('2026-11-26 03:00:00 UTC', 'wet', 'soil_moisture', 'soil_temp_c', 9, 19.0),
@@ -205,6 +208,7 @@ unit_tests:
     - {zone_id: edge, event_day: "2026-11-26", device_count: 3, observed_hours: 2, vwc_pct_mean: 33.2, swdi: -2.0, drought_level: mild, provisional: false, day_build_id: A1}
     - {zone_id: dry, event_day: "2026-11-26", device_count: 1, observed_hours: 1, vwc_pct_mean: 33.1, swdi: -2.071429, drought_level: moderate_or_worse, provisional: false, day_build_id: A1}
     - {zone_id: dry, event_day: "2026-11-27", device_count: 1, observed_hours: 1, vwc_pct_mean: 29.0, swdi: -5.0, drought_level: moderate_or_worse, provisional: true, day_build_id: B2}
+    - {zone_id: tie, event_day: "2026-11-26", device_count: 1, observed_hours: 2, vwc_pct_mean: 30.269001, swdi: -4.093571, drought_level: moderate_or_worse, provisional: false, day_build_id: A1}
     - {zone_id: "off", event_day: "2026-11-26", device_count: 1, observed_hours: 0, vwc_pct_mean: null, swdi: null, drought_level: null, provisional: false, day_build_id: A1}
     - {zone_id: unknown, event_day: "2026-11-26", device_count: 1, observed_hours: 1, vwc_pct_mean: 22.0, swdi: null, drought_level: null, provisional: false, day_build_id: A1}
 

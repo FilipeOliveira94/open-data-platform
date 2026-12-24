@@ -2,8 +2,11 @@
 # ODP-204 live evidence: the watershed marts, their record gate and the shared
 # local-day strategy.
 #
-#   COMPOSE_PROJECT_NAME=<project of ODP-203's check> \
+#   ENV_FILE=<main checkout>/.env COMPOSE_PROJECT_NAME=<project of ODP-203's check> \
 #     scripts/odp_204_watershed_check.sh STEP...
+#
+# Both are required: without them the stack would start on empty volumes, or on
+# ODP-203's with other passwords.
 #
 # Runs on the volumes that scripts/odp_203_alerts_check.sh leaves: ops drops of
 # 2026-11-26 to 12-01 in Silver at seed 7 and scale 0.1, telemetry of 25
@@ -27,18 +30,23 @@
 #   kill       A MERGE killed in Trino, per mart, and the retry.
 #   held       Unchecked, partly missing and missing telemetry Silver.
 #   failed     A failed mart leaves the record alone.
+#   daily      A full refresh, then each local day deleted and built alone:
+#              the same rows. Run it after a change to a model's rule too.
 #   refresh    A full refresh over half of the days, then over all of them,
 #              with Trino's time and peak memory; equal to the daily builds.
 #   final      dbt unit tests and controls, reconciliation, the metric checks
 #              and a report of rows and levels.
 #
 # No live producer, Bronze stream or Airflow scheduler may run. A step does not
-# start when it could take / below 15 GB free (exit 3). Output is names, dates,
+# start when it could take / below 15 GB free (exit 3), or after a step with a
+# failure. `batch` stops at its first failure up to the Gold build, and does not
+# run again once the watershed marts are there. Output is names, dates,
 # counts, checksums and times. Logs go to .local/odp-204/.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 OUT=".local/odp-204"
 mkdir -p "${OUT}"
+: "${ENV_FILE:?path of the .env to load}" "${COMPOSE_PROJECT_NAME:?project whose volumes to use}"
 # shellcheck source=scripts/lib/live_check.sh
 . scripts/lib/live_check.sh
 # After live_check.sh, which loads the env files: this world, not theirs.
@@ -55,6 +63,13 @@ DAY="${DAY:-2026-11-30}"
 DROPS=(2026-11-26 2026-11-27 2026-11-28 2026-11-29 2026-11-30 2026-12-01)
 RECONCILE=path:tests/reconciliation/bioguardia_watershed
 
+need() {  # need <check|same> <its arguments...>: stops the script when it fails
+  local before="${FAILURES}"
+  "$@"
+  (( FAILURES == before )) && return
+  log "stopped: the rest needs this"
+  exit 1
+}
 silver() {  # silver <name> <telemetry_silver mode and flags...>
   local name="$1"; shift
   timed "${name}" "${T_RUN[@]}" spark python -m open_data_platform.streaming.telemetry_silver "$@"
@@ -91,23 +106,29 @@ batch() {
   local d
   room 4
   tm_quiet
-  check "stack" timed batch-stack make --no-print-directory stack-names trino-auth spark-ivy-warm
-  check "services" timed batch-services "${COMPOSE[@]}" --profile lakehouse up -d --wait postgres minio trino
-  check "buckets" timed batch-buckets uv run python -c '
+  # What `make stack-names trino-auth spark-ivy-warm` does, with ENV_FILE's values.
+  need check "the container names are free" timed batch-names scripts/stack_names.sh
+  need check "Trino secrets" timed batch-trino-auth uv run python -m open_data_platform.trino_auth setup
+  need check "services" timed batch-services "${COMPOSE[@]}" --profile lakehouse up -d --wait postgres minio trino
+  mkdir -p .local/spark-ivy/{cache,jars,local}
+  chmod -R a+rwX .local/spark-ivy 2> /dev/null  # jars of an earlier uid stay readable
+  need check "Spark jars" timed batch-jars "${T_RUN[@]}" spark /opt/odp/spark/warm_ivy.sh
+  # Before a bucket or a table is written: these are ODP-203's volumes, unused.
+  need same "ODP-203's volumes: the telemetry tables are" ready "$(tm_tables_seen)"
+  need same "Gold has no watershed mart yet" 0 \
+    "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_schema = 'bioguardia_watershed'")"
+  need check "buckets" timed batch-buckets uv run python -c '
 import os
 from open_data_platform.object_storage import client_from_env, ensure_bucket
 client = client_from_env(os.environ)
 for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "ODP_WAREHOUSE_BUCKET", "ODP_DBT_ARTIFACTS_BUCKET"):
     ensure_bucket(client, os.environ[name])
 '
-  same "ODP-203's volumes: the telemetry tables are" ready "$(tm_tables_seen)"
-  same "Gold has no watershed mart yet" 0 \
-    "$(q "SELECT count(*) FROM iceberg.information_schema.tables WHERE table_schema = 'bioguardia_watershed'")"
-  check "finance drops" generate finance "${DROPS[0]}" "${DROPS[-1]}"
-  for d in "${DROPS[@]}"; do check "land finance ${d}" land finance "${d}"; done
-  medallion batch ensure-catalog "${to_gold[@]}" || { check "to Silver" false; return; }
+  need check "finance drops" generate finance "${DROPS[0]}" "${DROPS[-1]}"
+  for d in "${DROPS[@]}"; do need check "land finance ${d}" land finance "${d}"; done
+  need check "to Silver" medallion batch ensure-catalog "${to_gold[@]}"
   tm_tables_away "${T_TABLES[@]}"
-  same "dbt-build sees no telemetry table" absent "$(tm_tables_seen)"
+  need same "dbt-build sees no telemetry table" absent "$(tm_tables_seen)"  # an exit puts them back
   check "the first Gold build is green" medallion batch dbt-build
   tm_tables_back
   same "the telemetry tables are back" ready "$(tm_tables_seen)"
@@ -208,6 +229,20 @@ gauge() {
   check "the dbt reconciliation tests" tm_test "${TAG}-gauge-reconcile" "${RECONCILE}"
 }
 
+daily() {
+  local DAY before record built
+  check "a full refresh" tm_build "${TAG}-whole" --full-refresh
+  before="$(tm_days)"; record="$(tm_record)"
+  for DAY in $(awk '{ print $2 }' <<< "${before}" | sort -u); do
+    tm_forget
+    check "${DAY} built alone" tm_build "${TAG}-daily-${DAY}"
+    built="$(grep -c ' 1 local days\? to build' <<< "$(tm_days_built "${TAG}-daily-${DAY}")")"
+    same "${DAY}: each mart read one day" "${#MARTS[@]}" "${built}"
+  done
+  same "every mart equals the full refresh" "${before}" "$(tm_days)"
+  same "the record is as before" "${record}" "$(tm_record)"
+}
+
 final() {
   local unit reconcile mart
   tm_test "${TAG}-unit" test_type:unit,path:models/bioguardia_watershed test_type:unit,path:models/bioguardia_shared \
@@ -233,11 +268,18 @@ final() {
   q "SELECT 'findings ' || reason || ' ' || cast(count(*) AS varchar) FROM iceberg.bioguardia_watershed.fct_bioguardia_watershed_findings GROUP BY reason ORDER BY 1" | lines
 }
 
-(( $# > 0 )) || { echo "usage: $0 batch|telemetry|idle|late|gauge|kill|held|failed|refresh|final ..." >&2; exit 2; }
+(( $# > 0 )) || { echo "usage: $0 batch|telemetry|idle|late|gauge|kill|held|failed|daily|refresh|final ..." >&2; exit 2; }
+# A wrong project name would start the stack on empty volumes.
+[[ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}")" ]] \
+  || { echo "no Docker volume belongs to the project ${COMPOSE_PROJECT_NAME}" >&2; exit 2; }
 for name in "$@"; do
+  if (( FAILURES > 0 )); then
+    log "stopped before ${name}: each step starts from what the one before left"
+    break
+  fi
   SCENARIO="check-${name}"
   case "${name}" in
-    batch | telemetry | late | gauge | final) "${name}" || FAILURES=$((FAILURES + 1)) ;;
+    batch | telemetry | late | gauge | daily | final) "${name}" || FAILURES=$((FAILURES + 1)) ;;
     idle) tm_idle ;;
     kill) tm_kill ;;
     held) tm_held ;;
