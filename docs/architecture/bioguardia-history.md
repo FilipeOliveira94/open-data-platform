@@ -117,7 +117,7 @@ scripts/telemetry_backfill.sh 2026-10-31 <Monday after the end> bioguardia-histo
 | R2 | A day of the range is not `compared`, except a rejected ops day (`no_counters`), or a finding has a reason nobody planted. `gateway_skipped` counts as one: the backfill has no gateway stop |
 | Every model is built | A `bioguardia_*` model of the checkout has no table. `dbt-build` selects what is downstream of a pending Silver table, so it skips a model whose Silver input never ran without an error |
 | Every mart has rows | A `mart_*` table is empty |
-| Every telemetry mart holds every day | A mart of ODP-204 or ODP-102 lacks a day of the range. `load` refuses one whose day column is not in the loader's `MART_DAYS` |
+| Every telemetry mart holds every day | A mart of ODP-204 or ODP-102 lacks a day of the range, up to the last landed ops drop. The loader's `MART_DAYS` names each one's day column, or says that it has one row per event; `load` refuses a mart that is not there |
 | Published build | It is not the last chunk's, or a table changed after it |
 | Read access | `governed-metrics-mcp` cannot read a table |
 | dbt | A reconciliation, unit or control test fails |

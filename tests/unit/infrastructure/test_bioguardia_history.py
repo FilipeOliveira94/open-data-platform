@@ -756,6 +756,27 @@ def test_verify_fails_on_a_telemetry_mart_that_lacks_a_day(
         history.verify(loaded.history)
 
 
+def test_a_mart_may_end_at_the_last_landed_ops_drop(history, monkeypatch) -> None:
+    """The ops drop of 20 December, the first possible end, was rejected."""
+    marts = {"bioguardia_wildfire.mart_a": "d", "bioguardia_wildfire.mart_b": None}
+    monkeypatch.setattr(history, "MART_DAYS", marts)
+    held = [str(d) for d in history.days(history.FIRST, date(2026, 12, 19))]
+    # mart_b has one row per event, so it is not asked.
+    answers = {history.mart_days("bioguardia_wildfire.mart_a", "d"): _joined(held)}
+    assert history.short_marts(answers.__getitem__, END) == []
+    lacking = history.short_marts(lambda _: _joined(held[:-1]), END)
+    assert lacking == ["bioguardia_wildfire.mart_a lacks 1 days from 2026-12-19"]
+
+
+def test_verify_fails_on_a_telemetry_mart_without_a_day_check(
+    history, loaded, monkeypatch
+) -> None:
+    models = ["bioguardia_shared.mart_a", "bioguardia_wildfire.mart_c"]
+    monkeypatch.setattr(history, "gold_models", lambda: models)
+    with pytest.raises(history.HistoryError, match="telemetry mart holds every day"):
+        history.verify(loaded.history)
+
+
 def test_the_telemetry_statements_name_their_tables_and_days(history) -> None:
     """The fake above answers whatever these builders return."""
     for stream in ("readings", "health", "alerts"):

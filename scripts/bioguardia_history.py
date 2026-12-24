@@ -110,8 +110,9 @@ BLOCKERS = {
 # The day column of each mart of ODP-204 and ODP-102, whose names their merges
 # settle. ``load`` refuses a mart of these schemas that is not here, because
 # ``verify`` could then not tell a mart that holds only some days of the range.
+# None: the mart has one row per event, so a day without one is no fault.
 MART_DAY_SCHEMAS = ("bioguardia_watershed", "bioguardia_wildfire")
-MART_DAYS: dict[str, str] = {}
+MART_DAYS: dict[str, str | None] = {}
 TELEMETRY_LABEL = "bioguardia-history-telemetry"
 STREAMS = ("readings", "health", "alerts")
 # R2 reasons that the generator plants, or that show a planted device. A
@@ -639,10 +640,16 @@ def mart_days(table: str, column: str) -> str:
 
 
 def short_marts(query: Query, end: date) -> list[str]:
-    """Marts of ``MART_DAYS`` that lack a day of the range."""
-    planned = {str(day) for day in days(FIRST, end)}
+    """Marts of ``MART_DAYS`` that lack a day of the range.
+
+    Up to the last landed ops drop, where a mart that joins the batch ends.
+    """
+    last = max(d for d in days(FIRST, end) if (OPS_SOURCE, d) not in REJECTED)
+    planned = {str(day) for day in days(FIRST, last)}
     out = []
     for table, column in MART_DAYS.items():
+        if column is None:
+            continue
         absent = sorted(planned - set(_entries(query(mart_days(table, column)))))
         if absent:
             out.append(f"{table} lacks {len(absent)} days from {absent[0]}")
@@ -982,10 +989,11 @@ def verify(history: History) -> None:
         f"{len(marts)} marts, empty: {', '.join(empty) or 'none'}",
     )
     short = short_marts(odp, end)
+    short += [f"{m} is not in MART_DAYS" for m in marts_without_a_day_check(models)]
     check(
         "every telemetry mart holds every day",
         not short,
-        ", ".join(short) or f"{len(MART_DAYS)} marts, {FIRST} to {end}",
+        ", ".join(short) or f"{sum(c is not None for c in MART_DAYS.values())} marts",
     )
 
     dbt = (
