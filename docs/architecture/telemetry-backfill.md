@@ -87,7 +87,7 @@ A live producer started later resumes from the end of the backfill. It replays t
 
 `scripts/odp_199_backfill_check.sh drops load compare r2 again week live`, on fresh volumes: 29 October to 1 November in two pieces, seed 7, scale 0.1. It kills the producer inside a day and a Silver run after a commit, and compares Bronze and Silver with the simulator per device and day.
 
-Run on 2026-12-24, 01:49 to 04:14 UTC: Compose project on fresh volumes, native Linux, 16 cores, 30 GB of memory, Spark at its default 2 GB heap, other projects running. All steps passed.
+Run on 2026-12-24, 01:49 to 04:14 UTC: Compose project on fresh volumes, native Linux, 16 cores, 30 GB of memory, Spark at its default 2 GB heap, other projects running. All steps passed. The steps call `scripts/telemetry_backfill.sh`; `make telemetry-backfill`, which starts the services and then calls it, was not run. After the run, the checks for a missing result were made stricter; that version has run only against stubs.
 
 | Step | Result |
 | --- | --- |
@@ -97,15 +97,15 @@ Run on 2026-12-24, 01:49 to 04:14 UTC: Compose project on fresh volumes, native 
 | Against `device_daily_counters` | 9,836 device-days before the last day: 0 differing |
 | Planted skews | 135 events `clock_ahead` and 135 `clock_behind`; the 2 planted devices and no other |
 | ODP-99 reference | 0 differing rows on the six Silver tables |
-| R2 on 30 and 31 October | Both days `compared`: 99 and 835 missing events, all dropped by the devices, 0 unexplained. The findings equal the planted lists, the simulator and Bronze. Neither day holds skipped events, since no gateway stop is sent, and 30 October has no chattering device |
+| R2 on 30 and 31 October | Both days `compared`: 99 and 835 missing events, all dropped by the devices, 0 unexplained. The findings equal the planted lists, the simulator and Bronze. Neither day holds skipped events, since no gateway stop is sent, and 30 October has no chattering device. 1 November was `open` here and `compared` once 2 November was loaded: 942 missing, 942 dropped, 0 unexplained. 2 to 8 November had telemetry but no drops, so R2 gives them `no_counters` |
 | Same range and R2 build again | 0 messages; Silver, Bronze and R2 with the same rows and checksums |
 | 2 to 8 November, one piece of 7 days | Passed at 2 GB: 175 hours, 422 s of Silver, 3.4 GB container peak (a sample every 15 s), load average 4 to 10 |
 | All 11 days against the simulator and the counters | 56,216 groups and 32,825 device-days: 0 differing |
 | Live producer started after it | One gateway record of the stop. Bronze complete across the switch, the Silver checks pass, the October days in R2 as before. Kafka deletes the past days from then on |
 
-A first run on 2026-12-23, before [ODP-207](telemetry-silver.md#memory-and-event-hours-odp-207), ran out of memory in Silver on the same 7-day piece at 2 GB. With 4 GB, and for a 4-day piece at 2 GB, it passed; its 15 days had 0 differences. That run had no R2.
+A first run on 2026-12-23, before [ODP-207](telemetry-silver.md#memory-and-event-hours-odp-207), ran out of memory in Silver on the same 7-day piece at 2 GB. With 4 GB, and for a 4-day piece at 2 GB, it passed; its 15 days (76,650 groups, 45,949 device-days) had 0 differences. That run had no R2.
 
-Measured per backfilled day (seed 7, scale 0.1):
+Measured per backfilled day (seed 7, scale 0.1). The estimate is for 31 October to 4 January, the range first planned; multiply by the days of the real one:
 
 | Measure | Result | 66 days (estimate) |
 | --- | --- | --- |
