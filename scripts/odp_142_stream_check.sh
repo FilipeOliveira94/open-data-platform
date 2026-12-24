@@ -12,7 +12,9 @@
 #
 # On a stack with telemetry (Kafka and the producer running, the
 # telemetry-bronze service stopped):
-#   drain      Reads what Kafka holds into Bronze, once.
+#   drain      Reads what Kafka holds into Bronze, once. Needs PostgreSQL and
+#              MinIO up, and volumes the stream already wrote to (it starts no
+#              dependency, so it cannot prepare new ones).
 #   land       DAY=YYYY-MM-DD: the ops and finance drops of DAY, landed and
 #              promoted to Silver with the devices Type 2 table.
 #   catchup    One telemetry Silver run and its checks (after drain and land).
@@ -257,7 +259,12 @@ catchup() {
   check "telemetry Silver checks" timed "${TAG}-silver-check" silver check
   check "the gate is open" test "$(gate_state)" = True
 }
-gold() { medallion dbt-build; report; }
+gold() {
+  medallion dbt-build || return
+  check "dbt-build had models to build" \
+    test "$(grep -c "no model built" "${OUT}/batch-${TAG}-dbt-build.out")" = 0
+  report
+}
 gate_state() {  # what dbt-build would ask: True or False
   "${RUN[@]}" python -c 'import os; from open_data_platform.lakehouse.medallion_build import telemetry_checked; print("checked", telemetry_checked(os.environ))' \
     2> /dev/null | sed -n 's/^checked //p'
