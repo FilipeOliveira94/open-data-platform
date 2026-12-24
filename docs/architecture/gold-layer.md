@@ -269,7 +269,7 @@ Two marts and a findings model in `bioguardia_wildfire` compare what the ground 
 
 **Findings.** Contract violations of `fire_hotspots`, `event_time_unparsed` for a hotspot without an event day that no violation explains, `device_unknown` for a fire alert of a device without a Type 2 version, and `fire_signal_without_zone` for a wildfire incident without a zone. Violations of incidents and devices are in the operations and biodiversity findings.
 
-**Live check.** `scripts/odp_102_wildfire_check.sh` runs the rounds. `scripts/odp_102_fires_compare.py` compares the marts with the fires the generator made, which the pipeline never reads.
+**Live check.** `scripts/odp_102_wildfire_check.sh` runs the rounds. `scripts/odp_102_fires_compare.py` compares the marts with the fires the generator made, which the pipeline never reads. The run of 2026-12-24 is in the [epic's reports](../epics/bioguardia-gold.md#reports).
 
 ## Quarantine staging
 
