@@ -2,8 +2,11 @@
 # ODP-204 live evidence: the watershed marts, their record gate and the shared
 # local-day strategy.
 #
-#   COMPOSE_PROJECT_NAME=<project of ODP-203's check> \
+#   ENV_FILE=<main checkout>/.env COMPOSE_PROJECT_NAME=<project of ODP-203's check> \
 #     scripts/odp_204_watershed_check.sh STEP...
+#
+# Both are required: without them the stack would start on empty volumes, or on
+# ODP-203's with other passwords.
 #
 # Runs on the volumes that scripts/odp_203_alerts_check.sh leaves: ops drops of
 # 2026-11-26 to 12-01 in Silver at seed 7 and scale 0.1, telemetry of 25
@@ -39,6 +42,7 @@ set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 OUT=".local/odp-204"
 mkdir -p "${OUT}"
+: "${ENV_FILE:?path of the .env to load}" "${COMPOSE_PROJECT_NAME:?project whose volumes to use}"
 # shellcheck source=scripts/lib/live_check.sh
 . scripts/lib/live_check.sh
 # After live_check.sh, which loads the env files: this world, not theirs.
@@ -91,8 +95,14 @@ batch() {
   local d
   room 4
   tm_quiet
-  check "stack" timed batch-stack make --no-print-directory stack-names trino-auth spark-ivy-warm
-  check "services" timed batch-services "${COMPOSE[@]}" --profile lakehouse up -d --wait postgres minio trino
+  # What `make stack-names trino-auth spark-ivy-warm` does, with ENV_FILE's values.
+  timed batch-names scripts/stack_names.sh || { check "the container names are free" false; return; }
+  check "Trino secrets" timed batch-trino-auth uv run python -m open_data_platform.trino_auth setup
+  timed batch-services "${COMPOSE[@]}" --profile lakehouse up -d --wait postgres minio trino \
+    || { check "services" false; return; }
+  mkdir -p .local/spark-ivy/{cache,jars,local}
+  chmod -R a+rwX .local/spark-ivy 2> /dev/null  # jars of an earlier uid stay readable
+  check "Spark jars" timed batch-jars "${T_RUN[@]}" spark /opt/odp/spark/warm_ivy.sh
   check "buckets" timed batch-buckets uv run python -c '
 import os
 from open_data_platform.object_storage import client_from_env, ensure_bucket
