@@ -3,8 +3,8 @@
 # watershed_gold_hourly with the live telemetry producer.
 #
 #   export ENV_FILE=<main checkout>/.env COMPOSE_PROJECT_NAME=odp-205
-#   scripts/odp_205_hourly_check.sh setup hourly idle open kill   # the day
-#   scripts/odp_205_hourly_check.sh resume drop final             # the day after
+#   scripts/odp_205_hourly_check.sh setup hourly hour idle open kill   # the day
+#   scripts/odp_205_hourly_check.sh resume drop final                  # the day after
 #
 # Both variables are required. The project is a new one: `setup` needs empty
 # volumes, and they are kept afterwards. Run the steps in this order; the script
@@ -15,14 +15,17 @@
 # of the day after. So `setup` starts after 06:00 local (09:00 UTC), and `drop`
 # after 06:00 local of the next day. The stack may be stopped in between.
 #
-#   setup  Ops and finance drops of the two days before today, to Silver. The
+#   setup   Ops and finance drops of the two days before today, and of the first
+#           of their month (canopy_surveys), to Silver. The
 #           refresh is skipped: Gold was never built. The first Gold build; the
 #           refresh is skipped again: there is no telemetry yet. Then a planted
 #           Gold mark, the live producer, the Bronze stream and Airflow.
 #   hourly  Two runs that telemetry Silver's Asset starts (up to about 3 hours).
-#           New hours arrive as provisional; only the two marts change. Prints
+#           New events arrive as provisional; only the two marts change. Prints
 #           the time from event to mart and the bytes each run added. Ends with
-#           the hourly DAGs paused.
+#           the hourly DAGs paused. The first run follows the unpause at once,
+#           so both may fall in one clock hour.
+#   hour    One more run after a whole hourly cycle: it brings a newer hour.
 #   idle    A run with nothing new commits nothing.
 #   open    Skipped, with work left undone, while a batch Silver check and then
 #           a telemetry Silver check is open; the next run catches up.
@@ -57,7 +60,9 @@ if [[ "${1:-}" == setup && "$(project_volumes)" == 0 ]]; then date -u -d '-3 hou
 [[ -s "${OUT}/day" ]] || { echo "no ${OUT}/day: run setup first, on empty volumes" >&2; exit 2; }
 DAY="$(cat "${OUT}/day")"
 DROPS=("$(date -u -d "${DAY} - 2 day" +%F)" "$(date -u -d "${DAY} - 1 day" +%F)")
-ODP_BIOGUARDIA_HISTORY_START="$(date -u -d "${DAY} - 7 day" +%F)"
+# Gold needs canopy_surveys, which only the drop of a month's first day brings.
+MONTH_DROP="${DROPS[1]%-*}-01"
+ODP_BIOGUARDIA_HISTORY_START="$(date -u -d "${MONTH_DROP} - 7 day" +%F)"
 export ODP_BIOGUARDIA_HISTORY_START
 
 RIVER=bioguardia_watershed.mart_bioguardia_river_gauge_hours
@@ -238,6 +243,9 @@ client = client_from_env(os.environ)
 for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "ODP_WAREHOUSE_BUCKET", "ODP_DBT_ARTIFACTS_BUCKET", "ODP_AIRFLOW_LOG_BUCKET"):
     ensure_bucket(client, os.environ[name])
 '
+  if [[ "${MONTH_DROP}" < "${DROPS[0]}" ]]; then
+    need check "the drop of ${MONTH_DROP}" generate_land "${MONTH_DROP}" "${MONTH_DROP}"
+  fi
   need check "drops" generate_land "${DROPS[0]}" "${DROPS[1]}"
   need check "to Silver" medallion setup ensure-catalog bronze bronze-checks silver silver-scd2 silver-checks stage-quarantine
   by_hand_skips before-gold "first Gold build"
@@ -294,10 +302,22 @@ hourly() {
   first_hour="${LAST_HOUR}"; first_event="${LAST_EVENT}"
   created="$(now)"
   hourly_run 2 "${created}" "${first_event}"
-  check "run 2 brought a newer hour (${first_hour}, then ${LAST_HOUR})" test "${LAST_HOUR}" \> "${first_hour}"
+  check "run 2 brought newer events (hour ${first_hour}, then ${LAST_HOUR})" test "${LAST_EVENT}" \> "${first_event}"
   need check "the hourly DAGs are paused and idle" hourly_dags pause
   same_others "after two runs" "${OUT}/others-hourly.txt"
   tm_days | awk '{ print $1, $2, $3 " rows" }' | lines
+}
+hour() {
+  local since first_hour first_event
+  first_event="$(newest_event)"
+  first_hour="$(q "SELECT cast(max(hour_start) AS varchar) FROM iceberg.${RIVER}")"
+  others > "${OUT}/others-hour.txt"
+  since="$(now)"
+  hourly_dags unpause
+  hourly_run 3 "${since}" "${first_event}"
+  check "run 3 brought a newer hour (${first_hour}, then ${LAST_HOUR})" test "${LAST_HOUR}" \> "${first_hour}"
+  need check "the hourly DAGs are paused and idle" hourly_dags pause
+  same_others "after run 3" "${OUT}/others-hour.txt"
 }
 
 resume() {
@@ -366,7 +386,9 @@ kill_refresh() {
   before="$(tm_days)"
   for mart in "${MARTS[@]}"; do
     killed=""
-    for attempt in 1 2 3 4 5; do
+    # One hour of telemetry merges in about 0.1 s, so most kills come late: after
+    # the end, or after the commit but before Trino calls the query finished.
+    for (( attempt = 1; attempt <= 25; attempt++ )); do
       forget_day
       held="$(mart_snapshots | grep "^${mart#*.} ")"
       name="kill-${mart#*.}-${attempt}"
@@ -380,9 +402,12 @@ kill_refresh() {
       fi
       wait "${KILLER}" && killed=yes
       KILLER=""
-      break
+      [[ -z "${killed}" || "$(mart_snapshots | grep "^${mart#*.} ")" == "${held}" ]] && break
+      killed=""
+      log "    attempt ${attempt}: killed after its commit"
+      same "${mart#*.}: that commit is whole" "$(grep "^${mart#*.} " <<< "${before}")" "$(tm_days | grep "^${mart#*.} ")"
     done
-    check "${mart#*.}: its MERGE was killed while it ran, and the refresh failed" test -n "${killed}"
+    check "${mart#*.}: its MERGE was killed before it committed, and the refresh failed" test -n "${killed}"
     lines < "${OUT}/${name}-killer.out"
     same "${mart#*.}: the killed refresh committed nothing to it" "${held}" "$(mart_snapshots | grep "^${mart#*.} ")"
     dag_run "after-kill-${mart#*.}" success
@@ -475,7 +500,7 @@ final() {
 }
 
 LAKEHOUSE_POOL=lakehouse_gold
-(( $# > 0 )) || { echo "usage: $0 setup|hourly|idle|open|kill|resume|drop|final ..." >&2; exit 2; }
+(( $# > 0 )) || { echo "usage: $0 setup|hourly|hour|idle|open|kill|resume|drop|final ..." >&2; exit 2; }
 for name in "$@"; do
   if (( FAILURES > 0 )); then
     log "stopped before ${name}: each step starts from what the one before left"
@@ -486,7 +511,7 @@ for name in "$@"; do
     need check "odp-postgres runs in ${COMPOSE_PROJECT_NAME}" own_stack
   fi
   case "${name}" in
-    setup | hourly | idle | resume | drop | final) "${name}" ;;
+    setup | hourly | hour | idle | resume | drop | final) "${name}" ;;
     open) open_checks ;;
     kill) kill_refresh ;;
     *) echo "unknown step ${name}" >&2; exit 2 ;;
