@@ -1,0 +1,61 @@
+# The BioGuardia Gold history (ODP-187): one batch history at seed 7, scale 0.1.
+#
+# An override of docker-compose.yml for the Compose project
+# `odp-bioguardia-history`. Do not pass it by hand: `make bioguardia-history`
+# (scripts/bioguardia_history.py) sets the project name, both files and
+# ODP_HISTORY_ROOT. docs/architecture/bioguardia-history.md.
+#
+# Every volume is a named volume bound to a directory under ODP_HISTORY_ROOT,
+# on /home, because Docker's data root is on the small `/` disk. Removing the
+# volume object (`down -v`, `volume prune`) leaves the directory in place.
+
+services:
+  spark:
+    environment:
+      # Shuffle files go to the work volume, not to the container layer on `/`.
+      SPARK_LOCAL_DIRS: /opt/odp/work/spark-local
+
+  # Literal values: whatever the shell or .env says, an export or a telemetry
+  # producer started in this project cannot write another seed or scale.
+  bioguardia-ops-export:
+    environment: &history-world
+      ODP_BIOGUARDIA_SEED: "7"
+      ODP_BIOGUARDIA_SCALE: "0.1"
+      ODP_BIOGUARDIA_DEFECTS: "default"
+      ODP_BIOGUARDIA_SCHEMA_V2_FROM: "2026-12-15"
+      ODP_TELEMETRY_RATE_SCALE: "1"
+      ODP_TELEMETRY_BUFFER_HOURS: "12"
+  bioguardia-telemetry:
+    environment: *history-world
+
+volumes:
+  odp_postgres_data:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_postgres_data"}
+  odp_minio_data:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_minio_data"}
+  odp_airflow_logs:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_airflow_logs"}
+  odp_lakehouse_work:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_lakehouse_work"}
+  odp_trino_server_auth:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_trino_server_auth"}
+  odp_trino_client_auth:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_trino_client_auth"}
+  odp_bioguardia_work:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_bioguardia_work"}
+  odp_kafka_data:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_kafka_data"}
+  odp_telemetry_state:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_telemetry_state"}
+  odp_stream_checkpoints:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_stream_checkpoints"}
