@@ -241,6 +241,13 @@ bioguardia-export: ## Publish BioGuardia drops: START=YYYY-MM-DD END=YYYY-MM-DD 
 	@test -n "$(START)" && test -n "$(END)" || (echo "START and END are required" >&2; exit 2)
 	docker compose --profile sources run --rm bioguardia-ops-export export generate --start $(START) --end $(END) --workers $(or $(WORKERS),4) $(ARGS)
 
+# ODP-187: the BioGuardia Gold history, in its own Compose project with volumes
+# on /home (docs/architecture/bioguardia-history.md). Never add a live check to it.
+.PHONY: bioguardia-history
+bioguardia-history: ## The BioGuardia Gold history: STEP=up|stop|status|verify|load
+	@test -n "$(STEP)" || (echo "STEP is required: up, stop, status, verify or load" >&2; exit 2)
+	$(UV) run python scripts/bioguardia_history.py $(STEP)
+
 stream-up: stack-names ## Start Kafka, create the telemetry topics, and start the BioGuardia producer (profile streaming)
 	docker compose --profile streaming up -d kafka kafka-init bioguardia-telemetry
 
