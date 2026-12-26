@@ -26,6 +26,7 @@ from fake_s3 import FakeS3
 
 from open_data_platform import step_failure
 from open_data_platform.lakehouse import child_failure, medallion_build
+from open_data_platform.lakehouse.bronze import BronzeError, BronzeParseError
 from open_data_platform.lakehouse.child_failure import DbtRun, SparkScan, run_process
 from open_data_platform.lakehouse.medallion_build import (
     STEPS,
@@ -41,6 +42,7 @@ from open_data_platform.lakehouse.promotion_registry import (
 )
 from open_data_platform.lakehouse.refresh import RefreshError
 from open_data_platform.lakehouse.run_log import InMemoryRunLog
+from open_data_platform.lakehouse.silver.common import SilverError
 from open_data_platform.step_failure import ERROR_TYPES, Failure, describe, working_on
 
 REPO = Path(__file__).resolve().parents[3]
@@ -137,6 +139,26 @@ SPARK_CASES = [
     ("", 52, "spark_out_of_memory", "out-of-memory status"),
     ("java.io.IOException: No space left on device\n", 1, "spark_disk_full", "disk"),
     (SPARK_GUARD, 1, "volume_drop", "min_row_ratio"),
+    # The text of a check in a statement that Spark quotes is not its failure.
+    (
+        "  WHERE assert_true(n = 3, 'x: Bronze rows differ from the manifest count')\n"
+        + SPARK_S3,
+        1,
+        "spark_storage",
+        "InvalidAccessKeyId",
+    ),
+    (
+        "java.lang.RuntimeException: x: Bronze rows differ from the manifest count\n",
+        1,
+        "check_failed",
+        "manifest count",
+    ),
+    (
+        f"silver-scd2 failed: fines: Bronze has no row for {VALUES}; nothing written\n",
+        1,
+        "volume_drop",
+        "--allow-volume-drop",
+    ),
     (SPARK_S3, 1, "spark_storage", "InvalidAccessKeyId"),
     (SPARK_CATALOG, 1, "spark_catalog", "PSQLException"),
     (
@@ -240,6 +262,19 @@ def test_the_type_is_the_cause_not_the_wrapper(
         assert failure.message.startswith("silver: run log statement failed: ")
 
 
+@pytest.mark.parametrize(
+    ("exc", "kind"),
+    [
+        (BronzeError("x: header differs"), "input_rejected"),
+        (BronzeParseError("x: header differs"), "input_rejected"),
+        (SilverError("x: unsupported on_invalid"), "configuration"),
+    ],
+)
+def test_the_platforms_own_errors_have_a_type(exc: Exception, kind: str) -> None:
+    wrapped = _caused(MedallionBuildError("bronze: x failed"), exc)
+    assert [describe(e, ENV).error_type for e in (exc, wrapped)] == [kind, kind]
+
+
 def _opener(error: Exception):
     def open_(*_args: object, **_kwargs: object) -> object:
         raise error
@@ -305,7 +340,12 @@ MANIFEST = {
         "model.odp.mart_x": {"schema": "bioguardia_shared", "name": "mart_x"},
         "test.odp.not_null_mart_x_id.ab12": {"attached_node": "model.odp.mart_x"},
         "test.odp.reconcile_x": {"depends_on": {"nodes": ["model.odp.mart_x"]}},
-    }
+    },
+    "unit_tests": {
+        "unit_test.odp.mart_x.keeps_nulls": {
+            "depends_on": {"nodes": ["model.odp.mart_x"]}
+        }
+    },
 }
 
 
@@ -348,6 +388,12 @@ DBT_CASES = [
         "",
         "dbt_test_failed",
         "dbt test not_null_mart_x_id and 1 more failed with 3 rows",
+    ),
+    (
+        [_item("unit_test.odp.mart_x.keeps_nulls", "fail", failures=1)],
+        "",
+        "dbt_test_failed",
+        "dbt unit test keeps_nulls failed",
     ),
     (
         [_item("test.odp.reconcile_x", "error", message=f"Runtime Error {VALUES}")],
@@ -439,6 +485,17 @@ def test_the_error_stream_is_copied_unchanged(capfdbinary) -> None:
     assert copied.startswith(line * 3) and copied.endswith(b"x, no newline")
     assert status == 0
     assert child_failure.spark_cause(status)[0] == "spark_out_of_memory"
+
+
+def test_a_closed_stderr_does_not_stop_the_child(monkeypatch) -> None:
+    def broken(_data: bytes) -> None:
+        raise BrokenPipeError
+
+    monkeypatch.setattr(child_failure, "_write_all", broken)
+    script = "import sys; sys.stderr.write('x' * 1_000_000 + '\\nPSQLException')"
+    status = run_process(["timeout", "20", sys.executable, "-c", script], os.environ)
+    assert status == 0
+    assert child_failure.spark_cause(status)[0] == "spark_catalog"
 
 
 def test_a_process_left_behind_does_not_hang_the_step(monkeypatch) -> None:

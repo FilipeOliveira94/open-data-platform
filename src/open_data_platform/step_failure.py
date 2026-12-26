@@ -105,12 +105,15 @@ class StepError(RuntimeError):
         self.failure_detail = failure_detail
 
 
-# What an own exception means when nothing in its chain says more.
+# What an own exception means when nothing in its chain says more. A subclass
+# means the same.
 _CLASS_TYPES = {
     "ArtifactPublishError": "check_failed",
     "BronzeError": "input_rejected",
     "QuarantineStageError": "input_rejected",
     "ContractError": "configuration",
+    # A contract or policy that Silver SQL cannot be built from.
+    "SilverError": "configuration",
     "TrinoAuthError": "configuration",
 }
 
@@ -282,8 +285,9 @@ def _known(exc: BaseException) -> tuple[str, str]:
 
 def _unknown(chain: list[BaseException]) -> tuple[str, str]:
     for item in chain:
-        if _is_own(item) and type(item).__name__ in _CLASS_TYPES:
-            return _CLASS_TYPES[type(item).__name__], ""
+        for cls in type(item).__mro__ if _is_own(item) else ():
+            if cls.__name__ in _CLASS_TYPES:
+                return _CLASS_TYPES[cls.__name__], ""
     item = chain[-1]
     if _is_own(item) and str(item).strip():
         return "unexpected", ""

@@ -25,24 +25,18 @@ from typing import IO, Any
 
 # -- Spark ------------------------------------------------------------------
 
-# Words in Spark's error stream, most specific cause first: the first entry
-# found anywhere in the stream wins. (word, error type, what the message says)
-_SPARK_WORDS: tuple[tuple[str, str, str], ...] = (
+# Checks of the platform's own SQL and of the SCD2 job. Their text reaches us
+# through Spark, so it is recognised and not repeated. It counts only on a line
+# that raises it: Spark can also quote the statement that holds it.
+_RAISED = re.compile(r"java\.lang\.RuntimeException: |^silver-scd2 failed: ")
+_CHECK_WORDS: tuple[tuple[str, str, str], ...] = (
     (
-        "java.lang.OutOfMemoryError",
-        "spark_out_of_memory",
-        "Spark java.lang.OutOfMemoryError",
-    ),
-    ("No space left on device", "spark_disk_full", "Spark found no space on the disk"),
-    # Guards of the platform's own SQL (assert_true). Their text reaches us
-    # through Spark, so it is recognised and not repeated.
-    (
-        "java.lang.RuntimeException: volume guard: ",
+        "volume guard: ",
         "volume_drop",
         "the volume guard found fewer rows than min_row_ratio allows",
     ),
     (
-        "java.lang.RuntimeException: no complete execution in Bronze",
+        "no complete execution in Bronze",
         "input_rejected",
         "Bronze has no complete execution",
     ),
@@ -57,7 +51,7 @@ _SPARK_WORDS: tuple[tuple[str, str, str], ...] = (
         "Bronze rows differ from the manifest count",
     ),
     (
-        "java.lang.RuntimeException: snapshot check: ",
+        "snapshot check: ",
         "check_failed",
         "Silver does not hold one row per key of the execution",
     ),
@@ -66,6 +60,27 @@ _SPARK_WORDS: tuple[tuple[str, str, str], ...] = (
         "check_failed",
         "the quarantine table's row count differs from the staging registry",
     ),
+    (
+        ": Bronze has no row for ",
+        "volume_drop",
+        "an execution has no Bronze row; --allow-volume-drop applies it as empty",
+    ),
+    (
+        ": executions in force without a Bronze object: ",
+        "input_rejected",
+        "an execution in force has no Bronze object",
+    ),
+)
+# Words in Spark's error stream, most specific cause first: the first entry
+# found anywhere in the stream wins. (word, error type, what the message says)
+_SPARK_WORDS: tuple[tuple[str, str, str], ...] = (
+    (
+        "java.lang.OutOfMemoryError",
+        "spark_out_of_memory",
+        "Spark java.lang.OutOfMemoryError",
+    ),
+    ("No space left on device", "spark_disk_full", "Spark found no space on the disk"),
+    *_CHECK_WORDS,
     *(
         (word, "spark_storage", f"Spark could not use S3, {word}")
         for word in (
@@ -159,9 +174,9 @@ class SparkScan:
             self._keep(
                 -1, "configuration", f"environment variable {unset[1]} is not set"
             )
-        for rank, (word, error_type, detail) in enumerate(_SPARK_WORDS[: self._rank]):
-            if word in line:
-                self._keep(rank, error_type, detail)
+        for rank, entry in enumerate(_SPARK_WORDS[: self._rank]):
+            if entry[0] in line and (entry not in _CHECK_WORDS or _RAISED.search(line)):
+                self._keep(rank, *entry[1:])
                 return
         condition = _CONDITION.search(line)
         if condition and condition[1] in _SPARK_CONDITIONS:
@@ -222,8 +237,13 @@ class _Copier(threading.Thread):
         while chunk := os.read(self._stream.fileno(), 65536):
             with self._lock:
                 if not self._silent:
-                    _write_all(chunk)
-                    self._mid_line = not chunk.endswith(b"\n")
+                    try:
+                        _write_all(chunk)
+                        self._mid_line = not chunk.endswith(b"\n")
+                    except OSError:
+                        # Our stderr is gone. Keep reading: a full pipe would
+                        # stop the child for ever.
+                        self._silent = True
             self._feed(chunk)
         self._scan.feed(self._rest.decode("utf-8", "replace"))
 
@@ -409,9 +429,13 @@ class DbtRun:
         first = failed[0]
         node_id = str(first.get("unique_id", ""))
         kind, _, rest = node_id.partition(".")
-        name = (rest.split(".") + [""])[1]
-        nodes = _json(self._manifest).get("nodes") or {}
-        node = nodes.get(node_id) or {}
+        parts = [*rest.split("."), ""]
+        # test.<package>.<name>.<hash>, unit_test.<package>.<model>.<name>
+        name = parts[2] if kind == "unit_test" else parts[1]
+        manifest = _json(self._manifest)
+        nodes = manifest.get("nodes") or {}
+        node = (manifest.get("unit_tests") or {}).get(node_id) or nodes.get(node_id)
+        node = node or {}
         if kind != "model":
             parents = (node.get("depends_on") or {}).get("nodes") or [""]
             node = nodes.get(node.get("attached_node") or parents[0]) or {}
@@ -419,7 +443,9 @@ class DbtRun:
         label = f"dbt {kind.replace('_', ' ')} {name}{others}"
         if first["status"] == "fail":
             rows = first.get("failures")
-            count = f" with {rows} rows" if isinstance(rows, int) else ""
+            # A unit test counts itself, not rows.
+            counted = isinstance(rows, int) and kind == "test"
+            count = f" with {rows} rows" if counted else ""
             error_type, detail = "dbt_test_failed", f"{label} failed{count}"
         else:
             error_type, reason = _dbt_error(str(first.get("message") or ""))

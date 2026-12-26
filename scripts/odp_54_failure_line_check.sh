@@ -20,9 +20,13 @@
 #   test     Airflow: a dbt test that finds a row on the first try; the retry
 #            has the sound project and succeeds. This run fills all four places
 #            that hold a run id: the line, step_runs, dataset_runs and run.json.
-#   sound    Airflow: a run with nothing wrong writes no line.
-#   values   No secret value and none of the values planted above is in a line
-#            or in step_runs.
+#   sound    Airflow: a run with nothing left to do writes no line, skipped
+#            tasks included. The builds by hand and the retry of `test` show the
+#            same for steps that work.
+#   values   No secret of 8 characters or more, the Trino password included, and
+#            none of the values planted above is in a line or in step_runs. A
+#            shorter secret cannot be told from ordinary text; the unit tests
+#            cover it.
 #
 # Each failure is first shown to have taken effect by something other than the
 # line. The dbt project that is broken here is a copy, .local/odp-54/dbt, that a
@@ -243,8 +247,8 @@ memory() {
   hand_line low-memory silver spark_out_of_memory
 }
 
-spark_processes() {  # of Silver, in the scheduler; the image has no pgrep
-  "${COMPOSE[@]}" exec -T airflow-scheduler sh -c 'grep -slaE "run_silver[.]sh" /proc/[0-9]*/cmdline | wc -l'
+spark_processes() {  # Spark JVMs in the scheduler; the image has no pgrep
+  "${COMPOSE[@]}" exec -T airflow-scheduler sh -c 'grep -slaE "org[.]apache[.]spark[.]deploy[.]SparkSubmit" /proc/[0-9]*/cmdline | wc -l'
 }
 stop() {
   local run waited=0; run="$(run_id stopped)"
@@ -348,7 +352,10 @@ import os, sys
 from pathlib import Path
 from open_data_platform.secret_env import secret_values
 text = "".join(Path(name).read_text() for name in sys.argv[1:])
-wanted = {**secret_values(os.environ), "wrong key": os.environ["PLANTED_A"], "e-mail": os.environ["PLANTED_B"]}
+trino = Path(os.environ.get("ODP_TRINO_SECRETS_DIR") or Path.home() / ".config/odp/trino")
+wanted = {**secret_values(os.environ), "wrong key": os.environ["PLANTED_A"], "e-mail": os.environ["PLANTED_B"],
+          "Trino password": (trino / "odp/odp.password").read_text().strip()}
+assert all(wanted.values())
 found = [name for name, value in wanted.items() if value in text]
 print(f"{len(wanted)} values searched, found: {found or None}")
 sys.exit(bool(found))
@@ -357,7 +364,7 @@ sys.exit(bool(found))
   log "    $(tail -n 1 "${OUT}/values.out")"
 }
 
-(( $# )) || { sed -n '2,31p' "$0"; exit 2; }
+(( $# )) || { sed -n '2,34p' "$0"; exit 2; }
 for step in "$@"; do
   SCENARIO="${step}"
   log "== ${step}"

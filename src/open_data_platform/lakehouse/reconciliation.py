@@ -325,7 +325,7 @@ def _snapshot(snapshot_id: int) -> str:
 
 def _text(value: str) -> str:
     if "'" in value or "\\" in value:
-        msg = f"value cannot be a SQL literal: {value!r}"
+        msg = "a value with a quote or a backslash cannot be a SQL literal"
         raise ReconciliationError(msg)
     return f"'{value}'"
 
