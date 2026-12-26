@@ -303,7 +303,8 @@ hourly() {
   first="$(mart_snapshots)"
   created="$(now)"
   hourly_run 2 "${created}" "${first_event}"
-  same "run 2 committed to both marts" 0 "$(mart_snapshots | grep -cxFf <(echo "${first}"))"
+  same "both marts have a snapshot after run 1" 2 "$(grep -c . <<< "${first}")"
+  same "run 2 committed to both marts" 2 "$(mart_snapshots | grep -vxFf <(echo "${first}") | grep -c .)"
   check "run 2 brought newer events (hour ${first_hour}, then ${LAST_HOUR})" test "${LAST_EVENT}" \> "${first_event}"
   need check "the hourly DAGs are paused and idle" hourly_dags pause
   same_others "after two runs" "${OUT}/others-hourly.txt"
