@@ -109,6 +109,7 @@ Limits:
 - On a stack whose telemetry Silver last ran before ODP-203, the `alerts` table is missing. The marts are held and the record names no new day until telemetry Silver runs once and passes its checks (`make telemetry-silver ARGS=run`, then `ARGS=check`). The build log says so.
 - After a `dbt-build` that held the marts (telemetry unchecked), the hourly refresh can bring them up to date before the record of loaded days names the new day. The record catches up with the next ops drop.
 - The hourly refresh looks at the telemetry checks once, before dbt starts. The DAGs share a pool, but a `make telemetry-silver` by hand during a refresh can put half-written hours in the marts until the next one.
+- Each hourly refresh adds two Iceberg commits, 2 to 4 MB a day for both marts at scale 0.1 (estimate, [measurements](airflow-local.md#hourly-watershed-refresh-odp-205)), and nothing expires them yet (ODP-60).
 - A day with input files and no row for a mart (hours of other sensors only) has nowhere to keep its fingerprint. Each build reads that day again, and commits nothing.
 - The marts are partitioned by local day, and Trino lets one writer open 100 partitions by default. A first build or full refresh over more days than that may fail; it was not tried.
 

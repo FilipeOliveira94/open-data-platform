@@ -530,6 +530,18 @@ Each write task of the transform after `bronze` uses the trigger rule `none_fail
 | Beside other writers | Never: it takes the one slot of the `lakehouse_gold` pool. A long daily refresh delays it, and the events queued meanwhile make one follow-up run |
 | What a run leaves behind | One scratch folder under `/opt/odp/work`. Only the `prune_work` task of `transform_lakehouse` deletes old ones ([retention](#work-directory-retention-p3-10)), so with that DAG paused they add up, about 24 a day |
 
+Measured by `scripts/odp_205_hourly_check.sh` on 2026-12-25 and 26 (live producer, scale 0.1):
+
+| Measure | Result |
+| --- | --- |
+| Event to mart | The newest event waited 2 minutes, and an event that just missed a run about 60 minutes, over one full hourly cycle. A long daily refresh adds to it |
+| Time of one refresh | 9 s for the step, 10 to 20 s for the DAG run |
+| Disk per run, both marts | About 70 kB with two hours of data in the day: 17 kB of data and the rest Iceberg metadata |
+| Disk per day, both marts | 2 to 4 MB (estimate): 24 runs, each writing the metadata again plus the changed days, usually today and yesterday. Nothing expires old snapshots yet ([ODP-60](https://github.com/FilipeOliveira94/open-data-platform/issues/60)) |
+| Scratch per run | 10 MB, so about 240 MB a day and 1.7 GB over the 7 days that `prune_work` keeps (estimate) |
+
+A MERGE killed in Trino leaves either nothing or the whole new day: a kill that lands after the commit still reports the query as failed. The next run is right in both cases.
+
 Run it:
 
 1. Build Gold once with an ops drop landed (`transform_lakehouse` or `make live-gold`).
