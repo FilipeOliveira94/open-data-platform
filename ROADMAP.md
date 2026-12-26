@@ -20,6 +20,22 @@ Attributes only. Scope and acceptance live in each GitHub issue; order lives in 
 | bioguardia-gold | [ODP-124](https://github.com/FilipeOliveira94/open-data-platform/issues/124) | [docs/epics/bioguardia-gold.md](docs/epics/bioguardia-gold.md) |
 | metrics-access | [ODP-137](https://github.com/FilipeOliveira94/open-data-platform/issues/137) | [docs/epics/metrics-access.md](docs/epics/metrics-access.md) |
 
+## v0.5.0 Traceable pipeline failures
+
+Value: a failed run can be traced from its structured logs and lineage to its cause, its affected tables and a runbook. Decisions for the whole milestone: [`docs/epics/observability.md`](docs/epics/observability.md#decisions).
+
+| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-54](https://github.com/FilipeOliveira94/open-data-platform/issues/54) | Structured logging conventions | observability | infrastructure | v0.5.0 Traceable pipeline failures | Hi/- | Md/- | Planned |
+| [ODP-55](https://github.com/FilipeOliveira94/open-data-platform/issues/55) | Prometheus and Grafana local stack | observability | infrastructure | v0.5.0 Traceable pipeline failures | Med/- | Md/- | Planned |
+| [ODP-56](https://github.com/FilipeOliveira94/open-data-platform/issues/56) | Pipeline metrics and dashboards | observability | infrastructure | v0.5.0 Traceable pipeline failures | Med/- | Md/- | Planned |
+| [ODP-57](https://github.com/FilipeOliveira94/open-data-platform/issues/57) | OpenLineage where supported | observability | infrastructure | v0.5.0 Traceable pipeline failures | Hi/- | Md/- | Planned |
+| [ODP-59](https://github.com/FilipeOliveira94/open-data-platform/issues/59) | Alerts and runbooks | observability | infrastructure | v0.5.0 Traceable pipeline failures | Med/- | Sm/- | Planned |
+| [ODP-217](https://github.com/FilipeOliveira94/open-data-platform/issues/217) | Runbooks for pipeline failures | observability | infrastructure | v0.5.0 Traceable pipeline failures | Lo/- | Md/- | Planned |
+| [ODP-218](https://github.com/FilipeOliveira94/open-data-platform/issues/218) | Read-only access for the pipeline on-call agent | metrics-access | security | v0.5.0 Traceable pipeline failures | Hi/- | Md/- | Planned |
+| [ODP-219](https://github.com/FilipeOliveira94/open-data-platform/issues/219) | Failure line in landing and telemetry steps | observability | infrastructure | v0.5.0 Traceable pipeline failures | Med/- | Md/- | Planned |
+| [ODP-220](https://github.com/FilipeOliveira94/open-data-platform/issues/220) | Stream service log in MinIO | observability | infrastructure | v0.5.0 Traceable pipeline failures | Hi/- | Sm/- | Planned |
+
 ## Later
 
 Unscheduled work, no milestone, by type.
@@ -71,11 +87,6 @@ Unscheduled work, no milestone, by type.
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [ODP-54](https://github.com/FilipeOliveira94/open-data-platform/issues/54) | Structured logging conventions | observability | infrastructure | - | Hi/- | Md/- | Planned |
-| [ODP-55](https://github.com/FilipeOliveira94/open-data-platform/issues/55) | Prometheus and Grafana local stack | observability | infrastructure | - | Med/- | Md/- | Planned |
-| [ODP-56](https://github.com/FilipeOliveira94/open-data-platform/issues/56) | Pipeline metrics and dashboards | observability | infrastructure | - | Med/- | Md/- | Planned |
-| [ODP-57](https://github.com/FilipeOliveira94/open-data-platform/issues/57) | OpenLineage where supported | observability | infrastructure | - | Med/- | Md/- | Planned |
-| [ODP-59](https://github.com/FilipeOliveira94/open-data-platform/issues/59) | Alerts and runbooks | observability | infrastructure | - | Med/- | Sm/- | Planned |
 | [ODP-64](https://github.com/FilipeOliveira94/open-data-platform/issues/64) | CI: Python lint/tests hardening | ci-testing | infrastructure | - | Med/- | Sm/- | Planned |
 | [ODP-65](https://github.com/FilipeOliveira94/open-data-platform/issues/65) | CI: dbt checks | ci-testing | infrastructure | - | Med/- | Md/- | Planned |
 | [ODP-66](https://github.com/FilipeOliveira94/open-data-platform/issues/66) | Isolated integration test job | ci-testing | infrastructure | - | Med/- | Md/- | Planned |

@@ -69,6 +69,6 @@ ODP-102 was split at planning (Filipe, 2026-12-23) into ODP-203, ODP-204, ODP-20
 | dbt semantic models and metrics next to the Gold models | ODP-140 | `governed-metrics-mcp` |
 | `manifest.json` and `semantic_manifest.json` published per Gold build ([layout](architecture/dbt-artifacts.md)) | ODP-139 | both |
 | Read-only Trino user limited to BioGuardia Gold: `governed-metrics-mcp` over HTTPS with a password, `SELECT` on `bioguardia_*` through the `iceberg_readonly` catalog ([Trino access](architecture/trino-access.md)) | ODP-141 | `governed-metrics-mcp` |
-| Structured logs, OpenLineage, runbooks | ODP-54, ODP-57, ODP-59 | `pipeline-oncall-agent` |
+| Structured logs, OpenLineage, runbooks, read-only accounts | ODP-54, ODP-219, ODP-220, ODP-57, ODP-217, ODP-218 | `pipeline-oncall-agent` |
 
 The first three are the `metrics-access` epic; the last row is the `observability` epic, unscheduled.

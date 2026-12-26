@@ -31,7 +31,7 @@ None recorded yet.
 ## Contributing factors
 
 - Before ODP-141, Compose Trino had no authentication and published port 8080 to the host, so any client could claim any user name; a read-only user needed authentication first.
-- The `pipeline-oncall-agent` interfaces (structured logs, OpenLineage, runbooks) are ODP-54, ODP-57 and ODP-59 in the `observability` epic.
+- The `pipeline-oncall-agent` interfaces (structured logs, OpenLineage, runbooks) are ODP-54, ODP-219, ODP-220, ODP-57 and ODP-217 in the `observability` epic. Its read-only accounts are ODP-218 in this one.
 
 ## Limitations
 

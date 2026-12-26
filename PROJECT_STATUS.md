@@ -4,8 +4,8 @@ Current state only; no history (that is in PRs, [`CHANGELOG.md`](CHANGELOG.md) a
 
 ## Now
 
-- **Open milestones:** [v0.4.0 BioGuardia telemetry in Gold](https://github.com/FilipeOliveira94/open-data-platform/milestone/3) is delivered with ODP-205's PR ([`CHANGELOG.md`](CHANGELOG.md)) and waits for Filipe to close it. No other milestone is open.
-- **Priority:** not set. Stages 1 and 2 of [`docs/BIOGUARDIA.md`](docs/BIOGUARDIA.md) are delivered; the next milestone is Filipe's choice.
+- **Open milestones:** [v0.5.0 Traceable pipeline failures](https://github.com/FilipeOliveira94/open-data-platform/milestone/5), with nine issues. The last release is v0.4.0 ([`CHANGELOG.md`](CHANGELOG.md)).
+- **Priority:** v0.5.0, in the order ODP-54, 219, 220, 57, 218, 217, 55, 56, 59. `pipeline-oncall-agent` v0.1 reads what the first six deliver. Its decisions are in the [observability epic](docs/epics/observability.md#decisions).
 - **Live:** the platform report site on GitHub Pages, https://filipeoliveira94.github.io/open-data-platform/, deployed from `main` by `pages.yml`; it reports v0.1.0 and the 2026-12-04 full rebuild (ODP-126). The platform itself runs only on the local Docker Compose stack ([ADR-0029](docs/decisions/0029-open-source-only-platform.md)).
 - **Parked:** the CDC work after ODP-46 is unscheduled. Stop it with `make cdc-drop`; resume with `make cdc-up` and `make cdc-stream-rebuild` ([cdc-streaming](docs/epics/cdc-streaming.md)).
 - **Local stack:** the main checkout's Compose stack (`open-data-platform` project) holds the full lakehouse rebuilt on 2026-12-04 at `074191b`, in its volumes; its containers are down. A later thread that needs live data can use it from the main checkout (AGENTS.md §3, Shared resources).
@@ -15,13 +15,13 @@ Current state only; no history (that is in PRs, [`CHANGELOG.md`](CHANGELOG.md) a
 
 | Area | State | Note |
 | --- | --- | --- |
-| CI | green | `ci.yml` and `pages.yml` passed on `main` at 7dab32c; heavy jobs skip on docs-only PRs (ODP-109) |
+| CI | green | `ci.yml` and `pages.yml` passed on `main` at aee2bca; heavy jobs skip on docs-only PRs (ODP-109) |
 | Deploy | automatic | `pages.yml` deploys the site from `main`; nothing else deploys |
 | PR text | green | `pr-text.yml` checks each PR's issue and epic links (#112) |
 
 ## Waiting on Filipe
 
-- Close the milestone v0.4.0 after ODP-205's PR merges, and choose the next one. No open issue carries `needs:filipe`.
+- Nothing beyond the open PRs. No open issue carries `needs:filipe`.
 
 ## Known limits
 

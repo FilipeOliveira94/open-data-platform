@@ -13,6 +13,15 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
 - Metrics are measured, never invented; demonstrated lineage matches actual executions ([ADR-0009](../decisions/0009-observability.md), [ADR-0010](../decisions/0010-lineage.md)).
 - Grafana is for operations, never business BI (`exploration-bi` holds Superset).
 - 2026-12-02: lineage for the stream waits for its own issue (Filipe); OpenLineage starts from the batch path.
+- 2026-12-26 (Filipe, start of v0.5.0), for the whole milestone:
+  1. **ODP-54 is three PRs.** ODP-54 defines the failure line and uses it in `medallion_build`. ODP-219 (Med, Md) adds landing, the telemetry steps and a step process that dies without a line. ODP-220 (Hi, Sm) puts the log of `telemetry-bronze` in MinIO.
+  2. **Retention.** Lineage events and the stream service log are kept for 30 days. Airflow task logs and the run records in PostgreSQL stay without a limit, as today.
+  3. **Lineage from landing.** The landing step writes its own OpenLineage events, with the official client, and names only the files and tables it read and wrote. Spark and dbt use the official integrations, which may be added as two pinned dependencies (ODP-57).
+  4. **Run records in Grafana.** Grafana reads `lakehouse_state` straight from PostgreSQL with a read-only login. Prometheus is for live state, such as Kafka and disk (ODP-56).
+  5. **Alerts appear only in Grafana** in v0.5.0. No e-mail and no chat message, so no text about failures leaves the PC (ODP-59).
+  6. **The alerts:** a step that failed after its last retry; a drop more than 12 hours late; the stream without progress for 15 minutes; the stream stopped for 48 hours, which leaves 24 before Kafka deletes data; Gold not rebuilt for 36 hours (ODP-59).
+  7. **Raw task logs.** The account of `pipeline-oncall-agent` may read them, although Spark and dbt output in them can quote a row value (ODP-218). This holds while the data is synthetic or public, and **ends if real personal data ever enters the platform**.
+- 2026-12-26 (plan of ODP-54, no objection from Filipe): Grafana asks for a password and listens only on this PC; monitoring is its own Compose profile, off when nobody uses it; there is no lineage server; the read-only accounts of ODP-218 are created by a command, as in ODP-141; ODP-57 is Hi, because a listener on every Spark run can put SQL text and environment variables into events.
 
 ## Reports
 
