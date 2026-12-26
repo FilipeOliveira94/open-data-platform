@@ -287,12 +287,12 @@ hourly_run() {  # hourly_run <1|2> <since> <newest event of the run before>
   local commit; commit="$(committed "${RIVER}")"
   log "    run ${n}: newest hour ${LAST_HOUR} local; newest event ${LAST_EVENT}; river commit ${commit}"
   log "    run ${n}: the newest event waited $(minutes "${LAST_EVENT}" "${commit}") minutes"
-  [[ -z "${event_before}" ]] || log "    run ${n}: the first event after run 1 waited about $(minutes "${event_before}" "${commit}") minutes, the longest wait"
+  [[ -z "${event_before}" ]] || log "    run ${n}: the first event after ${event_before} waited about $(minutes "${event_before}" "${commit}") minutes, the longest wait"
   log "    run ${n}: scratch folder of the run: $("${COMPOSE[@]}" exec -T airflow-scheduler du -sk "/opt/odp/work/${run//[^A-Za-z0-9._-]/_}" 2> /dev/null | cut -f1) kB"
 }
 hourly() {
   room 6
-  local since first_hour first_event created
+  local since first first_hour first_event created
   same "no refresh ran yet: no row of ${DAY}" 0 "$(rows_of_day "${RIVER}")"
   others > "${OUT}/others-hourly.txt"
   since="$(now)"
@@ -300,8 +300,10 @@ hourly() {
   hourly_dags unpause
   hourly_run 1 "${since}" ""
   first_hour="${LAST_HOUR}"; first_event="${LAST_EVENT}"
+  first="$(mart_snapshots)"
   created="$(now)"
   hourly_run 2 "${created}" "${first_event}"
+  same "run 2 committed to both marts" 0 "$(mart_snapshots | grep -cxFf <(echo "${first}"))"
   check "run 2 brought newer events (hour ${first_hour}, then ${LAST_HOUR})" test "${LAST_EVENT}" \> "${first_event}"
   need check "the hourly DAGs are paused and idle" hourly_dags pause
   same_others "after two runs" "${OUT}/others-hourly.txt"

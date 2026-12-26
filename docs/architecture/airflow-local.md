@@ -534,13 +534,13 @@ Measured by `scripts/odp_205_hourly_check.sh` on 2026-12-25 and 26 (live produce
 
 | Measure | Result |
 | --- | --- |
-| Event to mart | The newest event waited 2 minutes, and an event that just missed a run about 60 minutes, over one full hourly cycle. A long daily refresh adds to it |
-| Time of one refresh | 9 s for the step, 10 to 20 s for the DAG run |
+| Event to mart | The newest event waited under 3 minutes, and an event that just missed a run about 60 minutes, over one full hourly cycle. A long daily refresh adds to it |
+| Time of one refresh | 9 s for the task, 18 s for the first one after the stack started |
 | Disk per run, both marts | About 70 kB with two hours of data in the day: 17 kB of data and the rest Iceberg metadata |
-| Disk per day, both marts | 2 to 4 MB (estimate): 24 runs, each writing the metadata again plus the changed days, usually today and yesterday. Nothing expires old snapshots yet ([ODP-60](https://github.com/FilipeOliveira94/open-data-platform/issues/60)) |
+| Disk per day, both marts | 2 to 4 MB in the first days (estimate): 24 runs, each writing the changed days, usually today and yesterday, and the table metadata. The metadata lists every earlier snapshot, so the daily growth itself increases until snapshots expire ([ODP-60](https://github.com/FilipeOliveira94/open-data-platform/issues/60)): from the growth between the runs, roughly 10 MB a day after a week and 40 MB after a month (extrapolated, not measured) |
 | Scratch per run | 10 MB, so about 240 MB a day and 1.7 GB over the 7 days that `prune_work` keeps (estimate) |
 
-A MERGE killed in Trino leaves either nothing or the whole new day: a kill that lands after the commit still reports the query as failed. The next run is right in both cases.
+A kill in Trino can land just after the MERGE commits, and the query still reads as failed. The commit is one Iceberg snapshot, so the mart holds the old day or the new one, never a mix. In the check, the next run left both marts right in both cases.
 
 Run it:
 
