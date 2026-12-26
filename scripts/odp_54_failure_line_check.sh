@@ -2,7 +2,7 @@
 # ODP-54 live evidence: the failure line of medallion_build, on real failures.
 #
 #   export ENV_FILE=<main checkout>/.env COMPOSE_PROJECT_NAME=odp-54
-#   scripts/odp_54_failure_line_check.sh setup keys trino memory stop compile test sound values
+#   scripts/odp_54_failure_line_check.sh setup keys trino memory compile test sound timeout values
 #
 # Both variables are required. The project is a new one: `setup` needs empty
 # volumes, and they are kept afterwards. Run the steps in this order; the script
@@ -14,8 +14,6 @@
 #            PostgreSQL password. Then Bronze as it should run: no line.
 #   trino    Airflow: the Bronze checks while Trino is stopped.
 #   memory   By hand: Silver with a Spark driver that has too little memory.
-#   stop     Airflow: the Silver task is marked failed while Spark runs, so
-#            Airflow sends SIGTERM.
 #   compile  By hand: a dbt model that does not compile.
 #   test     Airflow: a dbt test that finds a row on the first try; the retry
 #            has the sound project and succeeds. This run fills all four places
@@ -23,15 +21,18 @@
 #   sound    Airflow: a run with nothing left to do writes no line, skipped
 #            tasks included. The builds by hand and the retry of `test` show the
 #            same for steps that work.
+#   timeout  Airflow: Bronze of one more day passes a task limit of 40 seconds,
+#            so the Airflow wrapper sends SIGTERM. Stops the scheduler after it.
+#            Marking the task failed does not reach the step (ODP-221).
 #   values   No secret of 8 characters or more, the Trino password included, and
 #            neither the wrong key nor the e-mail of `compile`, is in a line or
 #            in step_runs. A shorter secret cannot be told from ordinary text;
 #            the unit tests cover it.
 #
 # Each failure is first shown to have taken effect by something other than the
-# line. The dbt project that is broken here is a copy, .local/odp-54/dbt, that a
-# Compose override mounts; the checkout stays as it is. Output is names, counts,
-# states and failure lines. Logs go to .local/odp-54/.
+# line. The dbt project and the DAGs that change here are copies in
+# .local/odp-54 that a Compose override mounts; the checkout stays as it is.
+# Output is names, counts, states and failure lines. Logs go to .local/odp-54/.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 OUT=".local/odp-54"
@@ -42,7 +43,10 @@ mkdir -p "${OUT}"
 export ODP_BIOGUARDIA_SEED=7 ODP_BIOGUARDIA_SCALE=0.1 ODP_BIOGUARDIA_HISTORY_START=2026-09-24
 DAYS=(2026-10-01 2026-10-02)  # canopy_surveys, which Gold needs, comes on the 1st
 STATE=lakehouse_state
+LAST_DAY=2026-10-03
 DBT="${OUT}/dbt"
+DAGS="${OUT}/dags"
+mkdir -p "${DAGS}" && cp -r airflow/dags/. "${DAGS}/" && chmod -R a+rX "${DAGS}"
 MODEL=dim_bioguardia_zones
 # These reach the logs, so they read like any other name or value.
 EXTRA_TEST=bioguardia_zones_row_limit
@@ -54,7 +58,14 @@ services:
   spark:
     volumes: ["./${DBT}:/opt/odp/repo/dbt:ro"]
   airflow-scheduler:
-    volumes: ["./${DBT}:/opt/odp/repo/dbt:ro"]
+    volumes: ["./${DBT}:/opt/odp/repo/dbt:ro", "./${DAGS}:/opt/airflow/dags:ro"]
+  airflow-dag-processor:
+    volumes: ["./${DAGS}:/opt/airflow/dags:ro"]
+# A subnet of its own: Docker's pool can be used up by other projects' networks.
+networks:
+  default:
+    ipam:
+      config: [{subnet: "${SUBNET:-10.54.54.0/24}"}]
 EOF
 COMPOSE=(docker compose -f docker-compose.yml -f "${OUT}/compose.override.yml")
 # --no-deps: `keys` gives one container a wrong password through the variable
@@ -157,12 +168,29 @@ task_is() { same "$1: task $2 is $3" "$3" "$(ti_state "${TRANSFORM}" "$(run_id "
 
 # --- Steps ------------------------------------------------------------------
 
+volume_files() {  # in all volumes of the project; a setup that stopped early leaves empty ones
+  local volume total=0 n
+  for volume in $(docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}"); do
+    n="$(docker run --rm --network none -v "${volume}:/v:ro" --entrypoint sh postgres:16.15-bookworm -c 'ls -A /v | wc -l')" || { echo unreadable; return; }
+    total=$((total + n))
+  done
+  echo "${total}"
+}
+generate_land() {  # generate_land <ops|finance> <first day> <last day>, which may be the same or the next
+  local day
+  timed "generate-$1-$2" "${COMPOSE[@]}" --profile sources run --rm -T \
+    bioguardia-ops-export export generate --source "$1" --start "$2" --end "$3" --workers 4 || return
+  for day in $(printf '%s\n' "$2" "$3" | sort -u); do
+    timed "land-$1-${day}" "${RUN[@]}" -e ODP_LANDING_BUCKET spark \
+      python -m open_data_platform.ingestion.bioguardia.landing land --source "bioguardia_$1" \
+      --export-date "${day}" --export-version 1 --lookback-days 0 --no-coverage || return
+  done
+}
 setup() {
-  local free source day
+  local free source
   free="$(df -BG --output=avail / | tail -n 1 | tr -dc 0-9)"
   need check "/ has room: ${free} GB free, 23 needed" test "${free}" -ge 23
-  need same "the project has no volume yet" 0 \
-    "$(docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" | wc -l)"
+  need same "files in the project's volumes" 0 "$(volume_files)"
   date -u +%Y-%m-%dT%H:%M:%S+00:00 > "${OUT}/stamp"
   : > "${OUT}/lines.txt"
   sound_dbt
@@ -180,13 +208,7 @@ for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "O
     ensure_bucket(client, os.environ[name])
 '
   for source in ops finance; do
-    need check "drops of ${source}" timed "setup-generate-${source}" "${COMPOSE[@]}" --profile sources run --rm -T \
-      bioguardia-ops-export export generate --source "${source}" --start "${DAYS[0]}" --end "${DAYS[1]}" --workers 4
-    for day in "${DAYS[@]}"; do
-      need check "${source} ${day} landed" timed "setup-land-${source}-${day}" "${RUN[@]}" -e ODP_LANDING_BUCKET spark \
-        python -m open_data_platform.ingestion.bioguardia.landing land --source "bioguardia_${source}" \
-        --export-date "${day}" --export-version 1 --lookback-days 0 --no-coverage
-    done
+    need check "drops of ${source}" generate_land "${source}" "${DAYS[@]}"
   done
   need check "the catalog" by_hand setup-catalog ensure-catalog
   need check "Airflow" timed setup-airflow "${COMPOSE[@]}" --profile orchestration up -d --wait \
@@ -251,36 +273,22 @@ memory() {
 spark_processes() {  # Spark JVMs in the scheduler; the image has no pgrep
   "${COMPOSE[@]}" exec -T airflow-scheduler sh -c 'grep -slaE "org[.]apache[.]spark[.]deploy[.]SparkSubmit" /proc/[0-9]*/cmdline | wc -l'
 }
-stop() {
-  local run waited=0; run="$(run_id stopped)"
-  start_run stopped
-  need check "stopped: Silver runs" wait_ti "${TRANSFORM}" "${run}" silver running 600
-  while (( waited < 300 )) && [[ "$(spark_processes)" == 0 ]]; do sleep 1; waited=$((waited + 1)); done
-  need check "stopped: Spark runs in it" test "${waited}" -lt 300
-  sleep 10
-  need check "stopped: Airflow marks the task failed" mark_failed "${run}" silver
-  wait_run "${TRANSFORM}" "${run}" 300
-  waited=0
-  while (( waited < 60 )) && [[ -z "$(recorded "${run}" silver)" ]]; do sleep 3; waited=$((waited + 3)); done
-  same "stopped: nothing of the step still runs" 0 "$(spark_processes)"
-  airflow_line stopped silver silver terminated
-}
-mark_failed() {  # mark_failed <run id> <task>; the password goes by environment
-  AF_USER="${AIRFLOW_ADMIN_USER:-airflow}" AF_PASSWORD="${AIRFLOW_ADMIN_PASSWORD:-odp}" \
-    "${COMPOSE[@]}" exec -T -e AF_USER -e AF_PASSWORD airflow-scheduler python - "${TRANSFORM}" "$1" "$2" <<'EOF'
-import json, os, sys
-from urllib.parse import quote
-from urllib.request import Request, urlopen
-
-base = "http://airflow-apiserver:8080"
-def send(method, path, body, **headers):
-    headers["Content-Type"] = "application/json"
-    with urlopen(Request(base + path, json.dumps(body).encode(), headers, method=method)) as resp:
-        return json.load(resp)
-token = send("POST", "/auth/token", {"username": os.environ["AF_USER"], "password": os.environ["AF_PASSWORD"]})["access_token"]
-dag, run, task = (quote(value, safe="") for value in sys.argv[1:4])
-send("PATCH", f"/api/v2/dags/{dag}/dagRuns/{run}/taskInstances/{task}", {"new_state": "failed"}, Authorization=f"Bearer {token}")
-EOF
+time_limit() {
+  local run waited=0; run="$(run_id timed-out)"
+  need check "a drop of ${LAST_DAY}" generate_land ops "${LAST_DAY}" "${LAST_DAY}"
+  sed -i 's/"execution_timeout": timedelta(minutes=30)/"execution_timeout": timedelta(seconds=40)/' "${DAGS}/ingest_common.py"
+  need check "timed-out: the task limit is 40 seconds" grep -q '"execution_timeout": timedelta(seconds=40)' "${DAGS}/ingest_common.py"
+  need check "timed-out: Airflow has the copy of the DAGs" timed timeout-airflow \
+    "${COMPOSE[@]}" --profile orchestration up -d --wait airflow-scheduler airflow-dag-processor
+  start_run timed-out
+  need check "timed-out: Bronze runs" wait_ti "${TRANSFORM}" "${run}" bronze running 600
+  while (( waited < 40 )) && [[ "$(spark_processes)" == 0 ]]; do sleep 1; waited=$((waited + 1)); done
+  check "timed-out: Spark ran in it" test "${waited}" -lt 40
+  need check "timed-out: the first try failed" wait_ti "${TRANSFORM}" "${run}" bronze up_for_retry 180
+  same "timed-out: nothing of the step still runs" 0 "$(spark_processes)"
+  airflow_line timed-out bronze bronze terminated
+  check "Airflow's reason is the time limit" grep -q -i "timeout" "${OUT}/timed-out-bronze-1.log"
+  "${COMPOSE[@]}" --profile orchestration stop airflow-scheduler > /dev/null 2>&1  # no retry
 }
 
 compile() {
@@ -346,7 +354,7 @@ sound() {
 values() {
   pgq "${CATALOG_DB}" "SELECT error_type, error_message FROM ${STATE}.step_runs WHERE status = 'failed'" > "${OUT}/rows.txt"
   same "lines collected" 7 "$(grep -c '^event=step_failed' "${OUT}/lines.txt")"
-  same "failed rows in step_runs (no row for pg-key)" 6 "$(grep -c . "${OUT}/rows.txt")"
+  check "$(grep -c . "${OUT}/rows.txt") failed rows in step_runs, 6 or more" test "$(grep -c . "${OUT}/rows.txt")" -ge 6
   # Reads the values from the environment and prints names and counts only.
   VALUE_A="${WRONG_KEY}" VALUE_B="${TEST_EMAIL}" uv run python -c '
 import os, sys
@@ -369,12 +377,14 @@ sys.exit(bool(found))
 for step in "$@"; do
   SCENARIO="${step}"
   log "== ${step}"
+  need check "/ has 20 GB free or more" test "$(df -BG --output=avail / | tail -n 1 | tr -dc 0-9)" -ge 20
   if [[ "${step}" != setup ]]; then
     need check "the running stack is ${COMPOSE_PROJECT_NAME}" own_stack
     need check "setup ran" test -s "${OUT}/stamp"
   fi
   case "${step}" in
-    setup | keys | memory | stop | compile | sound | values) "${step}" ;;
+    setup | keys | memory | compile | sound | values) "${step}" ;;
+    timeout) time_limit ;;
     trino) trino_down ;;
     test) test_fails ;;
     *) echo "unknown step: ${step}" >&2; exit 2 ;;

@@ -104,7 +104,9 @@ The raw Spark and dbt output above the line can still quote a row value. Who may
 
 ## Stopped steps
 
-On SIGTERM (an Airflow timeout or stop) the step writes the line with `terminated`, waits up to 5 seconds for its `step_runs` row, and dies of the signal. It runs no clean-up code of a table write that it did not run before. If PostgreSQL does not answer in time, the line is there and the row is not.
+On SIGTERM, which the Airflow wrapper sends when a task times out, the step writes the line with `terminated`, waits up to 5 seconds for its `step_runs` row, and dies of the signal. It runs no clean-up code of a table write that it did not run before. If PostgreSQL does not answer in time, the line is there and the row is not.
+
+Marking a running task failed in Airflow does not reach the step: it runs on, and its line is not in the task's log ([ODP-221](https://github.com/FilipeOliveira94/open-data-platform/issues/221)).
 
 ## Child processes
 
@@ -114,4 +116,16 @@ Spark's error stream is copied through unchanged while it is searched for the li
 
 ## Checks
 
-`tests/unit/lakehouse/test_step_failure.py` covers each value of the list, the planted CPF, e-mail and password, and every step. `scripts/odp_54_failure_line_check.sh` makes seven real failures on fresh volumes, four by hand and three through Airflow, and compares each line with its `step_runs` row.
+`tests/unit/lakehouse/test_step_failure.py` covers each value of the list, the planted CPF, e-mail and password, and every step. `scripts/odp_54_failure_line_check.sh` makes seven real failures on fresh volumes, four by hand and three through Airflow, and compares each line with its `step_runs` row. On 2026-12-26, with BioGuardia drops at scale 0.1:
+
+| Failure | Started by | `error_type` |
+| --- | --- | --- |
+| Wrong MinIO password | Hand | `s3_access_denied` |
+| Wrong PostgreSQL password | Hand | `postgres_login`, and no `step_runs` row |
+| Trino stopped during the Bronze checks | Airflow | `trino_unavailable` |
+| Spark driver with 480 MB | Hand | `spark_out_of_memory` |
+| A dbt model that does not compile | Hand | `dbt_compile` |
+| A dbt test that finds a row | Airflow | `dbt_test_failed` |
+| A task time limit of 40 seconds | Airflow | `terminated` |
+
+The run with the failing dbt test had one run id in Airflow, the line, `step_runs`, `dataset_runs` and `run.json`.

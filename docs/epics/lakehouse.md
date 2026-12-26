@@ -58,6 +58,7 @@ None recorded yet.
 
 ## Limitations
 
+- Marking a running task failed in Airflow does not stop its step, so two runs can write one table at the same time (found by ODP-54's live check on 2026-12-26; ODP-221 fixes it).
 - Silver and Gold tables are visible to readers before their checks run, until write-audit-publish lands.
 - Silver and Gold have no Iceberg partition spec; file size is the engine default ([`phase-2-lakehouse.md`](../architecture/phase-2-lakehouse.md)). A per-table spec is a new design and waits for an issue that needs it.
 - A Silver merge prunes Bronze to the `dt` partitions of its batch; within a day it opens every file, because Iceberg truncates the `raw_object_key` bounds to 16 characters, and keeps only the batch rows. The `MERGE` still scans the Silver target to join on the key; copy-on-write rewrites each data file a matched key lives in (ODP-133).

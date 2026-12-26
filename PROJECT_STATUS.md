@@ -4,8 +4,8 @@ Current state only; no history (that is in PRs, [`CHANGELOG.md`](CHANGELOG.md) a
 
 ## Now
 
-- **Open milestones:** [v0.5.0 Traceable pipeline failures](https://github.com/FilipeOliveira94/open-data-platform/milestone/5), with nine issues. The last release is v0.4.0 ([`CHANGELOG.md`](CHANGELOG.md)).
-- **Priority:** v0.5.0, in the order ODP-54, 219, 220, 57, 218, 217, 55, 56, 59. `pipeline-oncall-agent` v0.1 reads what the first six deliver. Its decisions are in the [observability epic](docs/epics/observability.md#decisions).
+- **Open milestones:** [v0.5.0 Traceable pipeline failures](https://github.com/FilipeOliveira94/open-data-platform/milestone/5), with ten issues. The last release is v0.4.0 ([`CHANGELOG.md`](CHANGELOG.md)).
+- **Priority:** v0.5.0, in the order ODP-54, 221, 219, 220, 57, 218, 217, 55, 56, 59. `pipeline-oncall-agent` v0.1 reads what the first seven deliver, except the fix ODP-221. Its decisions are in the [observability epic](docs/epics/observability.md#decisions).
 - **Live:** the platform report site on GitHub Pages, https://filipeoliveira94.github.io/open-data-platform/, deployed from `main` by `pages.yml`; it reports v0.1.0 and the 2026-12-04 full rebuild (ODP-126). The platform itself runs only on the local Docker Compose stack ([ADR-0029](docs/decisions/0029-open-source-only-platform.md)).
 - **Parked:** the CDC work after ODP-46 is unscheduled. Stop it with `make cdc-drop`; resume with `make cdc-up` and `make cdc-stream-rebuild` ([cdc-streaming](docs/epics/cdc-streaming.md)).
 - **Local stack:** the main checkout's Compose stack (`open-data-platform` project) holds the full lakehouse rebuilt on 2026-12-04 at `074191b`, in its volumes; its containers are down. A later thread that needs live data can use it from the main checkout (AGENTS.md §3, Shared resources).
@@ -33,6 +33,7 @@ Current state only; no history (that is in PRs, [`CHANGELOG.md`](CHANGELOG.md) a
 - Each daily Bronze partition adds small files until compaction, and a pending `append_only` Silver dataset re-reads its whole Bronze table; `incremental_window` merges only the newly promoted objects (ODP-133) ([ODP-60](https://github.com/FilipeOliveira94/open-data-platform/issues/60)).
 - `stage-quarantine` lists the whole `quarantine/` prefix (keys and ETags) but reads and merges only new, replaced or removed sidecars ([ODP-148](https://github.com/FilipeOliveira94/open-data-platform/issues/148)); a change to how findings are parsed needs `make live-rebuild`. 1,603 legacy `order_reviews` findings from `run-001` show `silver_action = flagged` with no Silver row.
 - Spark `local[*]` runs inside the Airflow scheduler container and shares its CPU and memory. The `lakehouse_gold` pool is held per task, not per run, so a waiting `dbt_reconcile` can read a half-rebuilt lakehouse.
+- Marking a running task failed in Airflow frees its pool slot but does not stop its step, which can keep writing tables for minutes ([ODP-221](https://github.com/FilipeOliveira94/open-data-platform/issues/221)). Let the step end, or restart `airflow-scheduler`, before the next run. A task timeout does stop it.
 - `docker compose --profile orchestration stop` with no service names also stops PostgreSQL and MinIO; stop the three Airflow services by name. `make live-*` targets and the DAGs must not run at the same time.
 - dbt unit tests need Trino and the built parents, so CI does not run them; `make dbt-unit` runs them locally.
 - A contract type change takes effect on `make live-rebuild`; until then the Gold `column_types` tests can fail `dbt_build`.

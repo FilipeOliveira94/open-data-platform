@@ -21,6 +21,7 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
   5. **Alerts appear only in Grafana** in v0.5.0. No e-mail and no chat message, so no text about failures leaves the PC (ODP-59).
   6. **The alerts:** a step that failed after its last retry; a drop more than 12 hours late; the stream without progress for 15 minutes; the stream stopped for 48 hours, which leaves 24 before Kafka deletes data; Gold not rebuilt for 36 hours (ODP-59).
   7. **Raw task logs.** The account of `pipeline-oncall-agent` may read them, although Spark and dbt output in them can quote a row value (ODP-218). This holds while the data is synthetic or public, and **ends if real personal data ever enters the platform**.
+- 2026-12-26 (Filipe): the order of the milestone is ODP-54, 221, 219, 220, 57, 218, 217, 55, 56, 59. ODP-221, from the [lakehouse](lakehouse.md) epic, joined it because ODP-54's live check found that a task stopped from Airflow leaves its step running.
 - 2026-12-26 (plan of ODP-54, no objection from Filipe): Grafana asks for a password and listens only on this PC; monitoring is its own Compose profile, off when nobody uses it; there is no lineage server; the read-only accounts of ODP-218 are created by a command, as in ODP-141; ODP-57 is Hi, because a listener on every Spark run can put SQL text and environment variables into events.
 
 ## Reports
