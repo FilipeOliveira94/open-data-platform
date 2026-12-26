@@ -24,9 +24,9 @@
 #            tasks included. The builds by hand and the retry of `test` show the
 #            same for steps that work.
 #   values   No secret of 8 characters or more, the Trino password included, and
-#            none of the values planted above is in a line or in step_runs. A
-#            shorter secret cannot be told from ordinary text; the unit tests
-#            cover it.
+#            neither the wrong key nor the e-mail of `compile`, is in a line or
+#            in step_runs. A shorter secret cannot be told from ordinary text;
+#            the unit tests cover it.
 #
 # Each failure is first shown to have taken effect by something other than the
 # line. The dbt project that is broken here is a copy, .local/odp-54/dbt, that a
@@ -44,9 +44,10 @@ DAYS=(2026-10-01 2026-10-02)  # canopy_surveys, which Gold needs, comes on the 1
 STATE=lakehouse_state
 DBT="${OUT}/dbt"
 MODEL=dim_bioguardia_zones
-PLANTED_TEST=odp_54_planted_failure
-PLANTED_EMAIL=odp54.planted@example.com
-WRONG_KEY=odp54-wrong-key-planted
+# These reach the logs, so they read like any other name or value.
+EXTRA_TEST=bioguardia_zones_row_limit
+TEST_EMAIL=ana.souza@example.com
+WRONG_KEY=k4Vt9mQz7LxR2wBn
 
 cat > "${OUT}/compose.override.yml" <<EOF
 services:
@@ -85,7 +86,7 @@ need() {  # need <check|same> <its arguments...>: stops the script when it fails
 # The project as it is in the checkout, in place: containers hold the folder.
 sound_dbt() {
   mkdir -p "${DBT}"
-  rm -f "${DBT}/tests/${PLANTED_TEST}.sql"
+  rm -f "${DBT}/tests/${EXTRA_TEST}.sql"
   cp -r dbt/. "${DBT}/"
   chmod -R a+rX "${DBT}"
 }
@@ -288,10 +289,10 @@ compile() {
     need check "${step} as it should run" by_hand "sound-${step}" "${step}"
   done
   same "sound steps: no line" 0 "$(cat "${OUT}"/sound-*.{out,err} | grep -c 'event=step_failed')"
-  printf '{{ exceptions.raise_compiler_error("%s") }}\n' "${PLANTED_EMAIL}" >> "$(find "${DBT}/models" -name "${MODEL}.sql")"
+  printf '{{ exceptions.raise_compiler_error("%s") }}\n' "${TEST_EMAIL}" >> "$(find "${DBT}/models" -name "${MODEL}.sql")"
   by_hand dbt-compile dbt-build
   same "dbt-compile: exit status" 1 "$?"
-  check "dbt says so, with the planted value" grep -q "${PLANTED_EMAIL}" "${OUT}"/dbt-compile.{out,err}
+  check "dbt says so, with the e-mail" grep -q "${TEST_EMAIL}" "${OUT}"/dbt-compile.{out,err}
   hand_line dbt-compile dbt-build dbt_compile
   check "dbt-compile: the line names the model" grep -q "dataset=${MODEL} " "${OUT}/dbt-compile.err"
   sound_dbt
@@ -299,14 +300,14 @@ compile() {
 
 test_fails() {
   local run try1; run="$(run_id dbt-test)"
-  echo "select 1 as n from {{ ref('${MODEL}') }} limit 1" > "${DBT}/tests/${PLANTED_TEST}.sql"
-  chmod a+r "${DBT}/tests/${PLANTED_TEST}.sql"
+  echo "select 1 as n from {{ ref('${MODEL}') }} limit 1" > "${DBT}/tests/${EXTRA_TEST}.sql"
+  chmod a+r "${DBT}/tests/${EXTRA_TEST}.sql"
   start_run dbt-test
   need check "dbt-test: the first try failed" wait_ti "${TRANSFORM}" "${run}" dbt_build up_for_retry 2400
   sound_dbt  # the retry comes after two minutes
   airflow_line dbt-test dbt_build dbt-build dbt_test_failed
   try1="$(tail -n 1 "${OUT}/lines.txt")"
-  check "dbt found the row of the planted test" grep -q "FAIL 1 ${PLANTED_TEST}" "${OUT}/dbt-test-dbt_build-1.log"
+  check "dbt found the row of the added test" grep -q "FAIL 1 ${EXTRA_TEST}" "${OUT}/dbt-test-dbt_build-1.log"
   check "dbt-test: the line names the model" grep -q " dataset=${MODEL} " <<< "${try1}"
   wait_run "${TRANSFORM}" "${run}" 2400
   same "dbt-test: the retry succeeded" success "$(last_state)"
@@ -347,20 +348,20 @@ values() {
   same "lines collected" 7 "$(grep -c '^event=step_failed' "${OUT}/lines.txt")"
   same "failed rows in step_runs (no row for pg-key)" 6 "$(grep -c . "${OUT}/rows.txt")"
   # Reads the values from the environment and prints names and counts only.
-  PLANTED_A="${WRONG_KEY}" PLANTED_B="${PLANTED_EMAIL}" uv run python -c '
+  VALUE_A="${WRONG_KEY}" VALUE_B="${TEST_EMAIL}" uv run python -c '
 import os, sys
 from pathlib import Path
 from open_data_platform.secret_env import secret_values
 text = "".join(Path(name).read_text() for name in sys.argv[1:])
 trino = Path(os.environ.get("ODP_TRINO_SECRETS_DIR") or Path.home() / ".config/odp/trino")
-wanted = {**secret_values(os.environ), "wrong key": os.environ["PLANTED_A"], "e-mail": os.environ["PLANTED_B"],
+wanted = {**secret_values(os.environ), "wrong key": os.environ["VALUE_A"], "e-mail": os.environ["VALUE_B"],
           "Trino password": (trino / "odp/odp.password").read_text().strip()}
 assert all(wanted.values())
 found = [name for name, value in wanted.items() if value in text]
 print(f"{len(wanted)} values searched, found: {found or None}")
 sys.exit(bool(found))
 ' "${OUT}/lines.txt" "${OUT}/rows.txt" > "${OUT}/values.out" 2>&1
-  same "no secret and no planted value in a line or in step_runs" 0 "$?"
+  same "no secret, wrong key or e-mail in a line or in step_runs" 0 "$?"
   log "    $(tail -n 1 "${OUT}/values.out")"
 }
 

@@ -31,6 +31,8 @@ Landing, the telemetry steps and a process that dies without a line (SIGKILL, a 
 
 ## Finding the run
 
+`run_id` is the run of the step. An `execution_id` in landing and Bronze names one delivery of data: by default it is built from the run id of the landing, and a later run can read it. The line does not hold it.
+
 Airflow run ids repeat between DAGs: the ops and finance landings of a day have the same one. The key of a failure is the DAG (in the path of the task log), `run_id`, `step` and `source_id`.
 
 The run id has two spellings:

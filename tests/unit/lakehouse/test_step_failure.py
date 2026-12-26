@@ -7,6 +7,7 @@ psycopg 3.3.6 printed in the runtime image, with values planted in them.
 from __future__ import annotations
 
 import ast
+import io
 import json
 import os
 import re
@@ -578,6 +579,30 @@ def test_an_unknown_error_prints_no_text_of_its_own(
     fields = _fields(err.splitlines()[-1])
     assert fields["dataset"] == "incidents"
     assert fields["error_type"] == "unexpected"
+
+
+def test_a_trino_error_leaves_its_values_out_of_the_line_and_the_row(
+    tmp_path: Path, monkeypatch, capfd, run_log: InMemoryRunLog
+) -> None:
+    """The whole path: Trino's answer, the step, stderr and ``step_runs``."""
+    error = {"errorName": VALUES, "errorType": "USER_ERROR", "message": VALUES}
+    (tmp_path / "password").write_text(PASSWORD, encoding="utf-8")
+    env = {**ENV, "ODP_TRINO_PASSWORD_FILE": str(tmp_path / "password")}
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    def query(*_args: object, **_kwargs: object) -> bool:
+        answer = io.BytesIO(json.dumps({"error": error}).encode())
+        medallion_build.trino_scalar("SELECT 1", env, opener=lambda *_a, **_k: answer)
+        return True
+
+    monkeypatch.setattr(medallion_build, "_run_step", query)
+    line = _main(tmp_path, "silver-checks", capfd)
+    assert _fields(line)["error_type"] == "trino_user_error"
+    (row,) = run_log.steps
+    assert row.error_type == "trino_user_error"
+    assert row.error_message
+    assert not any(value in f"{line} {row}" for value in PLANTED)
 
 
 def _open_checks(layer: str) -> InMemoryPromotionRegistry:
