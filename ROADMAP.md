@@ -20,23 +20,6 @@ Attributes only. Scope and acceptance live in each GitHub issue; order lives in 
 | bioguardia-gold | [ODP-124](https://github.com/FilipeOliveira94/open-data-platform/issues/124) | [docs/epics/bioguardia-gold.md](docs/epics/bioguardia-gold.md) |
 | metrics-access | [ODP-137](https://github.com/FilipeOliveira94/open-data-platform/issues/137) | [docs/epics/metrics-access.md](docs/epics/metrics-access.md) |
 
-## v0.4.0 BioGuardia telemetry in Gold
-
-Value: the 1M-events-an-hour telemetry stream reaches Silver, SCD Type 2 calibration and reconciled Gold for wildfire and watershed (Stage 2).
-
-| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| [ODP-96](https://github.com/FilipeOliveira94/open-data-platform/issues/96) | SCD Type 2 dimensions from daily snapshots | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
-| [ODP-98](https://github.com/FilipeOliveira94/open-data-platform/issues/98) | Telemetry stream to Bronze | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Lg/- | Planned |
-| [ODP-99](https://github.com/FilipeOliveira94/open-data-platform/issues/99) | Telemetry Silver and hourly aggregates | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Lg/- | Planned |
-| [ODP-102](https://github.com/FilipeOliveira94/open-data-platform/issues/102) | Gold: wildfire | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
-| [ODP-142](https://github.com/FilipeOliveira94/open-data-platform/issues/142) | Reconciliation: stream completeness (R2) | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
-| [ODP-173](https://github.com/FilipeOliveira94/open-data-platform/issues/173) | SCD Type 2 rules and as-of join | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
-| [ODP-174](https://github.com/FilipeOliveira94/open-data-platform/issues/174) | SCD Type 2 Spark writer | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
-| [ODP-203](https://github.com/FilipeOliveira94/open-data-platform/issues/203) | Telemetry alerts in Silver | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
-| [ODP-204](https://github.com/FilipeOliveira94/open-data-platform/issues/204) | Gold: watershed | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/- | Md/- | Planned |
-| [ODP-205](https://github.com/FilipeOliveira94/open-data-platform/issues/205) | Gold: hourly watershed refresh | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Med/- | Sm/- | Planned |
-
 ## Later
 
 Unscheduled work, no milestone, by type.
@@ -49,15 +32,10 @@ Unscheduled work, no milestone, by type.
 | [ODP-135](https://github.com/FilipeOliveira94/open-data-platform/issues/135) | Race in the interleaved-transactions CDC integration test | cdc-streaming | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-181](https://github.com/FilipeOliveira94/open-data-platform/issues/181) | Work-root prune keeps streaming checkpoints | cdc-streaming | fix | - | Med/- | Sm/- | Planned |
 | [ODP-182](https://github.com/FilipeOliveira94/open-data-platform/issues/182) | Manual runs of the CDC DAGs fail to render | cdc-streaming | fix | - | Med/- | Sm/- | Planned |
-| [ODP-158](https://github.com/FilipeOliveira94/open-data-platform/issues/158) | Silver: flag timestamps and dates that do not parse | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
 | [ODP-162](https://github.com/FilipeOliveira94/open-data-platform/issues/162) | Contracts: state that lots, soil results and notices have no hard deletes | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
-| [ODP-176](https://github.com/FilipeOliveira94/open-data-platform/issues/176) | Generator reserves updated_at never goes backwards | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
-| [ODP-190](https://github.com/FilipeOliveira94/open-data-platform/issues/190) | Carbon stock metrics use each zone's latest measured month | metrics-access | fix | - | Med/- | Sm/- | Planned |
 | [ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191) | Telemetry Silver accepts a clock 2 hours ahead during a gateway replay | bioguardia-ingest | fix | - | Med/- | Sm/- | Planned |
 | [ODP-193](https://github.com/FilipeOliveira94/open-data-platform/issues/193) | Live metric check times out on naive occupancy | metrics-access | fix | - | Lo/- | Sm/- | Planned |
-| [ODP-200](https://github.com/FilipeOliveira94/open-data-platform/issues/200) | Generator: one zone code per BioGuardia zone | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
-| [ODP-207](https://github.com/FilipeOliveira94/open-data-platform/issues/207) | Telemetry Silver runs out of memory when a run covers many hours | bioguardia-ingest | fix | - | Hi/- | Sm/- | Planned |
-| [ODP-201](https://github.com/FilipeOliveira94/open-data-platform/issues/201) | Gold names a day as loaded before the metric marts have it | bioguardia-gold | fix | - | Hi/- | Sm/- | Planned |
+| [ODP-214](https://github.com/FilipeOliveira94/open-data-platform/issues/214) | Gold: telemetry marts build over more than 100 days | bioguardia-gold | fix | - | Hi/- | Sm/- | Planned |
 
 ### Planned Features
 
@@ -80,11 +58,6 @@ Unscheduled work, no milestone, by type.
 | [ODP-105](https://github.com/FilipeOliveira94/open-data-platform/issues/105) | Orchestration and outage drills | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
 | [ODP-134](https://github.com/FilipeOliveira94/open-data-platform/issues/134) | Gold marts over the CDC stream tables | cdc-streaming | planned | - | Hi/- | Md/- | Planned |
 | [ODP-160](https://github.com/FilipeOliveira94/open-data-platform/issues/160) | BioGuardia Gold: person-grain tables on ODP-97 pseudonyms | bioguardia-gold | planned | - | Hi/- | Lg/- | Planned |
-| [ODP-175](https://github.com/FilipeOliveira94/open-data-platform/issues/175) | Gold device weeks use the as-of zone | bioguardia-gold | planned | - | Hi/- | Md/- | Planned |
-| [ODP-188](https://github.com/FilipeOliveira94/open-data-platform/issues/188) | Contracts: flag BioGuardia values outside their valid range | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
-| [ODP-189](https://github.com/FilipeOliveira94/open-data-platform/issues/189) | Silver: flag BioGuardia references to species or zones that do not exist | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
-| [ODP-196](https://github.com/FilipeOliveira94/open-data-platform/issues/196) | Contracts: flag BioGuardia dates outside a plausible range | bioguardia-ingest | planned | - | Hi/- | Md/- | Planned |
-| [ODP-199](https://github.com/FilipeOliveira94/open-data-platform/issues/199) | Telemetry producer: backfill past days | bioguardia-ingest | user-requested | - | Hi/- | Md/- | Planned |
 
 ### Optimizations
 
@@ -110,7 +83,6 @@ Unscheduled work, no milestone, by type.
 | [ODP-75](https://github.com/FilipeOliveira94/open-data-platform/issues/75) | Superset in local Compose | exploration-bi | infrastructure | - | Med/- | Md/- | Planned |
 | [ODP-127](https://github.com/FilipeOliveira94/open-data-platform/issues/127) | Separate PostgreSQL server for OLTP sources | security-privacy | infrastructure | - | Hi/- | Md/- | Planned |
 | [ODP-168](https://github.com/FilipeOliveira94/open-data-platform/issues/168) | Per-worktree Compose stack: container names and host ports | ci-testing | infrastructure | - | Med/- | Md/- | Planned |
-| [ODP-187](https://github.com/FilipeOliveira94/open-data-platform/issues/187) | BioGuardia Gold history at one scale | bioguardia-gold | infrastructure | - | Med/- | Lg/- | Planned |
 
 ### Security
 
@@ -156,6 +128,35 @@ Unscheduled work, no milestone, by type.
 ## Delivered
 
 One table per closed milestone, newest first.
+
+### v0.4.0 BioGuardia telemetry in Gold
+
+Value: the BioGuardia telemetry stream reaches Silver, SCD Type 2 calibration and reconciled Gold for wildfire and watershed (Stage 2). Its last issue, ODP-205, closes with its PR.
+
+| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [ODP-96](https://github.com/FilipeOliveira94/open-data-platform/issues/96) | SCD Type 2 dimensions from daily snapshots | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-98](https://github.com/FilipeOliveira94/open-data-platform/issues/98) | Telemetry stream to Bronze | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Lg/Lg | Delivered |
+| [ODP-99](https://github.com/FilipeOliveira94/open-data-platform/issues/99) | Telemetry Silver and hourly aggregates | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Lg/Lg | Delivered |
+| [ODP-102](https://github.com/FilipeOliveira94/open-data-platform/issues/102) | Gold: wildfire | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-142](https://github.com/FilipeOliveira94/open-data-platform/issues/142) | Reconciliation: stream completeness (R2) | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Lg/Lg | Delivered |
+| [ODP-158](https://github.com/FilipeOliveira94/open-data-platform/issues/158) | Silver: flag timestamps and dates that do not parse | bioguardia-ingest | fix | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-173](https://github.com/FilipeOliveira94/open-data-platform/issues/173) | SCD Type 2 rules and as-of join | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-174](https://github.com/FilipeOliveira94/open-data-platform/issues/174) | SCD Type 2 Spark writer | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Lg/Lg | Delivered |
+| [ODP-175](https://github.com/FilipeOliveira94/open-data-platform/issues/175) | Gold device weeks use the as-of zone | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Md | Delivered |
+| [ODP-176](https://github.com/FilipeOliveira94/open-data-platform/issues/176) | Generator reserves updated_at never goes backwards | bioguardia-ingest | fix | v0.4.0 BioGuardia telemetry in Gold | Lo/Lo | Sm/Sm | Delivered |
+| [ODP-187](https://github.com/FilipeOliveira94/open-data-platform/issues/187) | BioGuardia Gold history at one scale | bioguardia-gold | infrastructure | v0.4.0 BioGuardia telemetry in Gold | Med/Med | Lg/Lg | Delivered |
+| [ODP-188](https://github.com/FilipeOliveira94/open-data-platform/issues/188) | Contracts: flag BioGuardia values outside their valid range | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-189](https://github.com/FilipeOliveira94/open-data-platform/issues/189) | Silver: flag BioGuardia references to species or zones that do not exist | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Md | Delivered |
+| [ODP-190](https://github.com/FilipeOliveira94/open-data-platform/issues/190) | Carbon stock metrics use each zone's latest measured month | metrics-access | fix | v0.4.0 BioGuardia telemetry in Gold | Med/Med | Sm/Sm | Delivered |
+| [ODP-196](https://github.com/FilipeOliveira94/open-data-platform/issues/196) | Contracts: flag BioGuardia dates outside a plausible range | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-199](https://github.com/FilipeOliveira94/open-data-platform/issues/199) | Telemetry producer: backfill past days | bioguardia-ingest | user-requested | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-200](https://github.com/FilipeOliveira94/open-data-platform/issues/200) | Generator: one zone code per BioGuardia zone | bioguardia-ingest | fix | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Sm/Sm | Delivered |
+| [ODP-201](https://github.com/FilipeOliveira94/open-data-platform/issues/201) | Gold names a day as loaded before the metric marts have it | bioguardia-gold | fix | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Sm/Md | Delivered |
+| [ODP-203](https://github.com/FilipeOliveira94/open-data-platform/issues/203) | Telemetry alerts in Silver | bioguardia-ingest | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Md | Delivered |
+| [ODP-204](https://github.com/FilipeOliveira94/open-data-platform/issues/204) | Gold: watershed | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Md/Lg | Delivered |
+| [ODP-205](https://github.com/FilipeOliveira94/open-data-platform/issues/205) | Gold: hourly watershed refresh | bioguardia-gold | planned | v0.4.0 BioGuardia telemetry in Gold | Med/Med | Sm/Md | Delivered |
+| [ODP-207](https://github.com/FilipeOliveira94/open-data-platform/issues/207) | Telemetry Silver runs out of memory when a run covers many hours | bioguardia-ingest | fix | v0.4.0 BioGuardia telemetry in Gold | Hi/Hi | Sm/Sm | Delivered |
 
 ### v0.3.0 BioGuardia batch Gold
 

@@ -22,9 +22,9 @@ Local work uses Windows 11, WSL2, and Docker Compose. Every component is open so
 
 | Field | Now |
 | --- | --- |
-| Current milestone | [v0.2.0 Streaming CDC beside batch](https://github.com/FilipeOliveira94/open-data-platform/milestone/1). Not started |
-| Objective | Change capture from PostgreSQL through Debezium and Kafka, next to the daily and weekly batch |
-| In place | v0.1.0: batch lakehouse, orchestration and the report site. Orchestration run on [2026-11-27](docs/architecture/phase-3-live-run.md); live site check on [2026-11-28](docs/architecture/phase-9-live-run.md) |
+| Last release | v0.4.0: a fictitious environmental agency's telemetry stream reaches reconciled Gold beside its daily files ([BioGuardia](docs/BIOGUARDIA.md)) |
+| Also in place | v0.1.0: batch lakehouse, orchestration and the report site. v0.2.0: PostgreSQL changes through Debezium and Kafka. v0.3.0: BioGuardia batch Gold and its metrics |
+| Next | Not chosen yet |
 | State | [`PROJECT_STATUS.md`](PROJECT_STATUS.md) · issues and epics in [`ROADMAP.md`](ROADMAP.md) · release notes in [`CHANGELOG.md`](CHANGELOG.md) |
 
 ---
@@ -37,11 +37,12 @@ Local work uses Windows 11, WSL2, and Docker Compose. Every component is open so
 | Contracts | Implemented | v0.1.0 | YAML |
 | Processing | Implemented | v0.1.0 | Spark · Iceberg · Trino · dbt |
 | Orchestration | Implemented | v0.1.0 | Airflow |
-| CDC | Proposed | v0.2.0 | Debezium · Kafka · Spark |
+| CDC | Implemented to the stream tables | v0.2.0 | Debezium · Kafka · Spark |
+| BioGuardia: daily files and telemetry | Implemented | v0.3.0, v0.4.0 | Kafka · Spark · Iceberg · dbt |
 | Report site | Implemented | v0.1.0 | Astro |
 | Dataviz | Proposed | later | Jupyter · Superset |
-| Lineage | Proposed | v0.3.0 | OpenLineage · dbt |
-| Resource footprint | Proposed | v0.3.0 | — |
+| Lineage | Proposed | later | OpenLineage · dbt |
+| Resource footprint | Proposed | later | — |
 
 ### ✅ Ingestion
 
@@ -91,15 +92,24 @@ Local work uses Windows 11, WSL2, and Docker Compose. Every component is open so
 - **Quality:** A failed Bronze or Silver check blocks the next layer; invalid records are quarantined and counted.
 - **Docs:** [Phase 3 index](docs/architecture/phase-3-orchestration.md) · [Local Airflow](docs/architecture/airflow-local.md) · [2026-11-27 run](docs/architecture/phase-3-live-run.md) · [ADR-0006](docs/decisions/0006-orchestration.md) · [ADR-0007](docs/decisions/0007-daily-weekly-batch.md)
 
-### 📋 CDC
+### ✅ CDC
 
 - **Capture:** PostgreSQL logical replication.
 - **Transport:** Debezium into Kafka.
-- **Consumer:** Spark Structured Streaming.
+- **Consumer:** Spark Structured Streaming writes its own `stream.*` tables, deletes included. No Gold mart reads them yet.
 - **Boundary:** Complements batch. Does not replace the daily or weekly windows.
-- **History:** SCD Type 2 for the PostgreSQL entities, in the same milestone.
+- **Later:** SCD Type 2 for the PostgreSQL entities.
 - **Delivery:** Exactly-once is not claimed.
-- **Docs:** [ADR-0008](docs/decisions/0008-streaming-cdc.md)
+- **Docs:** [CDC stream consumer](docs/architecture/cdc-stream-consumer.md) · [ADR-0008](docs/decisions/0008-streaming-cdc.md)
+
+### ✅ BioGuardia
+
+- **Source:** 23 daily datasets and a telemetry stream from a fictitious environmental agency. All data is synthetic.
+- **History:** SCD Type 2 for the master tables; a reading takes its sensor's calibration at the time of the event.
+- **Gold:** Biodiversity, patrols, restoration, incidents, enforcement, deforestation, watershed and wildfire.
+- **Reconciliation:** Each drop's totals, every fine against its payments, and the events each device says it sent.
+- **Metrics:** dbt semantic models, read through a read-only Trino user.
+- **Docs:** [BioGuardia](docs/BIOGUARDIA.md) · [Gold layer](docs/architecture/gold-layer.md) · [Telemetry to Bronze](docs/architecture/telemetry-bronze.md) · [Telemetry Silver](docs/architecture/telemetry-silver.md)
 
 ### ✅ Report site
 

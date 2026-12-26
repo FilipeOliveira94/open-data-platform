@@ -32,6 +32,7 @@ DAG_FILES = {
     "telemetry_silver_hourly.py",
     "seed_olist_synth_cdc.py",
     "transform_lakehouse.py",
+    "watershed_gold_hourly.py",
 }
 
 

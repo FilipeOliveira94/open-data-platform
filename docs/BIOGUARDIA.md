@@ -32,7 +32,7 @@ ODP-95 was split at planning (Filipe, 2026-12-09): the devices contract change (
 
 ### Stage 2: streaming
 
-Milestone: [v0.4.0 BioGuardia telemetry in Gold](https://github.com/FilipeOliveira94/open-data-platform/milestone/3).
+Milestone: [v0.4.0 BioGuardia telemetry in Gold](https://github.com/FilipeOliveira94/open-data-platform/milestone/3). Delivered on 2026-12-26 with ODP-205.
 
 | Step | Issue | Work | Needs |
 | --- | --- | --- | --- |

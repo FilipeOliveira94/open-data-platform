@@ -12,6 +12,8 @@ and ``stage-quarantine`` and ``dbt-build`` run only while Gold is pending.
 Since ODP-147 Gold is pending per Silver dataset, and ``dbt-build`` builds
 only the models downstream of the pending datasets, plus the ``gold_static``
 models (no Silver parent) while ``gold_shared`` has no table.
+``gold-watershed`` (ODP-205) builds the two watershed marts between ops drops
+and leaves the pending Gold work alone.
 A step with nothing to do writes no table, prints that, and exits with
 ``--skip-exit-code`` (0 by default; the Airflow DAG maps its code to a
 skipped task). ``--full-rebuild`` rebuilds every table from all complete raw
@@ -86,6 +88,7 @@ STEPS = (
     "dbt-build",
     "dbt-reconcile",
     "dbt-unit",
+    "gold-watershed",
     "prune-work",
     "storage",
 )
@@ -1070,6 +1073,13 @@ def _run_step(
     if step in {"dbt-parse", "dbt-reconcile", "dbt-unit"}:
         _run_dbt(step, work, env, run_command)
         return True
+    if step == "gold-watershed":
+        if full_rebuild:
+            msg = "gold-watershed takes no --full-rebuild; use dbt-build"
+            raise MedallionBuildError(msg)
+        return _gold_watershed(
+            work, env, run_command, registry or _registry(env), run_log
+        )
     if step == "prune-work":
         return _prune_work(work, env)
     if step == "storage":
@@ -1383,6 +1393,80 @@ def telemetry_mart_tables(env: Mapping[str, str]) -> str:
         flush=True,
     )
     return "partial"
+
+
+WATERSHED_SCHEMA = "bioguardia_watershed"
+WATERSHED_MARTS = (
+    "mart_bioguardia_river_gauge_hours",
+    "mart_bioguardia_soil_drought",
+)
+# The calendar of landed drops the marts read during a build (ODP-201).
+EXPORT_CALENDAR = ("gold_audit", "gold_bioguardia_export_days")
+
+
+def _gold_watershed(
+    work: Path,
+    env: Mapping[str, str],
+    run_command: ProcessRunner,
+    registry: PromotionRegistry,
+    run_log: RunLog | None,
+) -> bool:
+    """Build the two watershed marts between ops drops (ODP-205).
+
+    ``dbt-build`` builds them with each ops drop; this step brings in the
+    telemetry hours that landed since. It writes those two marts and nothing
+    else: it leaves the Gold marks, publishes no dbt artifact (a published
+    manifest describes a whole Gold build) and builds neither the findings nor
+    the record of loaded days.
+
+    It ends skipped, without dbt, while an input is not ready. That is a state
+    the next run finds changed, not an error, so unlike ``dbt-build`` an open
+    check does not fail it. The marts compare file fingerprints, so the next
+    run or ``dbt-build`` catches up whatever a run left out.
+    """
+    from open_data_platform.lakehouse import refresh
+
+    held = _watershed_held(env, registry)
+    if held:
+        print(f"gold-watershed: {held}; no model built", flush=True)
+        return False
+    command = dbt_command("build", work, env, WATERSHED_MARTS)
+    status = run_command(command, dbt_env(env))
+    if run_log is not None:
+        run_log.record_datasets(
+            work.name,
+            refresh.read_dbt_runs(work / "dbt-target" / "run_results.json"),
+        )
+    if status != 0:
+        msg = f"gold-watershed: dbt build exited with status {status}"
+        raise MedallionBuildError(msg)
+    return True
+
+
+def _watershed_held(env: Mapping[str, str], registry: PromotionRegistry) -> str:
+    """Why the watershed marts cannot be refreshed now; empty when they can."""
+    from open_data_platform.lakehouse import refresh
+
+    unchecked = refresh.open_checks_summary(registry)
+    if unchecked:
+        return f"check not passed for {', '.join(unchecked)}"
+    if not telemetry_checked(env):
+        return "a telemetry Silver run has not passed its checks"
+    needed = (*((WATERSHED_SCHEMA, mart) for mart in WATERSHED_MARTS), EXPORT_CALENDAR)
+    schemas = ", ".join(f"'{s}'" for s in sorted({s for s, _ in needed}))
+    tables = ", ".join(f"('{s}', '{t}')" for s, t in needed)
+    found = trino_scalar(
+        "SELECT count(*) FROM iceberg.information_schema.tables "
+        f"WHERE table_schema IN ({schemas}) "
+        f"AND (table_schema, table_name) IN ({tables})",
+        env,
+    )
+    if found != str(len(needed)):
+        return "the first Gold build has not created the marts yet"
+    telemetry = telemetry_mart_tables(env)
+    if telemetry != TELEMETRY_READY:
+        return f"the telemetry Silver tables are {telemetry}"
+    return ""
 
 
 def _dbt_vars(*, telemetry_checked: bool, telemetry_tables: str) -> tuple[str, ...]:

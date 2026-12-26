@@ -2,6 +2,21 @@
 
 Release notes, one entry per closed milestone, grouped by value. Written by the PR that closes the milestone.
 
+## v0.4.0 BioGuardia telemetry in Gold (2026-12-26)
+
+Value: the BioGuardia telemetry stream reaches Gold beside the daily drops, with each sensor's calibration at the time of the event, a count of what the stream lost, and river levels, flood alerts and drought refreshed about every hour.
+
+- The telemetry stream lands in Bronze at least once and reaches Silver every hour, deduplicated, with skewed clocks quarantined, readings calibrated as of the event time, and hourly aggregates per device and zone; alerts keep their own table ([ODP-98](https://github.com/FilipeOliveira94/open-data-platform/issues/98), [ODP-99](https://github.com/FilipeOliveira94/open-data-platform/issues/99), [ODP-203](https://github.com/FilipeOliveira94/open-data-platform/issues/203)).
+- Five BioGuardia master tables keep their history as SCD Type 2, built from the daily snapshots; Silver takes each device's calibration from it, and Gold counts each device-day in the zone where the device was that day ([ODP-173](https://github.com/FilipeOliveira94/open-data-platform/issues/173), [ODP-174](https://github.com/FilipeOliveira94/open-data-platform/issues/174), [ODP-96](https://github.com/FilipeOliveira94/open-data-platform/issues/96), [ODP-175](https://github.com/FilipeOliveira94/open-data-platform/issues/175), [ODP-176](https://github.com/FilipeOliveira94/open-data-platform/issues/176)).
+- Stream completeness (R2) compares what each device says it sent with what Silver holds, per device and UTC day, and names the cause of a difference ([ODP-142](https://github.com/FilipeOliveira94/open-data-platform/issues/142)).
+- Watershed and wildfire marts, with their metrics: river levels, flood alerts and soil drought; fire detection lead times and fire risk per zone ([ODP-204](https://github.com/FilipeOliveira94/open-data-platform/issues/204), [ODP-102](https://github.com/FilipeOliveira94/open-data-platform/issues/102)).
+- River levels, flood alerts and drought no longer wait for the daily drop: an hourly DAG refreshes them after each checked telemetry Silver run and marks the days without a drop as provisional, which the metrics leave out ([ODP-205](https://github.com/FilipeOliveira94/open-data-platform/issues/205)).
+- Silver flags values and dates that a contract does not allow, timestamps that do not parse, and references to species or zones that do not exist; the rows stay in Silver, and Gold reports them as findings for all but eight tables, whose violations are only in Silver and staging ([ODP-158](https://github.com/FilipeOliveira94/open-data-platform/issues/158), [ODP-188](https://github.com/FilipeOliveira94/open-data-platform/issues/188), [ODP-189](https://github.com/FilipeOliveira94/open-data-platform/issues/189), [ODP-196](https://github.com/FilipeOliveira94/open-data-platform/issues/196)).
+- Metrics state what they cover: Gold names a day as loaded only after every metric mart has it, carbon stock takes each zone's latest measured month, and each zone has one code at every scale ([ODP-201](https://github.com/FilipeOliveira94/open-data-platform/issues/201), [ODP-190](https://github.com/FilipeOliveira94/open-data-platform/issues/190), [ODP-200](https://github.com/FilipeOliveira94/open-data-platform/issues/200)).
+- Past days of telemetry can be loaded, a week of it (scale 0.1) fits in Spark's default memory, and one durable history of 50 export days, landing to Gold, is kept for `governed-metrics-mcp` to be evaluated on ([ODP-199](https://github.com/FilipeOliveira94/open-data-platform/issues/199), [ODP-207](https://github.com/FilipeOliveira94/open-data-platform/issues/207), [ODP-187](https://github.com/FilipeOliveira94/open-data-platform/issues/187)).
+
+Not in this release: snapshot expiry and compaction (ODP-60, ODP-104), so disk use grows with every refresh, and the outage drills (ODP-105). End-to-end exactly-once is not claimed.
+
 ## v0.3.0 BioGuardia batch Gold (2026-12-15)
 
 Value: the 23 BioGuardia daily datasets reach reconciled Gold marts, which `governed-metrics-mcp` reads through dbt semantic models, published build manifests and a read-only Trino user.

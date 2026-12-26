@@ -192,6 +192,7 @@ Since P3-13 the write steps are incremental. A step with nothing to do writes no
 | `silver-checks` | Every open Silver check, the SCD Type 2 checks included. Records the result per dataset. Skips when no Silver check is open |
 | `stage-quarantine` | While Gold is pending and no check is open: `lakehouse.quarantine_stage` reads new and replaced sidecars, `run_bronze.sh` merges them in one commit, then `lakehouse_state.quarantine_stagings` records them; with nothing new, no Spark run (ODP-148) |
 | `dbt-build` | While Gold is pending and no check is open: `dbt build --select source:silver.<table>+ … --exclude tag:reconciliation` for the pending Silver datasets (ODP-147; every model with `--full-rebuild`), publishes `manifest.json` and `semantic_manifest.json` ([dbt artifacts](dbt-artifacts.md)), then clears the Gold marks it read |
+| `gold-watershed` | `dbt build` of the two BioGuardia watershed marts and their tests, between ops drops ([hourly watershed refresh](#hourly-watershed-refresh-odp-205)). Skips while an input is not ready. Leaves the Gold marks and the published dbt artifacts alone, and refuses `--full-rebuild` |
 | `dbt-parse` / `dbt-reconcile` | `dbt parse`, `dbt test --select tag:reconciliation` |
 | `prune-work` | Deletes the scratch folders of earlier runs past `ODP_WORK_RETENTION_DAYS` ([retention](#work-directory-retention-p3-10)). Skips when none is old enough |
 
@@ -221,6 +222,7 @@ What it does not touch: Airflow DAG runs, task instances, and the metadata datab
 | --- | --- | --- |
 | `transform_lakehouse` | None (also triggered by `ingest_olist_synth_cdc_daily`, P3-04) | `bronze` → `bronze_checks` → `silver` → `silver_scd2` (ODP-96) → `silver_checks` → `stage_quarantine` → `dbt_build` → `record_storage`, and `prune_work` beside them (P3-10) |
 | `reconcile_gold` | `@weekly` | `dbt_reconcile` |
+| `watershed_gold_hourly` | The `silver_bioguardia_telemetry` Asset ([ODP-205](#hourly-watershed-refresh-odp-205)) | `gold_watershed` |
 
 The tasks use the P3-02 `DEFAULT_ARGS` from `ingest_common.py`: 2 retries, a 2-minute delay, and a 30-minute execution timeout. Since P3-16 the two check tasks have `retries=0`: a failed check is a data result, and it stays open for the next refresh. Both DAGs set `max_active_runs=1` and `catchup=False`. `transform_lakehouse` is linear. All Spark steps share one Ivy cache and one container, so two Spark steps do not run at the same time. Quarantine staging does not read Bronze or Silver. It runs after `silver_checks` only for that reason.
 
@@ -244,8 +246,10 @@ docker compose --profile orchestration exec -T airflow-scheduler \
 
 | DAG | Tasks in the pool |
 | --- | --- |
-| `transform_lakehouse` | `bronze`, `silver`, `stage_quarantine`, `dbt_build`: every step that writes tables |
+| `transform_lakehouse` | `bronze`, `silver`, `silver_scd2`, `stage_quarantine`, `dbt_build`: every step that writes tables |
 | `reconcile_gold` | `dbt_reconcile` |
+| `telemetry_silver_hourly` | `telemetry_silver` (ODP-99) |
+| `watershed_gold_hourly` | `gold_watershed` (ODP-205) |
 
 `bronze_checks` and `silver_checks` only read through Trino and use `default_pool`. With one slot, a reconciliation run never overlaps a write, and two writes never overlap either. The slot is per task, not per run. Between two pooled transform steps, a waiting `dbt_reconcile` can take the slot. It then reads a lakehouse that is half rebuilt (for example new Bronze and old Silver and Gold), but no table changes while it reads. `tests/unit/infrastructure/test_dagbag.py` checks the exact list of pooled tasks. The `check_contracts` DAG (P10-08) joins the same pool.
 
@@ -509,9 +513,58 @@ Every ingestion DAG emits an Airflow Asset per raw source it lands, on the succe
 
 The URI is `odp-raw://{source_id}`. `transform_lakehouse` is scheduled on any of them (`AssetAny`) with `max_active_runs=1`. No DAG uses `TriggerDagRunOperator`. A manual `transform_lakehouse` trigger still works.
 
-The telemetry stream is not an ingestion DAG: it lands Bronze through the Compose service `telemetry-bronze`. The hourly `telemetry_bronze_hourly` DAG reports on it and emits `bronze_bioguardia_telemetry` (`odp-bronze://bioguardia_telemetry`) after a fresh hour, for the hourly Silver work (ODP-99) ([telemetry stream to Bronze](telemetry-bronze.md#hourly-landing-report)).
+The telemetry stream is not an ingestion DAG: it lands Bronze through the Compose service `telemetry-bronze`. The hourly `telemetry_bronze_hourly` DAG reports on it and emits `bronze_bioguardia_telemetry` (`odp-bronze://bioguardia_telemetry`) after a fresh hour, for the hourly Silver work (ODP-99). Silver emits `silver_bioguardia_telemetry` (`odp-silver://bioguardia_telemetry`) once its checks pass, for the [hourly watershed refresh](#hourly-watershed-refresh-odp-205) ([telemetry stream to Bronze](telemetry-bronze.md#hourly-landing-report)).
 
 Each write task of the transform after `bronze` uses the trigger rule `none_failed`, so a skipped step does not stop a layer that is still pending from an earlier failed run. A check task keeps `all_success` and is skipped when its write step was skipped. A step with nothing to do exits 99, which `run_python_args` turns into a skipped task. Since P3-16 a write step does not skip while a check of its layer is open, so the check task still runs; see [Quality gate](#quality-gate-p3-16).
+
+## Hourly watershed refresh (ODP-205)
+
+`watershed_gold_hourly` brings new telemetry hours into the river-level and drought marts without waiting for the daily ops drop. The chain is `telemetry_bronze_hourly` (every hour, a fresh stream) → `telemetry_silver_hourly` → its checks → the `silver_bioguardia_telemetry` Asset → `gold_watershed`. What the marts hold is in [Watershed marts](gold-layer.md#watershed-marts-odp-204).
+
+| Question | Answer |
+| --- | --- |
+| What it writes | `bioguardia_watershed.mart_bioguardia_river_gauge_hours` and `mart_bioguardia_soil_drought`, one Iceberg commit each. The findings, the record of loaded days, the Gold marks and the published dbt artifacts change only with `dbt_build` |
+| When it ends skipped | A Bronze or Silver check is open, a telemetry Silver run has not passed its checks, a telemetry Silver table is missing, or the first Gold build has not run. The task log names the reason |
+| Nothing new | The task runs dbt, finds no changed day and commits nothing |
+| Missed, failed or killed run | The marts compare the fingerprints of their input files, so the next run or `dbt_build` catches up. There is no window to backfill |
+| Beside other writers | Never: it takes the one slot of the `lakehouse_gold` pool. A long daily refresh delays it, and the events queued meanwhile make one follow-up run |
+| What a run leaves behind | One scratch folder under `/opt/odp/work`. Only the `prune_work` task of `transform_lakehouse` deletes old ones ([retention](#work-directory-retention-p3-10)), so with that DAG paused they add up, about 24 a day |
+
+Measured by `scripts/odp_205_hourly_check.sh` on 2026-12-25 and 26 (live producer, scale 0.1):
+
+| Measure | Result |
+| --- | --- |
+| Event to mart | The newest event waited under 3 minutes, and an event that just missed a run about 60 minutes, over one full hourly cycle. A long daily refresh adds to it |
+| Time of one refresh | 9 s for the task, 18 s for the first one after the stack started |
+| Disk per run, both marts | About 70 kB with two hours of data in the day: 17 kB of data and the rest Iceberg metadata |
+| Disk per day, both marts | 2 to 4 MB in the first days (estimate): 24 runs, each writing the changed days, usually today and yesterday, and the table metadata. The metadata lists every earlier snapshot, so the daily growth itself increases until snapshots expire ([ODP-60](https://github.com/FilipeOliveira94/open-data-platform/issues/60)): from the growth between the runs, roughly 10 MB a day after a week and 40 MB after a month (extrapolated, not measured) |
+| Scratch per run | 10 MB, so about 240 MB a day and 1.7 GB over the 7 days that `prune_work` keeps (estimate) |
+
+A kill in Trino can land just after the MERGE commits, and the query still reads as failed. The commit is one Iceberg snapshot, so the mart holds the old day or the new one, never a mix. In the check, the next run left both marts right in both cases.
+
+Run it:
+
+1. Build Gold once with an ops drop landed (`transform_lakehouse` or `make live-gold`).
+2. Start the stream with `make telemetry-bronze-up`.
+3. Unpause the three DAGs, all created paused:
+
+```bash
+for dag in telemetry_bronze_hourly telemetry_silver_hourly watershed_gold_hourly; do
+  docker compose --profile orchestration exec -T airflow-scheduler airflow dags unpause "$dag"
+done
+```
+
+When it does not refresh:
+
+| What you see | Do |
+| --- | --- |
+| No run | `telemetry_silver_hourly` emits its Asset only after its checks pass. Look at that DAG first, then at the stream (`make telemetry-bronze ARGS=status`) |
+| Skipped, `check not passed for …` | Fix the failed Bronze or Silver check. It runs again with the next `transform_lakehouse` ([quality gate](#quality-gate-p3-16)) |
+| Skipped, `a telemetry Silver run has not passed its checks` | `make telemetry-silver ARGS=check`, or `ARGS=run` after a killed run. The next Asset event starts the refresh |
+| Skipped, `the first Gold build has not created the marts yet` | Run `transform_lakehouse` with an ops drop landed |
+| Failed | The marts keep the last commit that worked. Read the dbt error in the task log; two retries, then the next event |
+
+To refresh now, trigger it: `airflow dags trigger watershed_gold_hourly`. To stop only this refresh, pause it; `dbt_build` still builds both marts with each ops drop.
 
 ## Execution metadata (P3-08)
 

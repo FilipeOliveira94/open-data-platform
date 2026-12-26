@@ -41,6 +41,7 @@ EXPECTED_DAGS = {
     "ingest_bioguardia_finance",
     "telemetry_bronze_hourly",
     "telemetry_silver_hourly",
+    "watershed_gold_hourly",
 }
 BIOGUARDIA_DAGS = {"ingest_bioguardia_ops", "ingest_bioguardia_finance"}
 
@@ -53,6 +54,7 @@ POOLED_TASKS = {
     ("transform_lakehouse", "dbt_build"),
     ("reconcile_gold", "dbt_reconcile"),
     ("telemetry_silver_hourly", "telemetry_silver"),
+    ("watershed_gold_hourly", "gold_watershed"),
 }
 
 MEDALLION_BUILD = "open_data_platform.lakehouse.medallion_build"
@@ -218,7 +220,7 @@ def test_reconcile_gold_is_weekly_and_separate(dagbag) -> None:
 def test_medallion_build_steps_exist(dagbag) -> None:
     from open_data_platform.lakehouse.medallion_build import STEPS
 
-    for dag_id in ("transform_lakehouse", "reconcile_gold"):
+    for dag_id in ("transform_lakehouse", "reconcile_gold", "watershed_gold_hourly"):
         for task in dagbag.dags[dag_id].tasks:
             assert _vector(task)[2] in STEPS
 
@@ -615,15 +617,51 @@ def test_transform_is_scheduled_on_any_raw_asset(dagbag) -> None:
         f"odp-raw://{source}/" for source in emitted
     }
     # Only the transform consumes the raw Assets; telemetry Silver (ODP-99)
-    # consumes the telemetry Bronze Asset.
+    # consumes the telemetry Bronze Asset, and the watershed refresh (ODP-205)
+    # the telemetry Silver one.
     consumers = {
         dag_id
         for dag_id, other in dagbag.dags.items()
         if type(other.timetable).__name__ == "AssetTriggeredTimetable"
     }
-    assert consumers == {"transform_lakehouse", "telemetry_silver_hourly"}
+    assert consumers == {
+        "transform_lakehouse",
+        "telemetry_silver_hourly",
+        "watershed_gold_hourly",
+    }
     telemetry = dagbag.dags["telemetry_silver_hourly"].timetable.asset_condition
     assert not any(asset.uri.startswith("odp-raw://") for asset in telemetry.objects)
+
+
+def test_watershed_refresh_follows_the_checked_telemetry_silver(dagbag) -> None:
+    """ODP-205: one task, on the Asset only the Silver checks emit."""
+    dag = dagbag.dags["watershed_gold_hourly"]
+    assert dag.timetable.asset_condition.uri == "odp-silver://bioguardia_telemetry/"
+    # Every event queued behind an active run makes one follow-up run.
+    assert dag.timetable.batch_asset_events is True
+    assert dag.max_active_runs == 1
+    assert dag.catchup is False
+    assert dag.task_ids == ["gold_watershed"]
+    task = dag.get_task("gold_watershed")
+    assert _vector(task) == [
+        "-m",
+        MEDALLION_BUILD,
+        "gold-watershed",
+        *RUN_LABEL,
+        "--skip-exit-code",
+        "99",
+    ]
+    assert task.op_kwargs == {"skip_exit_code": 99}
+    # No Asset: a consumer would read it as a whole Gold build.
+    assert not task.outlets
+    emitters = {
+        (dag_id, other.task_id)
+        for dag_id, source in dagbag.dags.items()
+        for other in source.tasks
+        for outlet in other.outlets
+        if outlet.uri == "odp-silver://bioguardia_telemetry/"
+    }
+    assert emitters == {("telemetry_silver_hourly", "telemetry_silver_checks")}
 
 
 def test_no_dag_triggers_another_dag_directly(dagbag) -> None:
