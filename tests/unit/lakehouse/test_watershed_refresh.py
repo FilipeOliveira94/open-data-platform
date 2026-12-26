@@ -34,13 +34,20 @@ OPS_DATASET = ("bioguardia_ops", "device_daily_counters")
 
 
 class _Dbt:
-    def __init__(self, status: int = 0) -> None:
+    def __init__(self, status: int = 0, results: dict | None = None) -> None:
         self.status = status
+        self.results = results
         self.calls: list[list[str]] = []
 
     def __call__(self, command, env) -> int:
         del env
         self.calls.append(list(command))
+        if self.results is not None:
+            target = Path(command[command.index("--target-path") + 1])
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "run_results.json").write_text(
+                json.dumps(self.results), encoding="utf-8"
+            )
         return self.status
 
 
@@ -216,29 +223,22 @@ def test_a_failed_dbt_build_fails_it(tmp_path: Path) -> None:
 def test_each_mart_is_recorded_in_the_run_log(tmp_path: Path, status: int) -> None:
     """dbt writes its results on a failure too, and the run log keeps them."""
     outcomes = ["success", "error" if status else "success"]
-    target = tmp_path / "dbt-target"
-    target.mkdir()
-    (target / "run_results.json").write_text(
-        json.dumps(
+    results = {
+        "results": [
             {
-                "results": [
-                    {
-                        "unique_id": f"model.odp.{mart}",
-                        "status": outcome,
-                        "relation_name": f'"iceberg"."bioguardia_watershed"."{mart}"',
-                    }
-                    for mart, outcome in zip(MARTS, outcomes, strict=True)
-                ]
+                "unique_id": f"model.odp.{mart}",
+                "status": outcome,
+                "relation_name": f'"iceberg"."bioguardia_watershed"."{mart}"',
             }
-        ),
-        encoding="utf-8",
-    )
+            for mart, outcome in zip(MARTS, outcomes, strict=True)
+        ]
+    }
     log = _RunLog()
     if status:
         with pytest.raises(MedallionBuildError, match="status 1"):
-            _refresh(_registry(), tmp_path, _Dbt(1), run_log=log)
+            _refresh(_registry(), tmp_path, _Dbt(1, results), run_log=log)
     else:
-        assert _refresh(_registry(), tmp_path, _Dbt(), run_log=log)
+        assert _refresh(_registry(), tmp_path, _Dbt(0, results), run_log=log)
     assert log.datasets == [
         (tmp_path.name, MARTS[0], DATASET_RAN),
         (tmp_path.name, MARTS[1], DATASET_FAILED if status else DATASET_RAN),

@@ -61,6 +61,7 @@ from open_data_platform.lakehouse.write_mode import (
     require_mode,
 )
 from open_data_platform.object_storage import client_from_env, ensure_bucket
+from open_data_platform.step_failure import describe
 
 if TYPE_CHECKING:
     from botocore.client import BaseClient
@@ -992,7 +993,7 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     except KeyError as exc:
-        print(f"missing environment variable: {exc}", file=sys.stderr)
+        print(describe(exc, os.environ).message, file=sys.stderr)
         return 1
     return 0
 

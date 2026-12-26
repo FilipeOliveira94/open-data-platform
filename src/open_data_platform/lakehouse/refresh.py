@@ -66,6 +66,7 @@ from open_data_platform.lakehouse.run_log import (
 )
 from open_data_platform.lakehouse.spark_metrics import SparkMetrics, TableIO
 from open_data_platform.lakehouse.write_mode import WriteMode
+from open_data_platform.step_failure import StepError, working_on
 
 if TYPE_CHECKING:
     from botocore.client import BaseClient
@@ -86,7 +87,7 @@ COUNTS_FILE = "bronze-source-counts.tsv"
 SILVER_DATASETS_FILE = "silver-datasets.txt"
 
 
-class RefreshError(RuntimeError):
+class RefreshError(StepError):
     """A refresh step failed. The message names the step and dataset."""
 
 
@@ -115,10 +116,14 @@ def refresh_bronze(
     run_spark: SparkRunner,
     full_rebuild: bool = False,
     run_log: RunLog | None = None,
+    run_id: str = "",
     partition_columns: PartitionReader | None = None,
     table_shape: ShapeReader | None = None,
 ) -> BronzeRefresh:
     """Promote new raw objects, write the changed tables, and register them.
+
+    ``run_id`` is the unchanged Airflow run id for the ``run_log``;
+    ``run_label`` its safe spelling for paths and the registry (ODP-54).
 
     The registry write follows the Spark commit of each dataset. A Spark
     failure stops the step: earlier datasets stay registered, the failing
@@ -153,10 +158,11 @@ def refresh_bronze(
             spark_started = time.monotonic()
             if entry.script is not None:
                 try:
-                    if entry.mode is not WriteMode.FULL_OVERWRITE:
-                        _require_bronze_partition(entry, partition_columns)
-                    print(f"spark bronze: {entry.script}", flush=True)
-                    metrics = run_spark(sql_dir / entry.script) or SparkMetrics()
+                    with working_on(entry.source_id, entry.dataset):
+                        if entry.mode is not WriteMode.FULL_OVERWRITE:
+                            _require_bronze_partition(entry, partition_columns)
+                        print(f"spark bronze: {entry.script}", flush=True)
+                        metrics = run_spark(sql_dir / entry.script) or SparkMetrics()
                 except Exception as exc:
                     records.append(_record(entry, None, failed=True))
                     runs.append(
@@ -192,7 +198,7 @@ def refresh_bronze(
     finally:
         registry.record_refresh(run_label, records)
         if run_log is not None:
-            run_log.record_datasets(run_label, runs)
+            run_log.record_datasets(run_id or run_label, runs)
         _write_counts(work / COUNTS_FILE, table_rows)
     seconds = time.monotonic() - started
     for entry in promotion.datasets:
@@ -227,6 +233,7 @@ def refresh_silver(
     full_rebuild: bool = False,
     allow_volume_drop: frozenset[tuple[str, str]] = frozenset(),
     run_log: RunLog | None = None,
+    run_id: str = "",
 ) -> tuple[tuple[str, str], ...]:
     """Write the Silver tables pending for Silver. Return the datasets written.
 
@@ -285,7 +292,7 @@ def refresh_silver(
     )
     if held:
         msg = f"silver blocked: bronze check not passed for {', '.join(held)}"
-        raise RefreshError(msg)
+        raise RefreshError(msg, failure_type="blocked_by_check")
     sql_dir = work / "silver-sql"
     done: list[tuple[str, str]] = []
     writes: dict[tuple[str, str], SilverWrite] = {}
@@ -367,11 +374,12 @@ def refresh_silver(
         print(f"spark silver: {name}", flush=True)
         started = time.monotonic()
         try:
-            metrics = run_spark(sql_dir / name) or SparkMetrics()
+            with working_on(*identity):
+                metrics = run_spark(sql_dir / name) or SparkMetrics()
         except Exception as exc:
             if run_log is not None:
                 run_log.record_datasets(
-                    run_label,
+                    run_id or run_label,
                     [
                         _silver_run(
                             identity,
@@ -393,7 +401,7 @@ def refresh_silver(
         )
         if run_log is not None:
             run_log.record_datasets(
-                run_label,
+                run_id or run_label,
                 [
                     _silver_run(
                         identity, metrics, time.monotonic() - started, write.mode
@@ -476,7 +484,7 @@ def require_gold_inputs_checked(registry: PromotionRegistry) -> None:
     held = open_checks_summary(registry)
     if held:
         msg = f"gold blocked: check not passed for {', '.join(held)}"
-        raise RefreshError(msg)
+        raise RefreshError(msg, failure_type="blocked_by_check")
 
 
 def complete_gold(

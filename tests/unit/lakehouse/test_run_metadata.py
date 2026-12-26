@@ -22,7 +22,7 @@ from open_data_platform.lakehouse.medallion_build import (
     SparkScriptError,
 )
 from open_data_platform.lakehouse.promotion_registry import InMemoryPromotionRegistry
-from open_data_platform.lakehouse.run_log import InMemoryRunLog, one_line
+from open_data_platform.lakehouse.run_log import InMemoryRunLog
 from open_data_platform.lakehouse.spark_metrics import (
     MetricsCapture,
     SparkMetrics,
@@ -346,15 +346,9 @@ def test_run_step_records_ran_skipped_and_failed(tmp_path: Path) -> None:
     ]
     failed = log.steps[1]
     assert failed.run_label == "run-1"
-    assert failed.error_type == "MedallionBuildError"
+    assert failed.error_type == "dbt_error"
     assert failed.error_message == "dbt-parse exited with status 2"
     assert all(step.seconds >= 0 for step in log.steps)
-
-
-def test_one_line_drops_multi_line_messages() -> None:
-    assert one_line("bronze: failed") == "bronze: failed"
-    assert one_line("line\nwith a value") is None
-    assert len(one_line("x" * 900) or "") == 500
 
 
 def test_dbt_run_results_become_gold_dataset_runs(tmp_path: Path) -> None:

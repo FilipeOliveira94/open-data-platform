@@ -23,6 +23,9 @@ The process runs in the ``odp-runtime`` image (Airflow, Spark, and dbt in one
 image). Credentials come from the container environment. They are never
 command arguments. Output names steps, files, and counts. It does not print
 record values.
+
+A failed step ends with one line, ``event=step_failed …`` (ODP-54,
+``docs/architecture/failure-log.md``), also when it is stopped by SIGTERM.
 """
 
 from __future__ import annotations
@@ -32,17 +35,35 @@ import functools
 import json
 import os
 import re
-import subprocess
+import signal
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from open_data_platform import trino_auth
+from open_data_platform.lakehouse.child_failure import (
+    TRINO_TIMEOUTS,
+    TRINO_TYPES,
+    DbtRun,
+    run_process,
+    silence_children,
+    spark_cause,
+)
+from open_data_platform.step_failure import (
+    Failure,
+    StepError,
+    current_dataset,
+    describe,
+    frames,
+    working_on,
+)
 
 if TYPE_CHECKING:
     from open_data_platform.contracts.model import DataContract
@@ -93,8 +114,23 @@ STEPS = (
     "storage",
 )
 
+# ``layer`` of the failure line; a step of no single layer has none.
+STEP_LAYERS = {
+    "bronze": "bronze",
+    "bronze-checks": "bronze",
+    "silver": "silver",
+    "silver-checks": "silver",
+    "silver-scd2": "silver",
+    "stage-quarantine": "gold",
+    "dbt-parse": "gold",
+    "dbt-build": "gold",
+    "dbt-reconcile": "gold",
+    "dbt-unit": "gold",
+    "gold-watershed": "gold",
+}
 
-class MedallionBuildError(RuntimeError):
+
+class MedallionBuildError(StepError):
     """A step failed. The message names the step, not record values."""
 
 
@@ -111,11 +147,6 @@ def parse_dataset_names(values: Sequence[str]) -> frozenset[tuple[str, str]]:
             raise MedallionBuildError(msg)
         names.add((source, dataset))
     return frozenset(names)
-
-
-def run_process(command: Sequence[str], env: Mapping[str, str]) -> int:
-    """Run ``command`` without a shell and return the exit status."""
-    return subprocess.run(list(command), env=dict(env), check=False).returncode
 
 
 def run_dir(work_root: str | Path, run_label: str) -> Path:
@@ -187,15 +218,17 @@ def run_spark_scripts(
         )
         if status != 0:
             msg = f"spark {script} failed for {path.name} with status {status}"
-            raise MedallionBuildError(msg)
+            kind, detail = spark_cause(status)
+            raise MedallionBuildError(msg, failure_type=kind, failure_detail=detail)
     return len(files)
 
 
 class SparkScriptError(MedallionBuildError):
     """A Spark script exited non-zero. ``metrics`` is what it measured."""
 
-    def __init__(self, message: str, metrics: SparkMetrics) -> None:
-        super().__init__(message)
+    def __init__(self, message: str, metrics: SparkMetrics, status: int = 1) -> None:
+        kind, detail = spark_cause(status)
+        super().__init__(message, failure_type=kind, failure_detail=detail)
         self.metrics = metrics
 
 
@@ -233,22 +266,31 @@ def spark_runner(
             metrics = SparkMetrics()
         if status != 0:
             msg = f"spark {script} failed for {path.name} with status {status}"
-            raise SparkScriptError(msg, metrics)
+            raise SparkScriptError(msg, metrics, status)
         return metrics
 
     return run
 
 
 TRINO_TIMEOUT_SECONDS = 600.0
+_TRINO_STATUS = {
+    401: "trino_login",
+    403: "trino_login",
+    502: "trino_unavailable",
+    503: "trino_unavailable",
+    504: "trino_unavailable",
+}
 
 
 class TrinoQueryError(MedallionBuildError):
     """Trino rejected a query. Carries the error name, type, and code only."""
 
     def __init__(self, name: str, error_type: str, code: object) -> None:
+        kind = TRINO_TYPES.get(error_type, "trino_internal")
         super().__init__(
             f"trino query failed: errorName={name} errorType={error_type} "
-            f"errorCode={code}"
+            f"errorCode={code}",
+            failure_type="trino_timeout" if name in TRINO_TIMEOUTS else kind,
         )
         self.error_name = name
         self.error_type = error_type
@@ -285,10 +327,10 @@ def trino_scalar(
         budget = float(env.get("ODP_TRINO_QUERY_TIMEOUT", TRINO_TIMEOUT_SECONDS))
     except ValueError as exc:
         msg = "ODP_TRINO_QUERY_TIMEOUT must be a number of seconds"
-        raise MedallionBuildError(msg) from exc
+        raise MedallionBuildError(msg, failure_type="configuration") from exc
     if budget <= 0:
         msg = "ODP_TRINO_QUERY_TIMEOUT must be positive"
-        raise MedallionBuildError(msg)
+        raise MedallionBuildError(msg, failure_type="configuration")
     try:
         password = trino_auth.read_password(env)
         if opener is None:
@@ -315,20 +357,21 @@ def trino_scalar(
         if remaining <= 0:
             _cancel_trino(request, headers, opener)
             msg = f"trino query exceeded ODP_TRINO_QUERY_TIMEOUT={budget:g}s"
-            raise MedallionBuildError(msg)
+            raise MedallionBuildError(msg, failure_type="trino_timeout")
         try:
             with opener(request, timeout=min(remaining, 300.0)) as response:  # type: ignore[attr-defined]
                 payload = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             msg = f"trino request failed: HTTPError status={exc.code}"
-            raise MedallionBuildError(msg) from exc
+            kind = _TRINO_STATUS.get(exc.code, "trino_internal")
+            raise MedallionBuildError(msg, failure_type=kind) from exc
         except OSError as exc:
             if clock() >= deadline:
                 _cancel_trino(request, headers, opener)
                 msg = f"trino query exceeded ODP_TRINO_QUERY_TIMEOUT={budget:g}s"
-                raise MedallionBuildError(msg) from exc
+                raise MedallionBuildError(msg, failure_type="trino_timeout") from exc
             msg = f"trino request failed: {type(exc).__name__}"
-            raise MedallionBuildError(msg) from exc
+            raise MedallionBuildError(msg, failure_type="trino_unavailable") from exc
         error = payload.get("error")
         if error:
             raise TrinoQueryError(
@@ -382,7 +425,7 @@ def run_checks(
             print(f"expected {expected}", file=sys.stderr)
             print(f"got {got}", file=sys.stderr)
             msg = "live check failed"
-            raise MedallionBuildError(msg)
+            raise MedallionBuildError(msg, failure_type="check_failed")
         print(f"{statement} -> {got}", flush=True)
     return len(checks)
 
@@ -425,6 +468,9 @@ def dbt_command(
         str(work / "dbt-target"),
         "--log-path",
         str(work / "dbt-logs"),
+        # child_failure.DbtRun reads why dbt stopped from the log file.
+        "--log-format-file",
+        "json",
     ]
     if action == "parse":
         return [*base, "parse", *tail]
@@ -450,13 +496,6 @@ def dbt_command(
     raise MedallionBuildError(msg)
 
 
-def _call(main: Callable[[list[str]], int], argv: list[str], step: str) -> None:
-    status = main(argv)
-    if status != 0:
-        msg = f"{step} exited with status {status}"
-        raise MedallionBuildError(msg)
-
-
 def _registry(env: Mapping[str, str]) -> PromotionRegistry:
     from open_data_platform.lakehouse.promotion_registry import (
         PostgresPromotionRegistry,
@@ -477,8 +516,12 @@ def run_step(
     run_log: RunLog | None = None,
     artifact_client: object | None = None,
     quarantine_io: StageIO | None = None,
+    run_id: str | None = None,
 ) -> bool:
     """Run one named step with ``work`` as the scratch directory.
+
+    ``run_id`` is the Airflow run id unchanged; ``work.name`` is its safe
+    spelling for paths, registry tables and the Iceberg audit tables.
 
     Return ``False`` when the step had nothing to do and wrote nothing.
     ``allow_volume_drop`` applies to the ``silver`` and ``silver-scd2`` steps
@@ -489,8 +532,8 @@ def run_step(
     (default: built from ``env``).
 
     With a ``run_log``, the step records one ``step_runs`` row for this
-    attempt (ran, skipped, or failed with the exception type and a one-line
-    message), and the write steps record their datasets (P3-08).
+    attempt (ran, skipped, or failed with the ``error_type`` and ``message``
+    of the failure line), and the write steps record their datasets (P3-08).
     """
     from open_data_platform.lakehouse.promotion_registry import RegistryError
     from open_data_platform.lakehouse.refresh import RefreshError
@@ -499,29 +542,30 @@ def run_step(
         STEP_RAN,
         STEP_SKIPPED,
         StepRun,
-        one_line,
     )
 
-    work.mkdir(parents=True, exist_ok=True)
+    run_id = run_id or work.name
     started = datetime.now(UTC)
 
     def record(status: str, exc: BaseException | None = None) -> None:
         if run_log is None:
             return
+        failure = None if exc is None else describe(exc, env)
         run_log.record_step(
             StepRun(
-                run_label=work.name,
+                run_label=run_id,
                 step=step,
                 started_at=started,
                 finished_at=datetime.now(UTC),
                 status=status,
                 full_rebuild=full_rebuild,
-                error_type=None if exc is None else type(exc).__name__,
-                error_message=None if exc is None else one_line(str(exc)),
+                error_type=None if failure is None else failure.error_type,
+                error_message=None if failure is None else failure.message,
             )
         )
 
     try:
+        work.mkdir(parents=True, exist_ok=True)
         wrote = _run_step(
             step,
             work,
@@ -533,10 +577,12 @@ def run_step(
             run_log,
             artifact_client,
             quarantine_io,
+            run_id,
         )
     except (RefreshError, RegistryError) as exc:
         error = MedallionBuildError(f"{step}: {exc}")
-        record(STEP_FAILED, exc)
+        error.__cause__ = exc
+        record(STEP_FAILED, error)
         raise error from exc
     except BaseException as exc:
         record(STEP_FAILED, exc)
@@ -674,7 +720,8 @@ def _scd2_checks(
     except ValueError as exc:  # Scd2Error is a ValueError
         # The check fails and stays open; the other open checks still run.
         raise MedallionBuildError(
-            f"{entity} SCD2 state unreadable: {type(exc).__name__}"
+            f"{entity} SCD2 state unreadable: {type(exc).__name__}",
+            failure_type="check_failed",
         ) from exc
     print(
         f"silver check {entity} SCD2: watermark "
@@ -687,7 +734,7 @@ def _scd2_checks(
             f"not applied, first {plan.steps[0].execution.id}"
         )
         print(msg, file=sys.stderr, flush=True)
-        raise MedallionBuildError(msg)
+        raise MedallionBuildError(msg, failure_type="check_failed")
     return table_checks(SPECS[entity], plan.watermark)
 
 
@@ -756,14 +803,17 @@ def _record_checks(
 ) -> bool:
     """Run and record each open check. ``snapshots``: Silver snapshots read."""
     failed: list[str] = []
+    first: MedallionBuildError | None = None
     passed = 0
     for dataset in sorted(open_checks):
         name = f"{dataset[0]}.{dataset[1]}"
         try:
-            count = run_checks(
-                checks_for(dataset), lambda statement: trino_scalar(statement, env)
-            )
-        except MedallionBuildError:
+            with working_on(*dataset):
+                count = run_checks(
+                    checks_for(dataset), lambda statement: trino_scalar(statement, env)
+                )
+        except MedallionBuildError as exc:
+            first = first or exc
             registry.record_check(
                 layer,
                 dataset,
@@ -786,7 +836,7 @@ def _record_checks(
         print(f"{layer} check passed: {name} ({count} checks)", flush=True)
     if failed:
         msg = f"{layer} checks failed for {', '.join(failed)}"
-        raise MedallionBuildError(msg)
+        raise MedallionBuildError(msg) from first
     print(f"{layer} checks passed: {passed}")
     return True
 
@@ -831,7 +881,7 @@ def _silver_scd2(
     )
     if held:
         msg = f"silver-scd2 blocked: bronze check not passed for {', '.join(held)}"
-        raise RefreshError(msg)
+        raise RefreshError(msg, failure_type="blocked_by_check")
     ensure_catalog_database(env)
     try:
         plan = build_plan(
@@ -875,7 +925,10 @@ def _silver_scd2(
     )
     if status != 0:
         msg = f"silver-scd2 exited with status {status}"
-        raise MedallionBuildError(msg)
+        kind, detail = spark_cause(status)
+        # One job writes the five tables, so the line names the source only.
+        with working_on(SOURCE_ID):
+            raise MedallionBuildError(msg, failure_type=kind, failure_detail=detail)
     return True
 
 
@@ -934,6 +987,7 @@ def _run_step(
     run_log: RunLog | None = None,
     artifact_client: object | None = None,
     quarantine_io: StageIO | None = None,
+    run_id: str = "",
 ) -> bool:
     from open_data_platform.lakehouse import refresh
 
@@ -958,6 +1012,7 @@ def _run_step(
             run_spark=spark_runner("run_bronze.sh", env, run_command),
             full_rebuild=full_rebuild,
             run_log=run_log,
+            run_id=run_id,
             partition_columns=_bronze_partition_reader(client, env),
             table_shape=_bronze_shape_reader(client, env),
         )
@@ -990,6 +1045,7 @@ def _run_step(
             full_rebuild=full_rebuild,
             allow_volume_drop=allow_volume_drop,
             run_log=run_log,
+            run_id=run_id,
         )
         if done:
             return True
@@ -1061,12 +1117,12 @@ def _run_step(
         finally:
             if run_log is not None:
                 run_log.record_datasets(
-                    work.name,
+                    run_id,
                     refresh.read_dbt_runs(work / "dbt-target" / "run_results.json"),
                 )
         # Only a build that exited 0 reaches here. A publish error fails the
         # step before Gold completes, so the retry builds and publishes again.
-        client = _publish_dbt_artifacts(work, env, artifact_client)
+        client = _publish_dbt_artifacts(work, env, artifact_client, run_id)
         refresh.complete_gold(registry, work.name, marks)
         _prune_dbt_artifacts(client, env)
         return True
@@ -1078,7 +1134,7 @@ def _run_step(
             msg = "gold-watershed takes no --full-rebuild; use dbt-build"
             raise MedallionBuildError(msg)
         return _gold_watershed(
-            work, env, run_command, registry or _registry(env), run_log
+            work, env, run_command, registry or _registry(env), run_log, run_id
         )
     if step == "prune-work":
         return _prune_work(work, env)
@@ -1105,7 +1161,7 @@ def _prune_work(work: Path, env: Mapping[str, str]) -> bool:
         days = int(raw)
     else:
         msg = "ODP_WORK_RETENTION_DAYS must be a positive integer"
-        raise MedallionBuildError(msg)
+        raise MedallionBuildError(msg, failure_type="configuration")
     result = prune_work(work.parent, work.name, days)
     print(
         f"prune-work: removed {result.removed} run folders older than {days} days "
@@ -1231,7 +1287,7 @@ def _bronze_shape_reader(client: object, env: Mapping[str, str]) -> Callable:
 
 
 def _publish_dbt_artifacts(
-    work: Path, env: Mapping[str, str], client: object | None
+    work: Path, env: Mapping[str, str], client: object | None, run_id: str
 ) -> object:
     """Publish the build's dbt artifacts (ODP-139); return the S3 client used."""
     from open_data_platform.lakehouse import dbt_artifacts
@@ -1240,7 +1296,7 @@ def _publish_dbt_artifacts(
     bucket = env.get("ODP_DBT_ARTIFACTS_BUCKET", "").strip()
     if not bucket:
         msg = "ODP_DBT_ARTIFACTS_BUCKET is not set; dbt artifacts not published"
-        raise MedallionBuildError(msg)
+        raise MedallionBuildError(msg, failure_type="configuration")
     dbt_artifacts.keep_runs(env)  # refuse a bad setting before writing
     client = client or client_from_env(env)
     try:
@@ -1251,6 +1307,7 @@ def _publish_dbt_artifacts(
             work.name,
             # The secret scan also covers the Trino password dbt was given.
             dbt_env(env, required=False),
+            run_id=run_id,
         )
     except dbt_artifacts.ArtifactPublishError as exc:
         raise MedallionBuildError(f"dbt-build: {exc}") from exc
@@ -1410,6 +1467,7 @@ def _gold_watershed(
     run_command: ProcessRunner,
     registry: PromotionRegistry,
     run_log: RunLog | None,
+    run_id: str,
 ) -> bool:
     """Build the two watershed marts between ops drops (ODP-205).
 
@@ -1431,15 +1489,14 @@ def _gold_watershed(
         print(f"gold-watershed: {held}; no model built", flush=True)
         return False
     command = dbt_command("build", work, env, WATERSHED_MARTS)
-    status = run_command(command, dbt_env(env))
-    if run_log is not None:
-        run_log.record_datasets(
-            work.name,
-            refresh.read_dbt_runs(work / "dbt-target" / "run_results.json"),
-        )
-    if status != 0:
-        msg = f"gold-watershed: dbt build exited with status {status}"
-        raise MedallionBuildError(msg)
+    try:
+        _call_dbt("gold-watershed: dbt build", command, work, env, run_command)
+    finally:
+        if run_log is not None:
+            run_log.record_datasets(
+                run_id,
+                refresh.read_dbt_runs(work / "dbt-target" / "run_results.json"),
+            )
     return True
 
 
@@ -1520,10 +1577,107 @@ def _run_dbt(
         telemetry_checked=telemetry_checked,
         telemetry_tables=telemetry_tables,
     )
-    status = run_command(command, dbt_env(env))
-    if status != 0:
-        msg = f"{step} exited with status {status}"
-        raise MedallionBuildError(msg)
+    _call_dbt(step, command, work, env, run_command)
+
+
+def _call_dbt(
+    name: str,
+    command: Sequence[str],
+    work: Path,
+    env: Mapping[str, str],
+    run_command: ProcessRunner,
+) -> None:
+    """Run dbt; a failure names its first failed node and why (ODP-54)."""
+    child_env = dbt_env(env)
+    run = DbtRun(work, Path(env.get("ODP_REPO", DEFAULT_REPO)) / "dbt")
+    status = run_command(command, child_env)
+    if status == 0:
+        return
+    failure = run.failure(status)
+    error = MedallionBuildError(
+        f"{name} exited with status {status}",
+        failure_type=failure.error_type,
+        failure_detail=failure.detail,
+    )
+    if not failure.model:
+        raise error
+    with working_on(failure.schema, failure.model):
+        raise error
+
+
+# How long a stopped step may wait for PostgreSQL. Airflow sends SIGKILL 10
+# seconds after SIGTERM (airflow/dags/ingest_common.py).
+STOP_RECORD_SECONDS = 5.0
+
+
+@contextmanager
+def _line_on_sigterm(
+    step: str, run_id: str, started: datetime, full_rebuild: bool, run_log: RunLog
+) -> Iterator[None]:
+    """Write the failure line when SIGTERM stops the step, then die of it.
+
+    The handler raises nothing: an exception would run ``except`` and
+    ``finally`` blocks of a table write that SIGTERM never ran before. The
+    line comes first; the ``step_runs`` row waits for PostgreSQL in a thread
+    of its own, because the interrupted code may hold locks there.
+    """
+    from open_data_platform.lakehouse.run_log import STEP_FAILED, StepRun
+
+    def stop(_signum: int, _frame: object) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        now = datetime.now(UTC)
+        seconds = (now - started).total_seconds()
+        source_id, dataset = current_dataset()
+        failure = Failure(
+            error_type="terminated",
+            message=f"stopped by SIGTERM after {seconds:.0f} seconds",
+            run_id=run_id,
+            step=step,
+            layer=STEP_LAYERS.get(step, ""),
+            source_id=source_id,
+            dataset=dataset,
+        )
+        silence_children()
+        # Not ``print``: the signal may have interrupted a write to stderr.
+        os.write(2, f"{failure.line()}\n".encode())
+        # "run log: … not recorded" must not follow the line.
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+        row = StepRun(
+            run_label=run_id,
+            step=step,
+            started_at=started,
+            finished_at=now,
+            status=STEP_FAILED,
+            full_rebuild=full_rebuild,
+            error_type=failure.error_type,
+            error_message=failure.message,
+        )
+        record = threading.Thread(target=run_log.record_step, args=(row,), daemon=True)
+        record.start()
+        record.join(STOP_RECORD_SECONDS)
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGTERM)
+        os._exit(128 + signal.SIGTERM)  # PID 1 ignores a default SIGTERM
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _report(exc: BaseException, step: str, run_id: str) -> None:
+    """Say what failed; ``event=step_failed`` is the last line written."""
+    sys.stdout.flush()
+    if isinstance(exc, StepError):
+        print(str(exc), file=sys.stderr)
+    else:
+        print(frames(exc), file=sys.stderr)
+    failure = describe(
+        exc, os.environ, run_id=run_id, step=step, layer=STEP_LAYERS.get(step, "")
+    )
+    silence_children()
+    print(failure.line(), file=sys.stderr, flush=True)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1574,28 +1728,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     from open_data_platform.lakehouse.run_log import BestEffortRunLog
 
+    run_log = BestEffortRunLog(os.environ)
     try:
-        work = run_dir(args.work_root, args.run_label)
         started = time.monotonic()
-        wrote = run_step(
-            args.step,
-            work,
-            os.environ,
-            full_rebuild=args.full_rebuild,
-            allow_volume_drop=parse_dataset_names(args.allow_volume_drop),
-            run_log=BestEffortRunLog(os.environ),
-        )
+        with _line_on_sigterm(
+            args.step, args.run_label, datetime.now(UTC), args.full_rebuild, run_log
+        ):
+            wrote = run_step(
+                args.step,
+                run_dir(args.work_root, args.run_label),
+                os.environ,
+                full_rebuild=args.full_rebuild,
+                allow_volume_drop=parse_dataset_names(args.allow_volume_drop),
+                run_log=run_log,
+                run_id=args.run_label,
+            )
         print(
             f"step {args.step}: {'ran' if wrote else 'skipped'} "
             f"in {time.monotonic() - started:.1f}s",
             flush=True,
         )
-    except MedallionBuildError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-    except KeyError as exc:
-        print(f"missing environment variable: {exc}", file=sys.stderr)
-        return 1
+    except (Exception, KeyboardInterrupt, SystemExit) as exc:  # noqa: BLE001
+        _report(exc, args.step, args.run_label)
+        return 130 if isinstance(exc, KeyboardInterrupt) else 1
     return 0 if wrote else args.skip_exit_code
 
 

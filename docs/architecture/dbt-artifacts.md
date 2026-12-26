@@ -28,7 +28,7 @@ The run label is the Airflow `run_id` (or the Make `RUN_LABEL`) with unsafe path
 
 | Field | Meaning |
 | --- | --- |
-| `run_label` | The run label above |
+| `run_label` | The Airflow `run_id` unchanged, the same value as `run_id` in the [failure line](failure-log.md) and `run_label` in `lakehouse_state.step_runs` (ODP-54). Builds before ODP-54 hold the run label above |
 | `run_prefix` | `runs/<stamp>__<run label>/`, where the immutable copy of this build lives |
 | `published_at` | UTC publish time |
 | `dbt_version`, `invocation_id` | From the manifest's `metadata` |

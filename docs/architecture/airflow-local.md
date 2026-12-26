@@ -568,11 +568,13 @@ To refresh now, trigger it: `airflow dags trigger watershed_gold_hourly`. To sto
 
 ## Execution metadata (P3-08)
 
-Every `medallion_build` step, from Make or from `transform_lakehouse`, records its run in `lakehouse_state` in the catalog database ([ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md)). `run_label` is the Airflow run id, or `make-<UTC time>` for Make.
+Every `medallion_build` step, from Make or from `transform_lakehouse`, records its run in `lakehouse_state` in the catalog database ([ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md)). `run_label` is the Airflow run id unchanged, or `make-<UTC time>` for Make. Rows written before ODP-54 have `_` in place of `:` and `+`.
+
+A failed step also ends its log with one line, `event=step_failed …`, that holds the same run id, error type and message ([failure line](failure-log.md), ODP-54).
 
 | Table | Grain | Columns |
 | --- | --- | --- |
-| `step_runs` | One attempt of one step | `started_at`, `finished_at`, `seconds`, `status` (`ran`, `skipped`, `failed`), `full_rebuild`, `error_type`, `error_message` (one line, no values) |
+| `step_runs` | One attempt of one step | `started_at`, `finished_at`, `seconds`, `status` (`ran`, `skipped`, `failed`), `full_rebuild`, `error_type`, `error_message` (the failure line's type and message; one line, no values) |
 | `dataset_runs` | Run, layer (`bronze`, `silver`, `gold`), dataset | `status`, `mode`, `objects_read`, `rows_read`, `rows_written`, `table_rows`, `seconds`. Gold rows are dbt models: `source_id` is the model schema |
 | `table_io` | Run, layer, dataset, Iceberg table | `scanned_files`, `skipped_files`, `scanned_bytes`, `rows_scanned`; `added_files`, `removed_files`, `added_rows`, `removed_rows`, `total_rows` |
 

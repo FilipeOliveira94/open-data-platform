@@ -5,8 +5,9 @@ across runs so growth over time can be queried (Phase 5 charts them):
 
 - ``step_runs``: one row per attempt of a ``medallion_build`` step, with its
   start, end, duration, status (``ran``, ``skipped``, ``failed``), and on
-  failure the exception type and a one-line message. A retry of the same
-  Airflow run adds a row; ``run_label`` is the Airflow run id.
+  failure the ``error_type`` and ``message`` of the failure line (ODP-54). A
+  retry of the same Airflow run adds a row. ``run_label`` in the three tables
+  is the Airflow run id unchanged; rows before ODP-54 hold its safe spelling.
 - ``dataset_runs``: one row per run, layer, and dataset: raw objects read,
   rows read and written, the table total, and the duration of its write.
   Gold rows are dbt models (``source_id`` is the model schema).
@@ -17,8 +18,8 @@ across runs so growth over time can be queried (Phase 5 charts them):
 A retry of the same run replaces its ``dataset_runs`` and ``table_io`` rows.
 ``bronze_refreshes`` (ADR-0024) stays the record of the promotion decision.
 
-No row value is stored: names, counts, durations, and a message that the
-caller already limits to one line without values.
+No row value is stored: names, counts, durations, and a message built by
+``step_failure.describe``.
 """
 
 from __future__ import annotations
@@ -42,7 +43,6 @@ STEP_SKIPPED = "skipped"
 STEP_FAILED = "failed"
 DATASET_RAN = "ran"
 DATASET_FAILED = "failed"
-MESSAGE_LIMIT = 500
 
 DDL = (
     f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}",
@@ -137,17 +137,6 @@ class RunLog(Protocol):
     def record_step(self, run: StepRun) -> None: ...
 
     def record_datasets(self, run_label: str, runs: Sequence[DatasetRun]) -> None: ...
-
-
-def one_line(message: str) -> str | None:
-    """The message when it is one line, cut to ``MESSAGE_LIMIT``, else ``None``.
-
-    Callers pass exception messages that name a step, dataset, or count; a
-    multi-line message is dropped like ``pipeline_log.log_failure`` does.
-    """
-    if not message or "\n" in message or "\r" in message:
-        return None
-    return message[:MESSAGE_LIMIT]
 
 
 class PostgresRunLog:
