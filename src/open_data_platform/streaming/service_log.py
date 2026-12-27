@@ -486,11 +486,11 @@ def supervise(
         for thread in (*readers, uploader):
             thread.start()
         status = child.wait()
-        for reader in readers:
-            reader.join(PIPE_WAIT)
-        kill()  # what the service left behind
-        for reader in readers:
-            reader.join(PIPE_WAIT)
+        for _ in range(2):
+            until = time.monotonic() + PIPE_WAIT
+            for reader in readers:
+                reader.join(max(0.0, until - time.monotonic()))
+            kill()  # what the service left behind
         if any(reader.is_alive() for reader in readers):
             log.note("the output did not end with the service: its rest is not kept")
         if stopped.is_set():

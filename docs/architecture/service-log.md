@@ -24,7 +24,7 @@ telemetry-bronze/2026-12-27T12:00:00Z/2026-12-27T13Z.log
 
 **Objects.** While uploads work, an object is about a minute behind at most. It is replaced as a whole while its hour is open, so a reader never sees half of one, and it only grows. After a failed upload, an earlier hour can still appear or grow, at a later try or at the next start of the service.
 
-**Is the log of a start complete?** Yes when its last object ends with one of these lines. The hours of a start are uploaded in order, so nothing before that line is missing from the bucket.
+**Is the log of a start complete?** Yes when its last object ends with one of these lines. The hours of a start are uploaded in order, so nothing before that line is missing from the bucket. The exception is a start that waited about 30 days for its upload: its older hours can be deleted ("The 30 days" below), and only the log of the next start says so.
 
 | Last line | Meaning |
 | --- | --- |

@@ -364,8 +364,11 @@ def test_a_start_that_cannot_be_uploaded_holds_back_no_other(root, bucket) -> No
 
 
 def test_an_output_that_stays_open_is_said(root, bucket, monkeypatch) -> None:
-    monkeypatch.setattr(sl, "PIPE_WAIT", 0.2)
-    status, _ = run("setsid sleep 3 & echo x", root, bucket)
+    monkeypatch.setattr(sl, "PIPE_WAIT", 1.0)
+    began = time.monotonic()
+    status, _ = run("setsid sleep 8 & echo x", root, bucket)
+    # Both streams share one wait: `docker stop` leaves 10 seconds in all.
+    assert time.monotonic() - began < 3.5
     assert status == 0 and "its rest is not kept" in bucket.text()
 
 
