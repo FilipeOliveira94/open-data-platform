@@ -21,6 +21,7 @@ import threading
 import time
 import traceback
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
@@ -278,8 +279,9 @@ def leave_cause(path: Path, exc: BaseException) -> None:
             error_type, message = found, f"{message}: {detail}"
     cause = {"error_type": error_type, "message": message, "dataset": failure.dataset}
     part = path.with_suffix(".part")
-    part.write_text(json.dumps(cause), encoding="utf-8")
-    part.replace(path)
+    with suppress(OSError):  # a full disk must not hide the job's own error
+        part.write_text(json.dumps(cause), encoding="utf-8")
+        part.replace(path)
 
 
 def left_cause(path: Path) -> dict[str, str]:

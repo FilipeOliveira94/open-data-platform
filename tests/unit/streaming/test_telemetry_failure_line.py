@@ -253,6 +253,19 @@ def test_an_unknown_error_of_the_job_leaves_no_text(
     assert not any(value in cause["message"] for value in (CPF, EMAIL, PASSWORD))
 
 
+def test_a_cause_that_cannot_be_written_does_not_hide_the_error(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv(tb.CAUSE_FILE, str(tmp_path / "no such folder" / "cause"))
+
+    def stream(_args: object) -> int:
+        raise ValueError("the job's own error")
+
+    monkeypatch.setattr(job, "_stream", stream)
+    with pytest.raises(ValueError, match="own error"):
+        job.main(["run"])
+
+
 # -- the hourly steps --------------------------------------------------------
 
 STEPS = [
