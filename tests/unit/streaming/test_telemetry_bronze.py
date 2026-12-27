@@ -354,8 +354,9 @@ def test_compose_service_runs_outside_airflow_and_restarts() -> None:
     assert service["restart"] == "unless-stopped"
     assert service["init"] is True
     assert service["entrypoint"] == [
-        "/opt/odp/spark/run_spark_kafka.sh",
-        "telemetry_bronze.py",
+        "python",
+        "-m",
+        "open_data_platform.streaming.telemetry_bronze_service",
     ]
     assert service["command"] == ["run"]
     assert not any(name.startswith("airflow") for name in service["depends_on"])

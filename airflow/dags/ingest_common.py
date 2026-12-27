@@ -15,7 +15,7 @@ import signal
 import subprocess
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from pathlib import Path
@@ -25,6 +25,7 @@ from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import Asset, Param
 from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 from step_guard import stop_group
+from step_line import step_line
 
 REPO = "/opt/odp/repo"
 
@@ -185,12 +186,14 @@ def run_python_args(
     so Spark, Java, and dbt descendants do not outlive the task.
     What a pooled step that did not end well still runs in Trino is cancelled
     (ODP-223).
+    A step that ends without its failure line gets one here (``step_line``).
     ``skip_exit_code`` turns that status into a skipped task;
     ``fail_exit_code`` into a failure without retries (a deterministic
     rejection). ``lakehouse`` is for the tasks of ``LAKEHOUSE_GOLD_POOL``: one
     such step at a time, also while a stopped one is ending.
     """
-    returncode = _run_python(args, lakehouse=lakehouse)
+    with step_line(args, {0, skip_exit_code}, lambda: _stop_requested) as line:
+        line.status = returncode = _run_python(args, line.env, lakehouse=lakehouse)
     if skip_exit_code is not None and returncode == skip_exit_code:
         msg = "entrypoint had nothing to do"
         raise AirflowSkipException(msg)
@@ -213,7 +216,8 @@ def poke_python_args(
     ``fail_exit_codes`` fails the sensor without retries; any other non-zero
     status fails the try, and the task's retries apply.
     """
-    returncode = _run_python(args)
+    with step_line(args, {0, wait_exit_code}, lambda: _stop_requested) as line:
+        line.status = returncode = _run_python(args, line.env)
     if returncode == 0:
         return True
     if returncode == wait_exit_code:
@@ -225,15 +229,17 @@ def poke_python_args(
     raise RuntimeError(msg)
 
 
-def _run_python(args: tuple[object, ...], *, lakehouse: bool = False) -> int:
+def _run_python(
+    args: tuple[object, ...], env: Mapping[str, str], *, lakehouse: bool = False
+) -> int:
     command = ["python", *(str(arg) for arg in args)]
     with _lakehouse_lock() if lakehouse else nullcontext() as lock:
         _raise_if_stopped()
-        env, token = dict(os.environ), uuid.uuid4().hex
+        token = uuid.uuid4().hex
         if lock is not None:
             _cancel_trino_statements(lock)
             _raise_if_stopped()
-            env[STEP_TOKEN_ENV] = token
+            env = {**env, STEP_TOKEN_ENV: token}
             _write_tokens(lock, [*_read_tokens(lock), token])
         process = subprocess.Popen(
             command,

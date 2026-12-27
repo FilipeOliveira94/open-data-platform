@@ -140,7 +140,7 @@ def _report(tmp_path: Path, monkeypatch, metadata: dict, progress: dict, now: da
     monkeypatch.setattr(tl, "state_transaction", transaction)
     for dataset, record in progress.items():
         tb.write_progress(tb.progress_path(tmp_path, "bronze", dataset), record)
-    code = tl.report(
+    tl.report(
         None,
         {},
         H,
@@ -148,7 +148,7 @@ def _report(tmp_path: Path, monkeypatch, metadata: dict, progress: dict, now: da
         now=lambda: now,
         metadata_of=lambda client, env, ns, table: metadata.get(table),
     )
-    return code, store
+    return store
 
 
 def test_report_stores_hours_and_offsets_and_flags_a_stale_stream(
@@ -163,8 +163,7 @@ def test_report_stores_hours_and_offsets_and_flags_a_stale_stream(
         tb.table_name("gateway"): {"snapshots": []},
     }
     progress = {d: _progress(H - timedelta(minutes=1)) for d in tb.TOPICS}
-    code, store = _report(tmp_path, monkeypatch, metadata, progress, H)
-    assert code == 0
+    store = _report(tmp_path, monkeypatch, metadata, progress, H)
     inserts = [p for s, p in store["sql"] if "telemetry_landing (hour_start" in s]
     assert sorted((p[1], p[3], p[4]) for p in inserts) == [
         ("alerts", 0, 0),
@@ -180,8 +179,8 @@ def test_report_stores_hours_and_offsets_and_flags_a_stale_stream(
     # The consumer stopped 20 minutes ago: the run fails, so no Asset.
     old = {d: _progress(H - timedelta(minutes=20)) for d in tb.TOPICS}
     later = H + timedelta(minutes=5)
-    code, _ = _report(tmp_path, monkeypatch, metadata, old, later)
-    assert code == tl.STALE_EXIT_CODE
+    with pytest.raises(tl.StreamStale, match=r"readings: last progress 25\.0 min ago"):
+        _report(tmp_path, monkeypatch, metadata, old, later)
     assert "STALE readings: last progress 25.0 min ago" in capsys.readouterr().out
 
 

@@ -1,7 +1,8 @@
 """Spark job of the BioGuardia telemetry stream to Bronze (ODP-98).
 
 ``docker/spark/telemetry_bronze.py`` runs :func:`main` through
-``run_spark_kafka.sh``. The Compose service ``telemetry-bronze`` runs mode
+``run_spark_kafka.sh``, started by :mod:`telemetry_bronze_service`, which
+writes the failure line (ODP-219). The Compose service ``telemetry-bronze`` runs mode
 ``run`` with ``restart: unless-stopped``; ``make telemetry-bronze ARGS=…``
 runs the other modes. One SparkSession holds one query per topic, each with
 its own checkpoint, appending through the Iceberg streaming sink: one Iceberg
@@ -41,10 +42,14 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from open_data_platform.lakehouse.child_failure import leave_cause
+from open_data_platform.step_failure import working_on
 from open_data_platform.streaming.telemetry_bronze import (
+    CAUSE_FILE,
     CHECKPOINT_ROOT,
     ID_FIELD,
     NAMESPACE,
+    SOURCE_ID,
     TOPICS,
     PartitionOffsets,
     TelemetryBronzeError,
@@ -267,11 +272,20 @@ def _raise_failure(query, dataset: str, topics: dict[str, str]) -> None:
     """A failed query as a named error; Spark's text is not printed."""
     text = str(query.exception())
     loss = data_loss_message(text, topics.values())
-    if loss is not None:
-        raise TelemetryBronzeError(loss)
-    raise TelemetryBronzeError(
-        f"query {dataset} stopped: {type(query.exception()).__name__}"
-    )
+    with working_on(SOURCE_ID, dataset):
+        if loss is not None:
+            raise TelemetryBronzeError(loss, failure_type="kafka_data_loss")
+        raise TelemetryBronzeError(
+            f"query {dataset} stopped: {type(query.exception()).__name__}",
+            failure_type="spark_error",
+        )
+
+
+def _leave_cause(exc: BaseException) -> None:
+    """For :mod:`telemetry_bronze_service`, which writes the line."""
+    path = os.environ.get(CAUSE_FILE)
+    if path:
+        leave_cause(Path(path), exc)
 
 
 def _status(args: argparse.Namespace) -> int:
@@ -372,7 +386,11 @@ def _check(args: argparse.Namespace) -> int:
                 _say(f"  FAIL {problem}")
                 problems += 1
     _say(f"check: {problems} problems")
-    return 1 if problems else 0
+    if problems:
+        raise TelemetryBronzeError(
+            f"{problems} problems in the landed offsets", failure_type="check_failed"
+        )
+    return 0
 
 
 def _print_gaps(table, window_cls, F) -> None:
@@ -430,5 +448,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _check(args)
         return _drop_scratch(args)
     except TelemetryBronzeError as exc:
+        _leave_cause(exc)
         _say(f"FAIL {exc}")
         return 1
+    except Exception as exc:
+        _leave_cause(exc)
+        raise

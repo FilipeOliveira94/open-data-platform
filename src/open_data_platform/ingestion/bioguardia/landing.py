@@ -74,6 +74,7 @@ from open_data_platform.ingestion.writer import (
     write_completion_marker,
     write_raw_object,
 )
+from open_data_platform.step_failure import report
 
 if TYPE_CHECKING:
     from botocore.client import BaseClient
@@ -99,11 +100,22 @@ class LandingError(ValueError):
 
 
 class DropRejected(LandingError):
-    """The drop failed a manifest check; nothing of it landed."""
+    """The drop failed a manifest check; nothing of it landed.
+
+    ``dataset`` is the table of the file at fault, when there is one.
+    """
+
+    def __init__(self, message: str, dataset: str = "") -> None:
+        super().__init__(message)
+        self.dataset = dataset
 
 
 class DropNotReady(LandingError):
     """No complete, released version of the export date exists yet."""
+
+
+class DropOverdue(LandingError):
+    """The release deadline passed with no released drop."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -369,7 +381,7 @@ def verify_drop(
         _check_size(drop, entry, size)
         if digest != entry.sha256:
             msg = f"{drop.label}: {entry.file} does not match its manifest SHA-256"
-            raise DropRejected(msg)
+            raise DropRejected(msg, entry.table)
     parents = _referenced_ids(drop, contracts, work_dir)
     verified: list[VerifiedTable] = []
     for entry in drop.tables:
@@ -394,7 +406,7 @@ def verify_drop(
                 f"{drop.label}: {entry.file} has {result.record_count} records, "
                 f"the manifest says {entry.rows}"
             )
-            raise DropRejected(msg)
+            raise DropRejected(msg, entry.table)
         sidecar: bytes | None = None
         if result.findings:
             if contract.on_invalid == "fail_batch":
@@ -402,7 +414,7 @@ def verify_drop(
                     f"{drop.label}: {entry.file} has invalid records and its "
                     "contract fails the batch"
                 )
-                raise DropRejected(msg)
+                raise DropRejected(msg, entry.table)
             sidecar = encode_findings(result.findings)
         verified.append(
             VerifiedTable(
@@ -449,7 +461,7 @@ def _referenced_ids(
             )
         if not ids[name]:
             msg = f"{drop.label}: {entry.file} has no ids, and other tables refer to it"
-            raise DropRejected(msg)
+            raise DropRejected(msg, name)
     return ids
 
 
@@ -460,7 +472,7 @@ def _unreadable_rejects(drop: Drop, entry: ManifestTable) -> Iterator[None]:
         yield
     except PayloadStructureError as exc:
         msg = f"{drop.label}: {entry.file} is unreadable ({exc})"
-        raise DropRejected(msg) from exc
+        raise DropRejected(msg, entry.table) from exc
 
 
 # --- Landing -------------------------------------------------------------------
@@ -939,7 +951,8 @@ def _get_bytes(client: BaseClient, bucket: str, key: str, label: str) -> bytes:
     except ClientError as exc:
         if _not_found(exc):
             msg = f"{label}: {key.rsplit('/', 1)[-1]} is missing"
-            raise DropRejected(msg) from exc
+            # A file the drop lacks is not an S3 failure.
+            raise DropRejected(msg) from None
         raise
     return response["Body"].read()
 
@@ -947,13 +960,13 @@ def _get_bytes(client: BaseClient, bucket: str, key: str, label: str) -> bytes:
 def _check_size(drop: Drop, entry: ManifestTable, size: int | None) -> None:
     if size is None:
         msg = f"{drop.label}: {entry.file} is listed in the manifest but missing"
-        raise DropRejected(msg)
+        raise DropRejected(msg, entry.table)
     if size != entry.bytes:
         msg = (
             f"{drop.label}: {entry.file} has {size} bytes, "
             f"the manifest says {entry.bytes}"
         )
-        raise DropRejected(msg)
+        raise DropRejected(msg, entry.table)
 
 
 def _download(
@@ -970,7 +983,7 @@ def _download(
     except ClientError as exc:
         if _not_found(exc):
             msg = f"{drop.label}: {entry.file} is listed in the manifest but missing"
-            raise DropRejected(msg) from exc
+            raise DropRejected(msg, entry.table) from None
         raise
     digest = hashlib.sha256()
     size = 0
@@ -1002,6 +1015,15 @@ def _work_dir(root: Path | None) -> Iterator[Path]:
 
 
 # --- CLI -----------------------------------------------------------------------
+
+# The step in the failure line: the Airflow task, with hyphens.
+STEPS = {"status": "wait-for-drop", "land": "land-drop"}
+_EXIT_CODES = {
+    DropNotReady: WAIT_EXIT_CODE,
+    DropOverdue: OVERDUE_EXIT_CODE,
+    DropRejected: REJECTED_EXIT_CODE,
+    KeyboardInterrupt: 130,
+}
 
 
 def _aware(text: str, label: str) -> datetime:
@@ -1068,9 +1090,13 @@ def main(argv: list[str] | None = None) -> int:
                 export_date=export_date.isoformat(),
                 status=status,
             )
-            return {"ready": 0, "waiting": WAIT_EXIT_CODE}.get(
-                status, OVERDUE_EXIT_CODE
-            )
+            if status == "overdue":
+                msg = (
+                    f"{args.source} {export_date.isoformat()}: no released drop "
+                    "by the release deadline"
+                )
+                raise DropOverdue(msg)
+            return 0 if status == "ready" else WAIT_EXIT_CODE
         coverage: CoverageSink | None = None
         if not args.no_coverage:
             from open_data_platform.ingestion.coverage import PostgresCoverageLedger
@@ -1094,15 +1120,18 @@ def main(argv: list[str] | None = None) -> int:
             version=args.export_version,
             lookback_days=args.lookback_days,
         )
-    except DropNotReady as exc:
-        log_failure(exc)
-        return WAIT_EXIT_CODE
-    except DropRejected as exc:
-        log_failure(exc)
-        return REJECTED_EXIT_CODE
-    except (LandingError, CoverageError, KeyError) as exc:
-        log_failure(exc)
-        return 1
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001
+        if isinstance(exc, (LandingError, CoverageError)):
+            log_failure(exc)
+        report(
+            exc,
+            step=STEPS[args.command],
+            source_id=args.source,
+            dataset=getattr(exc, "dataset", ""),
+        )
+        return next(
+            (code for kind, code in _EXIT_CODES.items() if isinstance(exc, kind)), 1
+        )
     log_stage(
         "land_finished",
         source_id=args.source,

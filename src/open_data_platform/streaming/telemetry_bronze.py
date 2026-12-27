@@ -24,6 +24,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from open_data_platform.step_failure import StepError
+
 SOURCE_ID = "bioguardia_telemetry"
 NAMESPACE = "bronze"
 SCRATCH_PREFIX = "telemetry_scratch_"
@@ -33,6 +35,8 @@ CHECKPOINT_ROOT = Path(
 LOCK_NAME = ".lock"
 PROGRESS_DIR = "progress"
 PARTITION_COLUMN = "event_day"
+# The variable that names the file where the job leaves why it failed (ODP-219).
+CAUSE_FILE = "ODP_STREAM_CAUSE_FILE"
 
 # Dataset (table suffix) -> topic. ADR-0028 and create-topics.sh own the topics.
 TOPICS: dict[str, str] = {
@@ -67,7 +71,7 @@ _BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 _TOPIC_RE = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
 
 
-class TelemetryBronzeError(RuntimeError):
+class TelemetryBronzeError(StepError):
     """The job cannot run as asked. The message names why, never a value."""
 
 
@@ -252,7 +256,7 @@ def writer_lock(root: Path, namespace: str) -> Iterator[Path]:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             msg = f"another process writes namespace {namespace}; stop it first"
-            raise TelemetryBronzeError(msg) from None
+            raise TelemetryBronzeError(msg, failure_type="unexpected") from None
         yield path
     finally:
         handle.close()

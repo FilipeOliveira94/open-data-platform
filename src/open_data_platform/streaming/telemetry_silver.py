@@ -33,12 +33,20 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from open_data_platform.lakehouse.child_failure import (
+    job_cause,
+    left_cause,
+    run_process,
+    silence_children,
+)
 from open_data_platform.lakehouse.promotion_registry import SCHEMA, state_transaction
+from open_data_platform.step_failure import StepError, report
 from open_data_platform.streaming.telemetry_silver_rules import (
     AHEAD_LIMIT,
     AUDIT_NAMESPACE,
     BEHIND_LIMIT,
     BRONZE_NAMESPACE,
+    CAUSE_SUFFIX,
     DEVICES_CHECK,
     DEVICES_SOURCE,
     DEVICES_TABLE,
@@ -107,17 +115,18 @@ DDL = (
 REBUILD = "rebuild"
 BACKFILL = "backfill"
 
+# The step in the failure line, by mode: the Airflow task, with hyphens.
+STEPS = {
+    "run": "telemetry-silver",
+    "check": "telemetry-silver-checks",
+    "status": "telemetry-silver-status",
+}
+
 ProcessRunner = Callable[[Sequence[str], Mapping[str, str]], int]
 
 
 def _say(message: str) -> None:
     print(f"telemetry_silver: {message}", flush=True)
-
-
-def _run_process(command: Sequence[str], env: Mapping[str, str]) -> int:
-    import subprocess
-
-    return subprocess.run(list(command), env=dict(env), check=False).returncode
 
 
 # -- state ------------------------------------------------------------------------
@@ -234,7 +243,7 @@ def run(
     work_root: Path,
     full_rebuild: bool = False,
     backfill: tuple[str, str] | None = None,
-    run_command: ProcessRunner = _run_process,
+    run_command: ProcessRunner = run_process,
     metadata_of: Callable[[str, str], Mapping[str, object] | None] | None = None,
     devices_check_open: Callable[[], bool] | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -265,7 +274,10 @@ def _locked(env: Mapping[str, str], mode: str) -> Iterator[None]:
     with state_transaction(env, f"telemetry silver {mode} lock") as lock:
         held = lock.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()
         if not held or not held[0]:
-            raise TelemetrySilverError("another telemetry Silver run holds the lock")
+            raise TelemetrySilverError(
+                "another telemetry Silver run holds the lock",
+                failure_type="unexpected",
+            )
         try:
             with state_transaction(env, "telemetry silver") as conn:
                 for statement in DDL:
@@ -343,7 +355,9 @@ def _locked_run(
     work.mkdir(parents=True, exist_ok=True)
     plan_path, result_path = work / "plan.json", work / "result.json"
     plan_path.write_text(plan.to_json() + "\n", encoding="utf-8")
-    result_path.unlink(missing_ok=True)
+    cause_path = result_path.with_suffix(CAUSE_SUFFIX)
+    for path in (result_path, cause_path):
+        path.unlink(missing_ok=True)
     kinds = ([REBUILD] if full_rebuild else []) + ([BACKFILL] if backfill else [])
     with state_transaction(env, "telemetry silver") as conn:
         conn.execute(
@@ -377,7 +391,8 @@ def _locked_run(
         env,
     )
     if status != 0:
-        raise TelemetrySilverError(f"Spark job exited with status {status}")
+        error_type, message = job_cause(status, left_cause(cause_path))
+        raise TelemetrySilverError(message, failure_type=error_type)
     result = json.loads(result_path.read_text(encoding="utf-8"))
     watermark = result.get("watermark")
     with state_transaction(env, "telemetry silver") as conn:
@@ -608,7 +623,12 @@ def _locked_check(
             (status, now(), labels),
         )
     _say(f"check {status}: {len(labels)} runs, {len(statements)} checks")
-    return 1 if failed else 0
+    if failed:
+        raise TelemetrySilverError(
+            f"{len(failed)} of {len(statements)} checks failed: {'; '.join(failed)}",
+            failure_type="check_failed",
+        )
+    return 0
 
 
 def checks_passed(env: Mapping[str, str]) -> bool:
@@ -713,11 +733,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.mode == "check":
             return check(env)
         return status(env, args.limit)
-    except RuntimeError as exc:
+    except StepError as exc:
         # TelemetrySilverError, RegistryError and the Trino client's
         # MedallionBuildError: their messages name the cause, never a value.
         _say(f"FAIL {exc}")
-        return 1
+        return _failed(exc, args)
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001
+        return _failed(exc, args)
+
+
+def _failed(exc: BaseException, args: argparse.Namespace) -> int:
+    silence_children()
+    report(
+        exc,
+        step=STEPS[args.mode],
+        layer="silver",
+        source_id=SOURCE_ID,
+        run_id=getattr(args, "run_label", None) or "",
+    )
+    return 1
 
 
 if __name__ == "__main__":
