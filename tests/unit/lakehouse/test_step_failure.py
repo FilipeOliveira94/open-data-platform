@@ -133,9 +133,23 @@ SPARK_CATALOG = (
     "Caused by: org.postgresql.util.PSQLException: FATAL: password authentication "
     f'failed for user "{VALUES}"\n'
 )
+SPARK_CUT_FILE = (
+    "26/12/27 12:52:02 ERROR Executor: Exception in task 0.0 in stage 0.0 (TID 0)\n"
+    "org.apache.spark.SparkException: [FAILED_READ_FILE.NO_HINT] Encountered error "
+    f"while reading file s3a://odp-raw/{VALUES}. SQLSTATE: KD001\n"
+    "Caused by: java.lang.IllegalStateException: Error reading from input\n"
+    f"Parsed content: {VALUES}\n"
+    "Caused by: java.io.EOFException: Unexpected end of input stream\n"
+    "\tat org.apache.hadoop.io.compress.DecompressorStream.decompress(D.java:165)\n"
+)
 SPARK_CASES = [
     (SPARK_CAST, 1, "spark_bad_value", "Spark CAST_INVALID_INPUT"),
     (SPARK_RAISE, 1, "spark_error", ""),
+    (SPARK_CUT_FILE, 1, "input_rejected", "a compressed input file is cut short"),
+    # S3 broke off the read: the file itself may be whole.
+    (SPARK_CUT_FILE + SPARK_S3, 1, "spark_storage", "InvalidAccessKeyId"),
+    # The end of another stream says nothing about a file.
+    ("Caused by: java.io.EOFException: End of stream\n", 1, "spark_error", ""),
     (SPARK_OOM, 52, "spark_out_of_memory", "java.lang.OutOfMemoryError"),
     ("", 52, "spark_out_of_memory", "out-of-memory status"),
     ("java.io.IOException: No space left on device\n", 1, "spark_disk_full", "disk"),
@@ -241,6 +255,16 @@ EXCEPTION_CASES = [
         "trino_timeout",
         "EXCEEDED_TIME_LIMIT",
     ),
+    (
+        TrinoQueryError("SERVER_SHUTTING_DOWN", "INTERNAL_ERROR", 1),
+        "trino_unavailable",
+        "SERVER_SHUTTING_DOWN",
+    ),
+    (
+        TrinoQueryError("GENERIC_INTERNAL_ERROR", "INTERNAL_ERROR", 1, VALUES),
+        "trino_internal",
+        "GENERIC_INTERNAL_ERROR",
+    ),
     (KeyboardInterrupt(), "terminated", "interrupted"),
 ]
 
@@ -302,6 +326,23 @@ def test_trino_that_does_not_answer(
         medallion_build.trino_scalar("SELECT 1", env, opener=_opener(error))
     failure = describe(caught.value, ENV)
     assert failure.error_type == kind
+    assert not any(value in failure.message for value in PLANTED)
+
+
+def test_a_query_cut_by_a_stopping_trino(tmp_path: Path) -> None:
+    (tmp_path / "password").write_text(PASSWORD, encoding="utf-8")
+    env = {"ODP_TRINO_PASSWORD_FILE": str(tmp_path / "password")}
+    error = {
+        "errorName": "GENERIC_INTERNAL_ERROR",
+        "errorType": "INTERNAL_ERROR",
+        "message": f"{TRINO_CUT} {VALUES}",
+    }
+    answer = io.BytesIO(json.dumps({"error": error}).encode())
+    with pytest.raises(TrinoQueryError) as caught:
+        medallion_build.trino_scalar("SELECT 1", env, opener=lambda *_a, **_k: answer)
+    failure = describe(caught.value, ENV)
+    assert failure.error_type == "trino_unavailable"
+    assert TRINO_CUT not in failure.message
     assert not any(value in failure.message for value in PLANTED)
 
 
@@ -371,7 +412,72 @@ def _item(node: str, status: str, **fields: object) -> dict[str, object]:
     return {"unique_id": node, "status": status, **fields}
 
 
+def _internal(name: str, text: str) -> str:
+    return (
+        "Database Error in model x (models/x.sql)\n"
+        f"  TrinoQueryError(type=INTERNAL_ERROR, name={name}, "
+        f'message="{text}", query_id=q1)'
+    )
+
+
+# As dbt-trino wrote them when Trino was stopped during dbt-build (ODP-225).
+TRINO_LOST = (
+    "Database Error in model x (models/x.sql)\n"
+    "  failed to fetch: HTTPSConnectionPool(host='trino', port=8443): Max retries "
+    f"exceeded with url: /v1/statement/executing/{VALUES} (Caused by "
+    "NewConnectionError(\"HTTPSConnection(host='trino', port=8443): Failed to "
+    'establish a new connection: [Errno 111] Connection refused"))'
+)
+TRINO_CUT = "Cannot get a client from a closed pool"
+TRINO_BUG = _internal("GENERIC_INTERNAL_ERROR", VALUES)
+
 DBT_CASES = [
+    # Trino stopped: the node that lost it is named, whatever failed before it.
+    (
+        [
+            _item("model.odp.other", "error", message=TRINO_BUG),
+            _item("test.odp.reconcile_y", "fail", failures=1),
+            _item("model.odp.mart_x", "error", message=TRINO_LOST),
+        ],
+        "",
+        "trino_unavailable",
+        "dbt model mart_x and 2 more: cannot connect to Trino",
+    ),
+    # The only failed node was cut in the middle of its query.
+    (
+        [
+            _item(
+                "model.odp.mart_x",
+                "error",
+                message=_internal("GENERIC_INTERNAL_ERROR", TRINO_CUT),
+            )
+        ],
+        "",
+        "trino_unavailable",
+        "dbt model mart_x: Trino stopped during the query",
+    ),
+    (
+        [
+            _item(
+                "model.odp.mart_x",
+                "error",
+                message=_internal("SERVER_SHUTTING_DOWN", VALUES),
+            )
+        ],
+        "",
+        "trino_unavailable",
+        "dbt model mart_x: Trino SERVER_SHUTTING_DOWN",
+    ),
+    # No node lost the connection. A test that found rows can hold any text.
+    (
+        [
+            _item("model.odp.mart_x", "error", message=TRINO_BUG),
+            _item("test.odp.reconcile_x", "fail", failures=1, message=TRINO_LOST),
+        ],
+        "",
+        "trino_internal",
+        "dbt model mart_x and 1 more: Trino GENERIC_INTERNAL_ERROR",
+    ),
     (
         [_item("model.odp.mart_x", "error", message=TRINO_IN_DBT)],
         "",
@@ -461,7 +567,8 @@ def test_dbt_errors(
 
 
 def test_a_retry_does_not_report_the_attempt_before_it(tmp_path: Path) -> None:
-    _dbt_leaves(tmp_path, DBT_CASES[0][0], "Compilation Error in model mart_x (m)")
+    failed = [_item("model.odp.mart_x", "error", message=TRINO_IN_DBT)]
+    _dbt_leaves(tmp_path, failed, "Compilation Error in model mart_x (m)")
     run = DbtRun(tmp_path, REPO / "dbt")
     assert not run.results.exists()
     assert run.failure(2).error_type == "dbt_error"
