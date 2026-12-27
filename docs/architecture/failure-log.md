@@ -36,7 +36,7 @@ It is the last line the step's process writes, on stderr. Airflow stores it in t
 | `step` | The step ("Who writes it" above) |
 | `layer` | `bronze`, `silver` or `gold`. Not set for `ensure-catalog`, `prune-work`, `storage` and in the wrapper's line |
 | `source_id` | The source. For dbt, the schema of the model, as in `dataset_runs` |
-| `dataset` | The dataset. For dbt, the model that failed or that the failed test belongs to. When several datasets fail in one check step, the first one; the message names the others. `silver-scd2` writes five tables in one job and names only the source |
+| `dataset` | The dataset. For dbt, the first model that failed or that the failed test belongs to. When several datasets fail in one check step, the first one; the message names the others. `silver-scd2` writes five tables in one job and names only the source |
 | `error_type` | One of the values below |
 | `message` | One line, never empty, at most 500 characters |
 
@@ -70,7 +70,7 @@ The type names the underlying error, not the wrapper that caught it. A test comp
 | `spark_storage` | Spark could not use S3 |
 | `spark_catalog` | Spark could not use the Iceberg catalog in PostgreSQL |
 | `spark_error` | Any other Spark failure, a kill by signal included |
-| `trino_unavailable` | Trino does not answer |
+| `trino_unavailable` | Trino does not answer, or it is starting or stopping. A dbt step has this type as soon as one of its nodes failed so, and names that node, whatever else failed |
 | `trino_login` | Trino refused the login |
 | `trino_timeout` | The query ran out of time |
 | `trino_user_error` | Trino's `USER_ERROR`: a wrong value, table or statement |
@@ -92,7 +92,7 @@ The type names the underlying error, not the wrapper that caught it. A test comp
 | `postgres_error` | Any other PostgreSQL failure |
 | `check_failed` | A check of the platform found a difference |
 | `blocked_by_check` | The step did not start: an earlier check is open |
-| `input_rejected` | The input does not follow its contract |
+| `input_rejected` | The input does not follow its contract, or a compressed file is cut short |
 | `drop_overdue` | A BioGuardia drop did not arrive in time, or is not there when `land-drop` runs |
 | `volume_drop` | The volume guard found too few rows |
 | `stream_stale` | The telemetry stream made no progress |

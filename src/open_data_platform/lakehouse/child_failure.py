@@ -86,6 +86,12 @@ _SPARK_WORDS: tuple[tuple[str, str, str], ...] = (
     ),
     ("No space left on device", "spark_disk_full", "Spark found no space on the disk"),
     *_CHECK_WORDS,
+    # Hadoop's reader of compressed files; other readers have other texts.
+    (
+        "java.io.EOFException: Unexpected end of input stream",
+        "input_rejected",
+        "a compressed input file is cut short",
+    ),
     *(
         (word, "spark_storage", f"Spark could not use S3, {word}")
         for word in (
@@ -395,7 +401,7 @@ def run_process(
 
 # -- Trino errors inside dbt's text -----------------------------------------
 
-TRINO_TYPES = {
+_TRINO_TYPES = {
     "USER_ERROR": "trino_user_error",
     "INSUFFICIENT_RESOURCES": "trino_resources",
     "EXTERNAL": "trino_external",
@@ -441,7 +447,16 @@ _TRINO_NAMES = frozenset(
         "TOO_MANY_REQUESTS_FAILED",
     }
 )
-TRINO_TIMEOUTS = frozenset({"EXCEEDED_TIME_LIMIT", "EXCEEDED_CPU_LIMIT"})
+# Names that say more than their Trino type.
+_TRINO_NAME_TYPES = {
+    "EXCEEDED_TIME_LIMIT": "trino_timeout",
+    "EXCEEDED_CPU_LIMIT": "trino_timeout",
+    "SERVER_SHUTTING_DOWN": "trino_unavailable",
+    "SERVER_STARTING_UP": "trino_unavailable",
+}
+# What a query says when Trino, while it stops, closes the Iceberg catalog under
+# it. Its name is GENERIC_INTERNAL_ERROR.
+_TRINO_CLOSED = "Cannot get a client from a closed pool"
 _TRINO_ERROR = re.compile(r"Trino\w*Error\(type=([A-Z_]+), name=([A-Z0-9_]+),")
 _TRINO_DOWN = (
     "TrinoConnectionError",
@@ -454,12 +469,18 @@ _TRINO_DOWN = (
 )
 
 
+def trino_type(name: str, error_type: str) -> str:
+    """Our error type for Trino's ``errorName`` and ``errorType``."""
+    return _TRINO_NAME_TYPES.get(name) or _TRINO_TYPES.get(error_type, "trino_internal")
+
+
 def _trino_in(text: str) -> tuple[str, str] | None:
     found = _TRINO_ERROR.search(text)
-    if found and found[1] in TRINO_TYPES:
+    if found and found[1] in _TRINO_TYPES:
+        if found[1] == "INTERNAL_ERROR" and _TRINO_CLOSED in text:
+            return "trino_unavailable", "Trino stopped during the query"
         name = found[2] if found[2] in _TRINO_NAMES else found[1]
-        kind = "trino_timeout" if name in TRINO_TIMEOUTS else TRINO_TYPES[found[1]]
-        return kind, f"Trino {name}"
+        return trino_type(name, found[1]), f"Trino {name}"
     if re.search(r"\berror 40[13]\b", text):
         return "trino_login", "Trino refused the login"
     if any(word in text for word in _TRINO_DOWN) or re.search(
@@ -482,7 +503,7 @@ _NODE = re.compile(
 
 @dataclass(frozen=True, slots=True)
 class DbtFailure:
-    """Why dbt stopped. ``schema`` and ``model`` name the first failed node."""
+    """Why dbt stopped. ``schema`` and ``model`` name the node it is read from."""
 
     error_type: str
     detail: str
@@ -518,7 +539,8 @@ class DbtRun:
         return self._stopped(status)
 
     def _node_failure(self, failed: list[dict[str, Any]]) -> DbtFailure:
-        first = failed[0]
+        # A Trino that is gone explains the other errors, whichever came first.
+        first = next((item for item in failed if _lost_trino(item)), failed[0])
         node_id = str(first.get("unique_id", ""))
         kind, _, rest = node_id.partition(".")
         parts = [*rest.split("."), ""]
@@ -584,6 +606,12 @@ class DbtRun:
                 except (ValueError, KeyError, TypeError):
                     continue
         return text.strip()
+
+
+def _lost_trino(item: Mapping[str, Any]) -> bool:
+    if item["status"] == "fail":  # a test that ran
+        return False
+    return _dbt_error(str(item.get("message") or ""))[0] == "trino_unavailable"
 
 
 def _dbt_error(text: str) -> tuple[str, str]:

@@ -49,12 +49,11 @@ from typing import TYPE_CHECKING
 
 from open_data_platform import trino_auth
 from open_data_platform.lakehouse.child_failure import (
-    TRINO_TIMEOUTS,
-    TRINO_TYPES,
     DbtRun,
     run_process,
     silence_children,
     spark_cause,
+    trino_type,
 )
 from open_data_platform.step_failure import (
     Failure,
@@ -292,11 +291,10 @@ class TrinoQueryError(MedallionBuildError):
             value if re.fullmatch(r"[A-Z0-9_]+", str(value)) else "UNKNOWN"
             for value in (name, error_type, code)
         )
-        kind = TRINO_TYPES.get(error_type, "trino_internal")
         super().__init__(
             f"trino query failed: errorName={name} errorType={error_type} "
             f"errorCode={code}",
-            failure_type="trino_timeout" if name in TRINO_TIMEOUTS else kind,
+            failure_type=trino_type(name, error_type),
         )
         self.error_name = name
         self.error_type = error_type
