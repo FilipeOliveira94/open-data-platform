@@ -849,8 +849,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         plan = JobPlan.from_json(args.plan.read_text(encoding="utf-8"))
         result = run(_session(), plan)
-    except (TelemetrySilverError, OSError, ValueError) as exc:
-        _say(f"FAIL {type(exc).__name__}: {exc}")
+    except TelemetrySilverError as exc:
+        _say(f"FAIL {exc}")
+        return 1
+    except (OSError, ValueError) as exc:
+        _say(f"FAIL {type(exc).__name__}")
         return 1
     tmp = args.result.with_suffix(".tmp")
     tmp.write_text(json.dumps(result, sort_keys=True), encoding="utf-8")

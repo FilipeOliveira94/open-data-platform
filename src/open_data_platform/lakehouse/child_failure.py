@@ -1,4 +1,4 @@
-"""Why a Spark or dbt child process failed (ODP-54).
+"""Why a Spark or dbt child process failed (ODP-54, ODP-219).
 
 ``medallion_build`` used to see only an exit status. Spark's cause is read
 from its error stream while that is copied through unchanged; dbt's from
@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,9 +96,39 @@ _SPARK_WORDS: tuple[tuple[str, str, str], ...] = (
             "SdkClientException",
         )
     ),
+    # PostgreSQL refused the login. A login refused to psycopg has the same type.
+    *(
+        (f"PSQLException: {text}", "postgres_login", "PostgreSQL refused the login")
+        for text in (
+            "FATAL: password authentication failed",
+            "FATAL: no pg_hba.conf entry",
+            "The server requested SCRAM-based authentication, but no password",
+        )
+    ),
+    ("is not permitted to log in", "postgres_login", "PostgreSQL refused the login"),
     *(
         (word, "spark_catalog", f"Spark could not use the Iceberg catalog, {word}")
         for word in ("PSQLException", "UncheckedSQLException")
+    ),
+    *(
+        (word, "kafka_data_loss", "Kafka deleted messages before they were read")
+        for word in ("KAFKA_DATA_LOSS", "OffsetOutOfRangeException")
+    ),
+    *(
+        (word, "kafka_unavailable", f"Kafka does not answer, {word}")
+        for word in (
+            "org.apache.kafka.common.errors.TimeoutException",
+            "org.apache.kafka.common.errors.DisconnectException",
+            "No resolvable bootstrap urls",
+        )
+    ),
+    *(
+        (word, "kafka_error", f"Spark could not use Kafka, {word}")
+        for word in (
+            "UnknownTopicOrPartitionException",
+            "TopicAuthorizationException",
+            "org.apache.kafka.common.KafkaException",
+        )
     ),
     ("CommitFailedException", "spark_error", "Spark CommitFailedException"),
     *(
@@ -160,15 +191,25 @@ _LINE_LIMIT = 8192
 
 
 class SparkScan:
-    """Looks for a known word in each line of Spark's error stream."""
+    """Looks for a known word in each line of Spark's error stream.
 
-    def __init__(self) -> None:
+    ``memory`` is for a process that runs for days: a word older than that many
+    seconds belongs to an error the process survived, and is forgotten.
+    """
+
+    def __init__(self, memory: float | None = None) -> None:
+        self._memory = memory
+        self._forget()
+
+    def _forget(self) -> None:
+        self._found_at = time.monotonic()
         self._rank = len(_SPARK_WORDS) + 1
         self._found: tuple[str, str] | None = None
 
     def feed(self, line: str) -> None:
         if _NOISE.match(line):
             return
+        self._drop_old()
         unset = _UNSET.match(line)
         if unset:
             self._keep(
@@ -183,13 +224,20 @@ class SparkScan:
             name = condition[1]
             self._keep(len(_SPARK_WORDS), _SPARK_CONDITIONS[name], f"Spark {name}")
 
+    def _drop_old(self) -> None:
+        age = time.monotonic() - self._found_at
+        if self._memory is not None and age > self._memory:
+            self._forget()
+
     def _keep(self, rank: int, error_type: str, detail: str) -> None:
+        self._found_at = time.monotonic()
         if rank < self._rank:
             self._rank = rank
             self._found = (error_type, detail)
 
     def cause(self, status: int) -> tuple[str, str]:
         """Error type and detail for an exit ``status`` other than 0."""
+        self._drop_old()
         if self._found is not None:
             return self._found
         if status == _EXIT_OOM:
@@ -276,11 +324,13 @@ def _write_all(data: bytes) -> None:
         view = view[os.write(2, view) :]
 
 
-def run_process(command: Sequence[str], env: Mapping[str, str]) -> ExitStatus:
+def run_process(
+    command: Sequence[str], env: Mapping[str, str], scan: SparkScan | None = None
+) -> ExitStatus:
     """Run ``command`` without a shell; copy and scan its error stream."""
     sys.stdout.flush()
     sys.stderr.flush()
-    scan = SparkScan()
+    scan = scan or SparkScan()
     process = subprocess.Popen(list(command), env=dict(env), stderr=subprocess.PIPE)
     assert process.stderr is not None
     copier = _Copier(process.stderr, scan)

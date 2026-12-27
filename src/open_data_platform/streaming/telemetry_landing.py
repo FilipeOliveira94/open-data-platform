@@ -18,9 +18,9 @@ hour and dataset; R2 reads rows per window here) and ``telemetry_offsets``
 history, so a missed or re-run hour gets the same numbers; a run reports
 every hour since the last one it stored, at most ``MAX_HOURS`` back.
 
-The run fails with :data:`STALE_EXIT_CODE` when a query has not reported
-for ``--stale-minutes`` or readings or health committed nothing in that
-time; the DAG then emits no Asset. Output is counts, offsets and times.
+The run ends with :data:`STALE_EXIT_CODE` and a failure line when a query has
+not reported for ``--stale-minutes`` or readings or health committed nothing in
+that time; the DAG then emits no Asset. Output is counts, offsets and times.
 """
 
 from __future__ import annotations
@@ -35,10 +35,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from open_data_platform import step_failure
 from open_data_platform.lakehouse.promotion_registry import SCHEMA, state_transaction
+from open_data_platform.step_failure import StepError
 from open_data_platform.streaming.telemetry_bronze import (
     CHECKPOINT_ROOT,
     NAMESPACE,
+    SOURCE_ID,
     TOPICS,
     progress_path,
     table_name,
@@ -48,6 +51,7 @@ if TYPE_CHECKING:
     from botocore.client import BaseClient
 
 STALE_EXIT_CODE = 78
+STEP = "landing-report"
 MAX_HOURS = 72
 DEFAULT_STALE_MINUTES = 15
 # Topics that always carry data while the producer runs; alerts and gateway
@@ -79,6 +83,10 @@ DDL = (
         PRIMARY KEY (observed_at, dataset, kafka_partition)
     )""",
 )
+
+
+class StreamStale(StepError):
+    """The stream made no progress; the message names the datasets and ages."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,8 +256,8 @@ def report(
     stale: timedelta = timedelta(minutes=DEFAULT_STALE_MINUTES),
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     metadata_of: Callable[..., dict | None] | None = None,
-) -> int:
-    """Store the hours and offsets; return 0, or :data:`STALE_EXIT_CODE`."""
+) -> None:
+    """Store the hours and offsets; raise :class:`StreamStale` after that."""
     from open_data_platform.lakehouse.iceberg_catalog import table_metadata
 
     read_metadata = metadata_of or table_metadata
@@ -323,7 +331,8 @@ def report(
     problems = staleness(progress, commits, observed, stale)
     for problem in problems:
         _say(f"STALE {problem}")
-    return STALE_EXIT_CODE if problems else 0
+    if problems:
+        raise StreamStale("; ".join(problems))
 
 
 def _minutes(delta: timedelta) -> str:
@@ -373,12 +382,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     from open_data_platform.object_storage import client_from_env
 
-    return report(
-        client_from_env(os.environ),
-        os.environ,
-        args.interval_end,
-        stale=timedelta(minutes=args.stale_minutes),
-    )
+    try:
+        report(
+            client_from_env(os.environ),
+            os.environ,
+            args.interval_end,
+            stale=timedelta(minutes=args.stale_minutes),
+        )
+    except StepError as exc:
+        _say(f"FAIL {exc}")
+        return _failed(exc)
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001
+        return _failed(exc)
+    return 0
+
+
+def _failed(exc: BaseException) -> int:
+    step_failure.report(exc, step=STEP, layer="bronze", source_id=SOURCE_ID)
+    return STALE_EXIT_CODE if isinstance(exc, StreamStale) else 1
 
 
 if __name__ == "__main__":

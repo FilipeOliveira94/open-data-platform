@@ -19,10 +19,13 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import re
+import sys
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import PurePath
 
 from open_data_platform.secret_env import secret_values
@@ -77,6 +80,10 @@ ERROR_TYPES = frozenset(
 
 MESSAGE_LIMIT = 500
 
+# The file that says a step wrote its line. The Airflow wrapper names it here and
+# writes a line itself when the step ends without one (ODP-219).
+LINE_FILE = "ODP_FAILURE_LINE_FILE"
+
 _BARE_VALUE = re.compile(r"[A-Za-z0-9._-]+")
 _CPF = re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)")
 _EMAIL = re.compile(r"[^\s@'\"<>()=,;:]+@[^\s@'\"<>()=,;:]+\.[A-Za-z]{2,}")
@@ -115,6 +122,14 @@ _CLASS_TYPES = {
     # A contract or policy that Silver SQL cannot be built from.
     "SilverError": "configuration",
     "TrinoAuthError": "configuration",
+    # Landing and the telemetry steps (ODP-219).
+    "DropRejected": "input_rejected",
+    "DropOverdue": "drop_overdue",
+    "DropNotReady": "drop_overdue",
+    "LandingError": "configuration",
+    "StreamStale": "stream_stale",
+    "TelemetryBronzeError": "configuration",
+    "TelemetrySilverError": "configuration",
 }
 
 
@@ -147,6 +162,60 @@ class Failure:
 
 def _value(value: str) -> str:
     return value if _BARE_VALUE.fullmatch(value) else json.dumps(value)
+
+
+# -- writing it ---------------------------------------------------------------
+
+
+def write_line(failure: Failure) -> None:
+    """The line, last on stderr."""
+    sys.stdout.flush()
+    print(failure.line(), file=sys.stderr, flush=True)
+    line_written()
+
+
+def line_written() -> None:
+    """Tell the Airflow wrapper that this step wrote its line."""
+    path = os.environ.get(LINE_FILE)
+    if path:
+        with suppress(OSError):
+            os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+
+
+def report(
+    exc: BaseException,
+    *,
+    step: str,
+    layer: str = "",
+    source_id: str = "",
+    dataset: str = "",
+    run_id: str = "",
+) -> None:
+    """Write the line of a step that ``exc`` ended.
+
+    The caller has printed an own error in full. Of any other, only the places
+    are printed: its text can quote a value.
+    """
+    sys.stdout.flush()
+    if not _is_own(exc):
+        print(frames(exc), file=sys.stderr)
+    failure = describe(
+        exc, os.environ, run_id=run_id or current_run_id(), step=step, layer=layer
+    )
+    write_line(
+        replace(
+            failure,
+            source_id=failure.source_id or source_id,
+            dataset=failure.dataset or dataset,
+        )
+    )
+
+
+def current_run_id() -> str:
+    """The Airflow run id, which Airflow gives its tasks; by hand, the time."""
+    return os.environ.get("AIRFLOW_CTX_DAG_RUN_ID") or (
+        f"make-{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
+    )
 
 
 # -- which dataset a step was working on ------------------------------------

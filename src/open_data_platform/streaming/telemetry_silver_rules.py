@@ -26,6 +26,8 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
+from open_data_platform.step_failure import StepError
+
 SOURCE_ID = "bioguardia_telemetry"
 BRONZE_NAMESPACE = "bronze"
 SILVER_NAMESPACE = "silver"
@@ -125,7 +127,7 @@ _BUCKET = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 _RUN_LABEL = re.compile(r"^[A-Za-z0-9._:+-]{1,200}$")
 
 
-class TelemetrySilverError(RuntimeError):
+class TelemetrySilverError(StepError):
     """The run cannot go on. The message names why, never a row value."""
 
 

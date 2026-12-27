@@ -161,7 +161,7 @@ SPARK_CASES = [
         "--allow-volume-drop",
     ),
     (SPARK_S3, 1, "spark_storage", "InvalidAccessKeyId"),
-    (SPARK_CATALOG, 1, "spark_catalog", "PSQLException"),
+    (SPARK_CATALOG, 1, "postgres_login", "PostgreSQL refused the login"),
     (
         f"[TABLE_OR_VIEW_NOT_FOUND] The table or view `{EMAIL}` cannot be found.\n",
         1,
@@ -751,9 +751,10 @@ def test_sigterm_writes_the_line_and_the_row_and_runs_no_clean_up(
 ACCEPTED = {
     ("contracts/load.py", "load_contract_file"): "contract files of this repository",
     ("contracts/load.py", "_assert_raw_path_segments"): "names from a contract file",
-    ("ingestion/olist_synth_cdc/__init__.py", "extract_olist_synth_cdc"): "ODP-219",
-    ("streaming/telemetry_silver.py", "main"): "ODP-219",
-    ("streaming/telemetry_silver_spark.py", "main"): "ODP-219",
+    (
+        "ingestion/olist_synth_cdc/__init__.py",
+        "extract_olist_synth_cdc",
+    ): "the raw writer's own checks: names of objects and fields",
     ("streaming/olist_synth_cdc_spark.py", "_await"): "only the text after its marker",
 }
 
