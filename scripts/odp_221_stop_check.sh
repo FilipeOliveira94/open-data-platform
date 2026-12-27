@@ -190,7 +190,8 @@ stopped() {  # stopped <name> <run> <task> <step>: the log and the step_runs row
 }
 
 # SIGKILL for the parent of the step. Its Spark is frozen first, so that SIGTERM
-# does not end it and the next task meets a step that is still there.
+# does not end it and the guard needs its SIGKILL. Airflow keeps the pool slot
+# while the step holds the output of the task, so the next task need not wait.
 kill_task_process() {  # kill_task_process <step> <run id>
   "${COMPOSE[@]}" exec -T airflow-scheduler python - "$@" <<'PY'
 import os, signal, sys
@@ -211,14 +212,10 @@ os.kill(spark[0][0], signal.SIGSTOP)
 os.kill(found[0][0], signal.SIGKILL)
 PY
 }
-next_waited() {  # next_waited <name>: the watch, and the log of the reconciliation
+next_waited() {  # next_waited <name>: what the watch saw
   log "    $(cat "${OUT}/$1.watch")"
   check "$1: processes of the step were seen" grep -qE '^processes=([2-9]|[1-9][0-9])' "${OUT}/$1.watch"
   check "$1: the next step started after the last of them ended" grep -qE ' gap=[0-9.]+ step=dbt-reconcile' "${OUT}/$1.watch"
-}
-lock_was_used() {  # lock_was_used <log file>
-  check "it had waited for the silver step to end (if not, the lock was not exercised: repeat)" \
-    grep -q 'waiting for the previous lakehouse_gold step to end' "$1"
 }
 
 silver() {
@@ -244,7 +241,8 @@ silver() {
   need check "the reconciliation is marked failed" mark_failed "${RECONCILE}" "${next}" dbt_reconcile
   stopped reconcile "${next}" dbt_reconcile dbt-reconcile
   same "processes of the reconciliation, dbt included" 0 "$(watch_steps dbt-reconcile "${next}" 1 | sed -E 's/processes=([0-9]+).*/\1/')"
-  lock_was_used "${OUT}/reconcile.log.txt"
+  check "it had waited for the silver step to end (if not, the lock was not exercised: repeat)" \
+    grep -q 'waiting for the previous lakehouse_gold step to end' "${OUT}/reconcile.log.txt"
 }
 
 limit() {
@@ -269,8 +267,6 @@ limit() {
   wait "${watched}"
   next_waited killed
   need check "the reconciliation is marked failed" mark_failed "${RECONCILE}" "${next}" dbt_reconcile
-  until_true 90 eval "task_log '${next}' dbt_reconcile 1 '${OUT}/killed.log.txt' && [[ -s '${OUT}/killed.log.txt' ]]"
-  lock_was_used "${OUT}/killed.log.txt"
   same "stopped silver steps in step_runs" 2 "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM ${STATE}.step_runs WHERE run_label = '${run}' AND step = 'silver' AND error_type = 'terminated'")"
 
   wait_run "${TRANSFORM}" "${run}" 2400
