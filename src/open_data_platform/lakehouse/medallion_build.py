@@ -49,12 +49,11 @@ from typing import TYPE_CHECKING
 
 from open_data_platform import trino_auth
 from open_data_platform.lakehouse.child_failure import (
-    TRINO_TIMEOUTS,
-    TRINO_TYPES,
     DbtRun,
     run_process,
     silence_children,
     spark_cause,
+    trino_type,
 )
 from open_data_platform.step_failure import (
     Failure,
@@ -285,18 +284,22 @@ _TRINO_STATUS = {
 
 
 class TrinoQueryError(MedallionBuildError):
-    """Trino rejected a query. Carries the error name, type, and code only."""
+    """Trino rejected a query. Carries the error name, type, and code only.
 
-    def __init__(self, name: str, error_type: str, code: object) -> None:
+    ``text``, Trino's message, is searched for a known phrase and not kept.
+    """
+
+    def __init__(
+        self, name: str, error_type: str, code: object, text: str = ""
+    ) -> None:
         name, error_type, code = (
             value if re.fullmatch(r"[A-Z0-9_]+", str(value)) else "UNKNOWN"
             for value in (name, error_type, code)
         )
-        kind = TRINO_TYPES.get(error_type, "trino_internal")
         super().__init__(
             f"trino query failed: errorName={name} errorType={error_type} "
             f"errorCode={code}",
-            failure_type="trino_timeout" if name in TRINO_TIMEOUTS else kind,
+            failure_type=trino_type(name, error_type, text),
         )
         self.error_name = name
         self.error_type = error_type
@@ -384,6 +387,7 @@ def trino_scalar(
                 str(error.get("errorName", "UNKNOWN")),
                 str(error.get("errorType", "UNKNOWN")),
                 error.get("errorCode", "UNKNOWN"),
+                str(error.get("message", "")),
             )
         for row in payload.get("data") or ():
             last = row[0] if row else None
