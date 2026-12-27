@@ -17,6 +17,7 @@ Bronze, Silver and Gold tables are written and refreshed so that a reader never 
 - 2026-12-10 (ODP-147): Gold is pending per Silver dataset, and `dbt-build` selects `source:silver.<table>+` for the pending datasets, so a refresh of one source leaves the other sources' Gold tables at their snapshot. `gold_shared` models (no Silver parent) build on `--full-rebuild` and while `gold_shared` has no table (Filipe chose this over building them on every run). The P3-16 gate and `stage-quarantine` are unchanged ([ADR-0024](../decisions/0024-incremental-lakehouse-refresh.md#amendment-2026-12-10-gold-refresh-per-source-odp-147)).
 - 2026-12-26 (ODP-221, Filipe): a task stopped from Airflow stops its step, and the pooled tasks share a file lock, because Airflow frees the pool slot of a stopped task before its step has ended ([how it works](../architecture/airflow-local.md#stopping-a-task-odp-221)). Cancelling what a stopped dbt step left in Trino was split off as ODP-223.
 - 2026-12-27 (ODP-221, from its code review): a guard process beside each step finishes the stop and holds the lock when Airflow kills the task process first.
+- 2026-12-27 (ODP-223, Filipe): a `lakehouse_gold` step that is stopped or fails by itself has its own statements in Trino cancelled. When the task process is killed, the next step cancels before it starts, not the guard, so the warning is in a task log. When Trino does not confirm the end, the next step goes on with a warning instead of failing: Bronze and Silver write without Trino, and failing would stop them while it is down.
 
 ### Target update patterns
 
@@ -60,7 +61,7 @@ None recorded yet.
 
 ## Limitations
 
-- A stopped dbt step leaves its running statements in Trino, which can still write their tables for up to 5 minutes, beside the next run or a retry (found in ODP-221's plan on 2026-12-26; ODP-223 fixes it).
+- A statement of a stopped dbt step can still write its table for up to 5 minutes in three cases that Filipe accepted on 2026-12-27 (ODP-223): Trino does not confirm its end; the task process is killed and no `lakehouse_gold` step follows; the scheduler container is recreated ([limit](../architecture/airflow-local.md#stopping-a-task-odp-221)).
 - Silver and Gold tables are visible to readers before their checks run, until write-audit-publish lands.
 - Silver and Gold have no Iceberg partition spec; file size is the engine default ([`phase-2-lakehouse.md`](../architecture/phase-2-lakehouse.md)). A per-table spec is a new design and waits for an issue that needs it.
 - A Silver merge prunes Bronze to the `dt` partitions of its batch; within a day it opens every file, because Iceberg truncates the `raw_object_key` bounds to 16 characters, and keeps only the batch rows. The `MERGE` still scans the Silver target to join on the key; copy-on-write rewrites each data file a matched key lives in (ODP-133).
