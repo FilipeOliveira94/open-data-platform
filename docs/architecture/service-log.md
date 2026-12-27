@@ -84,26 +84,27 @@ The days count from the upload. A file that waited on the volume for more than 3
 
 ## Size
 
-With the telemetry simulator at scale 1, before and after Spark's messages about tasks were left out (ODP-236). "Before" was measured on the local stack on 2026-12-27. "After" is computed: the new filter on that same log.
+With the telemetry simulator at scale 1, before and after Spark's messages about tasks were left out (ODP-236). Measured on the local stack on 2026-12-27, in one start on new volumes. "Before" is `docker logs` without Kafka's seek messages. The first row is from an ODP-220 log; its "After" is computed with the new filter.
 
 | Log of | Before | After |
 | --- | --- | --- |
 | A start without new data | about 630 lines, 80 KB | about 575 lines, 70 KB |
-| The first trigger with data | about 6,900 lines, 940 KB | about 1,240 lines, 120 KB |
-| Each later trigger (every 2 minutes), about 34,000 new rows | about 5,900 lines, 870 KB | about 300 lines, 40 KB |
+| A start on new volumes, up to its first trigger | 22,210 lines, 3.2 MB | 2,514 lines, 275 KB |
+| A later trigger (every 2 minutes), about 34,000 new rows | 5,937 lines, 872 KB | 301 lines, 40 KB |
+| The same with a new alert | 8,983 lines, 1.3 MB | 543 lines, 66 KB |
 
-Estimated from the later triggers: 1.2 MB an hour, and up to about 0.9 GB in the bucket after 30 days without a break. Before, it was 26 MB an hour and 19 GB.
+Estimated from the later triggers: 1.2 MB an hour without alerts and 2 MB with one in every trigger. After 30 days without a break, that is 0.9 to 1.4 GB in the bucket. Before, it was 26 to 39 MB an hour and 19 to 28 GB.
 
 New lines are no longer kept when 200 MB wait. That takes, also estimated:
 
 | Uploads fail while | Time to 200 MB |
 | --- | --- |
-| The service goes on with new data, for example when only the log's bucket is refused | About 7 days |
+| The service goes on with new data, for example when only the log's bucket is refused | About 4 to 7 days |
 | The service fails and starts again every minute, at up to 170 KB per start | About 20 hours |
 
 ## Checks
 
-`scripts/odp_236_task_lines_check.sh` compares `docker logs` with the bucket for one start with the simulator running, whose last trigger has a task that fails.
+`scripts/odp_236_task_lines_check.sh` compares `docker logs` with the bucket for one start with the simulator running, whose last trigger has a task that fails. It passed on 2026-12-27. Of 39,056 lines, 4,159 were kept, and the two counts in the log give the rest: 33,782 task messages and 1,115 seek messages. Spark could not write its shuffle files, and all 5 failed tasks are in the bucket, with their errors and stack traces and the failure line.
 
 `tests/unit/streaming/test_service_log.py` covers the masking, the keys, the upload and each row of "When something goes wrong".
 
