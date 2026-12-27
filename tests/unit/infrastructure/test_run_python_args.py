@@ -177,3 +177,9 @@ def test_child_runs_in_its_own_session(common, tmp_path: Path, monkeypatch) -> N
     assert seen["cwd"] == str(tmp_path)
     assert seen["command"][0] == "python"
     assert "shell" not in seen
+
+
+def test_a_broken_guard_is_in_the_task_log(common, monkeypatch, capfd) -> None:
+    monkeypatch.setattr(common, "STEP_GUARD", "missing.py")
+    common.run_python_args("-c", "pass")
+    assert "the step guard failed (status 2)" in capfd.readouterr().out

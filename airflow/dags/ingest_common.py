@@ -242,6 +242,11 @@ def _run_python(args: tuple[object, ...], *, lakehouse: bool = False) -> int:
             gone = stop_group(process.pid, KILL_GRACE_SECONDS, process.poll)
             if guard is not None and gone:
                 guard.communicate(b"\n")
+                if guard.returncode != 0:
+                    print(
+                        f"the step guard failed (status {guard.returncode})",
+                        flush=True,
+                    )
 
 
 def _start_guard(pgid: int, lock: int | None) -> subprocess.Popen[bytes]:
