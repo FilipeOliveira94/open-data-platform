@@ -12,8 +12,9 @@
 #   silver  Marks `silver` failed while its Spark runs, with a reconciliation
 #           waiting for the pool slot. The reconciliation is then stopped too.
 #   limit   The next run: `silver` passes its time limit. The retry has the
-#           usual limit, but its task process is killed while a reconciliation
-#           waits. The third try must end the run and close its checks.
+#           usual limit, but its Spark is frozen and its task process killed
+#           while a reconciliation waits. The third try must end the run and
+#           close its checks.
 #   again   For another round: Silver forgets that it applied the landed day.
 #
 # What a stopped `dbt_build` leaves in Trino is ODP-223's check.
@@ -188,21 +189,26 @@ stopped() {  # stopped <name> <run> <task> <step>: the log and the step_runs row
     "$(pgq "${CATALOG_DB}" "SELECT error_type, error_message FROM ${STATE}.step_runs WHERE run_label = '$2' AND step = '$4' ORDER BY started_at LIMIT 1")"
 }
 
-kill_task_process() {  # kill_task_process <step> <run id>: SIGKILL, for the parent of the step
+# SIGKILL for the parent of the step. Its Spark is frozen first, so that SIGTERM
+# does not end it and the next task meets a step that is still there.
+kill_task_process() {  # kill_task_process <step> <run id>
   "${COMPOSE[@]}" exec -T airflow-scheduler python - "$@" <<'PY'
 import os, signal, sys
-found = []
+found, spark = [], []
 for pid in filter(str.isdigit, os.listdir("/proc")):
     try:
         command = open(f"/proc/{pid}/cmdline").read().split("\0")
-        parent, _, sid = map(int, open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1:4])
+        parent, group, sid = map(int, open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1:4])
     except OSError:
         continue
     if int(pid) == sid and "open_data_platform.lakehouse.medallion_build" in command and {*sys.argv[1:3]} <= {*command}:
-        found.append(parent)
-if len(found) != 1 or found[0] == 1:
+        found.append((parent, group))
+    elif "org.apache.spark.deploy.SparkSubmit" in command:
+        spark.append((int(pid), group))
+if len(found) != 1 or found[0][0] == 1 or [group for _, group in spark] != [found[0][1]]:
     sys.exit(1)
-os.kill(found[0], signal.SIGKILL)
+os.kill(spark[0][0], signal.SIGSTOP)
+os.kill(found[0][0], signal.SIGKILL)
 PY
 }
 next_waited() {  # next_waited <name>: the watch, and the log of the reconciliation
@@ -258,7 +264,7 @@ limit() {
   watch_steps silver "${run}" 90 > "${OUT}/killed.watch" &
   watched=$!
   sleep 3
-  need check "the task process is killed" kill_task_process silver "${run}"
+  need check "Spark is frozen and the task process is killed" until_true 30 kill_task_process silver "${run}"
   wait "${watched}"
   next_waited killed
   need check "the reconciliation is marked failed" mark_failed "${RECONCILE}" "${next}" dbt_reconcile
@@ -273,7 +279,7 @@ limit() {
   same "open checks" 0 "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM ${STATE}.layer_checks WHERE status <> 'passed'")"
 }
 
-(( $# )) || { sed -n '2,25p' "$0"; exit 2; }
+(( $# )) || { sed -n '2,26p' "$0"; exit 2; }
 for step in "$@"; do
   SCENARIO="${step}"
   log "== ${step}"
