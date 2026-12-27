@@ -1,8 +1,9 @@
-"""A task stopped from Airflow leaves nothing of its step behind (ODP-221).
+"""A stopped task leaves nothing of its step behind (ODP-221, ODP-223).
 
 Each test starts a real task process (``airflow_task_process.py``) and sends it
 what Airflow sends. The step is a child with a grandchild, as medallion_build
-is with Spark.
+is with Spark. ``trino_stop`` is a stand-in that records its calls;
+``tests/unit/lakehouse/test_trino_stop.py`` covers the real one.
 """
 
 from __future__ import annotations
@@ -32,10 +33,10 @@ def alive(pid):
         return False
     return state != "Z"
 """
-# Args: name, how the grandchild meets SIGTERM, seconds to run, pids to look for.
+# Args: name, how the grandchild meets SIGTERM, seconds, pids to look for, status.
 STEP = f"""{ALIVE}
 import json, signal, subprocess, sys, time
-name, on_term, seconds, others = sys.argv[1:5]
+name, on_term, seconds, others, status = sys.argv[1:6]
 survivors = [pid for pid in json.loads(others) if alive(pid)]
 code = "import signal, time; print('up', flush=True); time.sleep(60)"
 if on_term == "ignore":
@@ -43,10 +44,32 @@ if on_term == "ignore":
 grandchild = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
 grandchild.stdout.readline()
 with open(name + ".tmp", "w") as out:
-    json.dump({{"pids": [os.getpid(), grandchild.pid], "survivors": survivors}}, out)
+    json.dump({{"pids": [os.getpid(), grandchild.pid], "survivors": survivors,
+        "token": os.environ.get("ODP_STEP_TOKEN", "")}}, out)
 os.rename(name + ".tmp", name)
 time.sleep(float(seconds))
+sys.exit(int(status))
 """
+# What it was asked, and which steps had started and which processes ran then.
+TRINO_STOP = f"""{ALIVE}
+import glob, json, sys, time
+mode = open("trino.txt").read()
+steps = {{name: json.load(open(name))["pids"] for name in glob.glob("*.json")}}
+call = {{
+    "tokens": os.environ["ODP_STEP_TOKEN"].split(), "args": sys.argv[1:],
+    "steps": sorted(steps), "pid": os.getpid(),
+    "survivors": [pid for pids in steps.values() for pid in pids if alive(pid)],
+}}
+if mode == "slow":
+    time.sleep(2)
+with open("calls.txt", "a") as out:
+    print(json.dumps(call), file=out)
+if mode == "hang":
+    time.sleep(60)
+sys.exit(mode == "fail")
+"""
+OLDER = "a" * 32
+UNCONFIRMED = "statements of a stopped step may still run in Trino"
 
 
 class Tasks:
@@ -57,6 +80,12 @@ class Tasks:
         self.lock = folder / "gold.lock"
         self.processes: list[subprocess.Popen[str]] = []
         (folder / "step.py").write_text(STEP)
+        package = folder / "open_data_platform" / "lakehouse"
+        package.mkdir(parents=True)
+        for init in (package.parent, package):
+            (init / "__init__.py").touch()
+        (package / "trino_stop.py").write_text(TRINO_STOP)
+        self.trino("confirms")
         (folder / "bin").mkdir()
         (folder / "bin" / "python").symlink_to(sys.executable)
 
@@ -67,15 +96,18 @@ class Tasks:
         on_term: str = "die",
         seconds: float = 60,
         others: list[int] | None = None,
+        status: int = 0,
         **given: object,
     ) -> subprocess.Popen[str]:
+        step = [name, on_term, str(seconds), json.dumps(others or []), str(status)]
         given = {
             "dags": str(DAG_DIR),
             "repo": str(self.folder),
             "lock": str(self.lock),
             "grace": 1.5,
+            "stop_seconds": 10,
             "pool": "lakehouse_gold",
-            "args": ["step.py", name, on_term, str(seconds), json.dumps(others or [])],
+            "args": ["step.py", *step],
             **given,
         }
         env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
@@ -96,8 +128,26 @@ class Tasks:
         _until(path.exists, timeout, f"{name} was not written")
         return json.loads(path.read_text())
 
+    def trino(self, mode: str) -> None:
+        """What ``trino_stop`` does from now: confirms, fail, hang or slow."""
+        (self.folder / "trino.txt").write_text(mode)
+
+    def calls(self) -> list[dict]:
+        """The calls of ``trino_stop``, which never has an argument."""
+        path = self.folder / "calls.txt"
+        if not path.exists():
+            return []
+        calls = [json.loads(line) for line in path.read_text().splitlines()]
+        assert all(call.pop("args") == [] for call in calls)
+        return calls
+
+    def tokens(self) -> list[str]:
+        """The steps that the lock file calls not cleaned up."""
+        return self.lock.read_text().split()
+
     def close(self) -> None:
         pids = [p.pid for p in self.processes if p.poll() is None]
+        pids += [call["pid"] for call in self.calls()]
         for path in self.folder.glob("*.json"):
             pids += json.loads(path.read_text())["pids"]
         for pid in filter(_alive, pids):
@@ -137,6 +187,15 @@ def _assert_stopped(step: dict) -> None:
     assert [pid for pid in step["pids"] if _alive(pid)] == []
 
 
+def _assert_cancelled(tasks: Tasks, step: dict) -> None:
+    """Once, for this step, when nothing of it could send a statement."""
+    assert len(step["token"]) == 32
+    assert [(c["tokens"], c["survivors"]) for c in tasks.calls()] == [
+        ([step["token"]], [])
+    ]
+    assert tasks.tokens() == []
+
+
 @pytest.mark.parametrize("on_term", ["die", "ignore"])
 def test_sigterm_from_airflow_stops_the_whole_step(tasks, on_term) -> None:
     process = tasks.start(on_term=on_term)
@@ -147,6 +206,7 @@ def test_sigterm_from_airflow_stops_the_whole_step(tasks, on_term) -> None:
     # API server also ends in SIGTERM.
     assert outcome == "outcome up_for_retry RuntimeError", out
     _assert_stopped(step)
+    _assert_cancelled(tasks, step)
 
 
 def test_time_limit_keeps_its_retries_and_stops_the_step(tasks) -> None:
@@ -155,6 +215,7 @@ def test_time_limit_keeps_its_retries_and_stops_the_step(tasks) -> None:
     outcome, out = _end(process)
     assert outcome == "outcome up_for_retry AirflowTaskTimeout", out
     _assert_stopped(step)
+    _assert_cancelled(tasks, step)
 
 
 def test_time_limit_during_a_stop_does_not_cut_it_short(tasks) -> None:
@@ -186,9 +247,11 @@ def test_a_task_outside_the_pool_is_stopped_and_takes_no_lock(tasks) -> None:
     process = tasks.start(pool=None)
     step = tasks.step()
     assert not tasks.lock.exists()
+    assert step["token"] == ""
     process.send_signal(signal.SIGTERM)
     _end(process)
     _assert_stopped(step)
+    assert tasks.calls() == []
 
 
 def test_the_next_pooled_step_starts_after_the_stopped_one_is_gone(tasks) -> None:
@@ -204,6 +267,8 @@ def test_the_next_pooled_step_starts_after_the_stopped_one_is_gone(tasks) -> Non
     assert tasks.step("next.json")["survivors"] == []
     _end(first)
     _assert_stopped(step)
+    _assert_cancelled(tasks, step)
+    assert tasks.calls()[0]["steps"] == ["step.json"]
 
 
 def test_a_waiting_task_can_be_stopped(tasks) -> None:
@@ -240,6 +305,94 @@ def test_a_killed_task_process_leaves_the_stop_to_the_guard(
         assert _alive(grandchild)
         _until(lambda: _locks(lock), 10, "the lock was not released")
     _assert_stopped(step)
+    # The guard does not cancel: the next step does, before it starts.
+    assert tasks.calls() == []
+    assert tasks.tokens() == [step["token"]]
+    outcome, out = _end(tasks.start("next.json", seconds=0), timeout=40)
+    assert outcome == "outcome success NoneType", out
+    _assert_cancelled(tasks, step)
+    assert tasks.calls()[0]["steps"] == ["step.json"]
+
+
+@pytest.mark.parametrize("status", [0, 99])
+def test_a_step_that_ends_well_cancels_nothing(tasks, status) -> None:
+    _end(tasks.start(seconds=0, status=status), timeout=40)
+    assert tasks.step()["token"]
+    assert tasks.calls() == []
+    assert tasks.tokens() == []
+
+
+def test_a_step_that_fails_by_itself_is_cancelled(tasks) -> None:
+    outcome, out = _end(tasks.start(seconds=0, status=1), timeout=40)
+    assert outcome == "outcome up_for_retry RuntimeError", out
+    _assert_cancelled(tasks, tasks.step())
+
+
+@pytest.mark.parametrize("mode", ["fail", "hang"])
+def test_a_cancel_that_trino_does_not_confirm_is_logged_and_kept(tasks, mode) -> None:
+    tasks.trino(mode)
+    process = tasks.start(stop_seconds=1.5)
+    step = tasks.step()
+    process.send_signal(signal.SIGTERM)
+    outcome, out = _end(process)
+    assert outcome == "outcome up_for_retry RuntimeError", out
+    assert UNCONFIRMED in out
+    assert tasks.tokens() == [step["token"]]
+    # The next step tries, runs all the same, and leaves it to the one after.
+    outcome, out = _end(tasks.start("next.json", seconds=0, stop_seconds=1.5), 40)
+    assert outcome == "outcome success NoneType", out
+    assert UNCONFIRMED in out
+    assert tasks.tokens() == [step["token"]]
+    tasks.trino("confirms")
+    outcome, out = _end(tasks.start("last.json", seconds=0), 40)
+    assert UNCONFIRMED not in out
+    assert [call["tokens"] for call in tasks.calls()] == [[step["token"]]] * 3
+    assert tasks.tokens() == []
+
+
+def test_a_stopped_step_is_cancelled_with_the_unconfirmed_one_before(tasks) -> None:
+    tasks.lock.write_text(f"{OLDER}\n")
+    tasks.trino("fail")
+    process = tasks.start()
+    token = tasks.step()["token"]
+    assert tasks.tokens() == [OLDER, token]
+    tasks.trino("confirms")
+    process.send_signal(signal.SIGTERM)
+    _end(process)
+    assert [call["tokens"] for call in tasks.calls()] == [[OLDER], [OLDER, token]]
+    assert tasks.tokens() == []
+
+
+def test_neither_a_second_sigterm_nor_the_limit_cuts_the_cancel_short(tasks) -> None:
+    tasks.trino("slow")
+    process = tasks.start(limit=5)
+    step = tasks.step()
+    process.send_signal(signal.SIGTERM)
+    _until(lambda: not _alive(step["pids"][0]), 5, "the step was not stopped")
+    time.sleep(0.7)
+    process.send_signal(signal.SIGTERM)
+    time.sleep(0.1)
+    assert tasks.calls() == []  # it was still at work
+    _end(process)
+    _assert_cancelled(tasks, step)
+
+
+@pytest.mark.parametrize("by", ["stop", "limit"])
+def test_a_task_ended_while_it_cancels_for_the_one_before(tasks, by) -> None:
+    tasks.lock.write_text(f"{OLDER}\n")
+    tasks.trino("hang")
+    stop = by == "stop"
+    process = tasks.start(**({"stop_seconds": 2} if stop else {"limit": 3}))
+    _until(tasks.calls, 40, "the cancel did not start")
+    if stop:
+        process.send_signal(signal.SIGTERM)
+    outcome, out = _end(process, timeout=8)
+    error = "RuntimeError" if stop else "AirflowTaskTimeout"
+    assert outcome == f"outcome up_for_retry {error}", out
+    [call] = tasks.calls()
+    assert not _alive(call["pid"])
+    assert tasks.tokens() == [OLDER]
+    assert not (tasks.folder / "step.json").exists()
 
 
 def _locks(file) -> bool:

@@ -25,6 +25,7 @@ def main() -> None:
     ingest_common.REPO = given["repo"]
     ingest_common.LAKEHOUSE_LOCK = given["lock"]
     ingest_common.KILL_GRACE_SECONDS = given["grace"]
+    ingest_common.TRINO_STOP_SECONDS = given["stop_seconds"]
     task = ingest_common.python_task(
         "step",
         given["args"],

@@ -14,6 +14,7 @@ import os
 import signal
 import subprocess
 import time
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
@@ -55,7 +56,9 @@ RUN_INGESTION_TS = "{{ dag_run.run_after.isoformat() }}"
 LAKEHOUSE_GOLD_POOL = "lakehouse_gold"
 # Airflow frees the slot of a stopped task at once, before its step has ended.
 # The pooled tasks also share this lock, held until then. All of them run in the
-# scheduler's container (LocalExecutor).
+# scheduler's container (LocalExecutor). The file holds the token of the running
+# step, and of each step before it that may have left statements in Trino: the
+# next one cancels those before it starts (ODP-223).
 LAKEHOUSE_LOCK = "/tmp/odp-lakehouse-gold.lock"  # noqa: S108
 
 OLIST_SYNTH_CDC = "open_data_platform.ingestion.olist_synth_cdc"
@@ -120,6 +123,13 @@ KILL_GRACE_SECONDS = 10.0
 STEP_GUARD = str(Path(__file__).with_name("step_guard.py"))
 # How soon a stop is noticed.
 STOP_POLL_SECONDS = 0.2
+# dbt marks its queries with this variable (query-comment in dbt_project.yml),
+# so ``trino_stop`` finds the ones that a step left in Trino.
+STEP_TOKEN_ENV = "ODP_STEP_TOKEN"
+TRINO_STOP = "open_data_platform.lakehouse.trino_stop"
+# With the stop of the processes, this fits in the 60 seconds after which
+# Airflow kills the task process.
+TRINO_STOP_SECONDS = 30.0
 
 DEFAULT_ARGS: dict[str, object] = {
     "retries": 2,
@@ -173,7 +183,7 @@ def run_python_args(
     A stop from Airflow, an exception while waiting (Airflow timeout or any
     other) and a normal exit all end with the child's process group stopped,
     so Spark, Java, and dbt descendants do not outlive the task.
-    A statement that dbt already sent to Trino can still finish there
+    What a pooled step that did not end well still runs in Trino is cancelled
     (ODP-223).
     ``skip_exit_code`` turns that status into a skipped task;
     ``fail_exit_code`` into a failure without retries (a deterministic
@@ -219,14 +229,22 @@ def _run_python(args: tuple[object, ...], *, lakehouse: bool = False) -> int:
     command = ["python", *(str(arg) for arg in args)]
     with _lakehouse_lock() if lakehouse else nullcontext() as lock:
         _raise_if_stopped()
+        env, token = dict(os.environ), uuid.uuid4().hex
+        if lock is not None:
+            _cancel_trino_statements(lock)
+            _raise_if_stopped()
+            env[STEP_TOKEN_ENV] = token
+            _write_tokens(lock, [*_read_tokens(lock), token])
         process = subprocess.Popen(
             command,
             cwd=REPO,
+            env=env,
             start_new_session=True,
             # For the moment before the guard has it.
             pass_fds=() if lock is None else (lock,),
         )
         guard = None
+        returncode = None
         try:
             try:
                 guard = _start_guard(process.pid, lock)
@@ -247,6 +265,10 @@ def _run_python(args: tuple[object, ...], *, lakehouse: bool = False) -> int:
                         f"the step guard failed (status {guard.returncode})",
                         flush=True,
                     )
+            if lock is not None and returncode in (0, SKIP_EXIT_CODE):
+                _write_tokens(lock, [t for t in _read_tokens(lock) if t != token])
+            elif lock is not None and gone:
+                _cancel_trino_statements(lock)
 
 
 def _start_guard(pgid: int, lock: int | None) -> subprocess.Popen[bytes]:
@@ -285,6 +307,44 @@ def _lakehouse_lock() -> Iterator[int]:
         yield lock
     finally:
         os.close(lock)
+
+
+def _cancel_trino_statements(lock: int) -> None:
+    """Cancel what the steps named in the lock file still run in Trino.
+
+    They stay in the file until Trino confirms, so the next step tries again.
+    """
+    tokens = _read_tokens(lock)
+    if not tokens:
+        return
+    try:
+        status = subprocess.run(
+            ["python", "-m", TRINO_STOP],
+            cwd=REPO,
+            env={**os.environ, STEP_TOKEN_ENV: " ".join(tokens)},
+            check=False,
+            timeout=TRINO_STOP_SECONDS,
+        ).returncode
+    except subprocess.TimeoutExpired:
+        status = None
+    if status == 0:
+        _write_tokens(lock, [])
+    else:
+        print(
+            "statements of a stopped step may still run in Trino "
+            "(docs/architecture/airflow-local.md)",
+            flush=True,
+        )
+
+
+def _read_tokens(lock: int) -> list[str]:
+    return os.pread(lock, os.fstat(lock).st_size, 0).decode().split()
+
+
+def _write_tokens(lock: int, tokens: list[str]) -> None:
+    data = "".join(f"{token}\n" for token in tokens).encode()
+    os.pwrite(lock, data, 0)
+    os.ftruncate(lock, len(data))
 
 
 def execution_id_param() -> Param:
