@@ -44,6 +44,7 @@ None recorded yet.
 
 - Stream-specific metrics wait for `cdc-streaming`.
 - The 30 days of the stream service log count from its upload, so a log that waited on the checkpoint volume can exist for up to about 60 days, and stays there while the service never starts ([ODP-220](../architecture/service-log.md#the-30-days)). Nothing alerts on a failed upload.
+- With the telemetry simulator running, that log grows by about 26 MB an hour, up to about 19 GB in 30 days (estimated from three triggers). 90% of it is four kinds of Spark `INFO` lines about single tasks ([ODP-220](../architecture/service-log.md#size)).
 
 ## Risks
 
