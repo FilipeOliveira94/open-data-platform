@@ -99,7 +99,7 @@ def _stamp(moment: datetime) -> str:
 
 
 class StepLineage:
-    """The events of one attempt of a step. No method raises."""
+    """The events of one attempt of a step. No method raises on its main thread."""
 
     def __init__(
         self,
