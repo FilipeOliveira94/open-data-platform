@@ -287,7 +287,7 @@ time_limit() {
   need check "timed-out: the first try failed" wait_ti "${TRANSFORM}" "${run}" bronze up_for_retry 180
   same "timed-out: nothing of the step still runs" 0 "$(spark_processes)"
   airflow_line timed-out bronze bronze terminated
-  check "Airflow's reason is the time limit" grep -q -i "timeout" "${OUT}/timed-out-bronze-1.log"
+  check "Airflow's reason is the time limit" grep -q "Process timed out" "${OUT}/timed-out-bronze-1.log"
   "${COMPOSE[@]}" --profile orchestration stop airflow-scheduler > /dev/null 2>&1  # no retry
 }
 
@@ -354,7 +354,7 @@ sound() {
 values() {
   pgq "${CATALOG_DB}" "SELECT error_type, error_message FROM ${STATE}.step_runs WHERE status = 'failed'" > "${OUT}/rows.txt"
   same "lines collected" 7 "$(grep -c '^event=step_failed' "${OUT}/lines.txt")"
-  check "$(grep -c . "${OUT}/rows.txt") failed rows in step_runs, 6 or more" test "$(grep -c . "${OUT}/rows.txt")" -ge 6
+  same "failed rows in step_runs, all but the PostgreSQL login" 6 "$(grep -c . "${OUT}/rows.txt")"
   # Reads the values from the environment and prints names and counts only.
   VALUE_A="${WRONG_KEY}" VALUE_B="${TEST_EMAIL}" uv run python -c '
 import os, sys
