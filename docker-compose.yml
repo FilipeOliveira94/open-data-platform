@@ -666,7 +666,7 @@ services:
       - ./.local/spark-ivy:/tmp/.ivy2
       - odp_stream_checkpoints:/opt/odp/checkpoints
     working_dir: /opt/odp/repo
-    entrypoint: ["/opt/odp/spark/run_spark_kafka.sh", "telemetry_bronze.py"]
+    entrypoint: ["python", "-m", "open_data_platform.streaming.telemetry_bronze_service"]
     command: ["run"]
     # Healthy while a query wrote its progress in the last 10 minutes (idle
     # queries report every few seconds too).

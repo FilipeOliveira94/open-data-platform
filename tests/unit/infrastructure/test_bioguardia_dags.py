@@ -181,7 +181,7 @@ def test_poke_maps_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:
     from airflow.sdk.exceptions import AirflowFailException
 
     codes = iter([0, 75, 76, 3])
-    monkeypatch.setattr(ingest_common, "_run_python", lambda args, **_: next(codes))
+    monkeypatch.setattr(ingest_common, "_run_python", lambda *_, **__: next(codes))
     kwargs = {"wait_exit_code": 75, "fail_exit_codes": (76, 77)}
     assert ingest_common.poke_python_args("-m", "x", **kwargs) is True
     assert ingest_common.poke_python_args("-m", "x", **kwargs) is False
@@ -190,6 +190,6 @@ def test_poke_maps_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError):
         ingest_common.poke_python_args("-m", "x", **kwargs)
 
-    monkeypatch.setattr(ingest_common, "_run_python", lambda args, **_: 77)
+    monkeypatch.setattr(ingest_common, "_run_python", lambda *_, **__: 77)
     with pytest.raises(AirflowFailException):
         ingest_common.run_python_args("-m", "x", fail_exit_code=77)

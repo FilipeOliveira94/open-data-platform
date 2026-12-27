@@ -586,7 +586,7 @@ To refresh now, trigger it: `airflow dags trigger watershed_gold_hourly`. To sto
 
 Every `medallion_build` step, from Make or from `transform_lakehouse`, records its run in `lakehouse_state` in the catalog database ([ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md)). `run_label` is the Airflow run id unchanged, or `make-<UTC time>` for Make. Rows written before ODP-54 have `_` in place of `:` and `+`.
 
-A failed step also ends its log with one line, `event=step_failed …`, that holds the same run id, error type and message ([failure line](failure-log.md), ODP-54).
+A failed step also ends its log with one line, `event=step_failed …`, that holds the same run id, error type and message ([failure line](failure-log.md), ODP-54). When the step died without writing it, the Airflow wrapper does (ODP-219).
 
 | Table | Grain | Columns |
 | --- | --- | --- |
