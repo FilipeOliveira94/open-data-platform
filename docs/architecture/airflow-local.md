@@ -267,9 +267,16 @@ Airflow kills the task process itself 60 seconds after its `SIGTERM`, but only 5
 
 Airflow frees the pool slot when the task is marked, before the step has ended. So the pooled tasks also share a file lock, `/tmp/odp-lakehouse-gold.lock` in the scheduler container, where LocalExecutor runs them all. The task process and the guard hold it until no process of the step is left, even if the task process was killed. (After a kill, Airflow 3.4 also keeps the slot for up to 60 seconds while the step holds the task's output.) The next pooled task, of another run or a retry, waits for it and writes `waiting for the previous lakehouse_gold step to end` to its log. The wait counts towards its time limit; if it does not end, restart `airflow-scheduler`, which ends every process of a step. Steps started by Make run in another container and do not take the lock.
 
-**Limit:** a statement that a stopped `dbt_build`, `stage_quarantine`, `gold_watershed` or `dbt_reconcile` already sent to Trino can go on there and write its table after the step has ended; Trino drops a statement whose client is gone after 5 minutes ([ODP-223](https://github.com/FilipeOliveira94/open-data-platform/issues/223)). After stopping one of them, wait 5 minutes before you start the next run. A retry does not wait that long: it starts 2 minutes after a time limit or an outage, so it can still meet the old statement.
+dbt dies of a stop without cancelling its statements, and Trino goes on with them for up to 5 minutes. So the wrapper also cancels them ([ODP-223](https://github.com/FilipeOliveira94/open-data-platform/issues/223)):
 
-`tests/unit/infrastructure/test_stopped_step.py` stops and kills real task processes through Airflow's own task runner. `scripts/odp_221_stop_check.sh` does the same to `silver` on a live stack.
+- Each pooled step gets a random token in `ODP_STEP_TOKEN`. dbt writes it into a comment of every query (`query-comment` in `dbt/dbt_project.yml`), and the wrapper writes it into the lock file.
+- When the step is stopped, passes its time limit or fails by itself, the wrapper runs `open_data_platform.lakehouse.trino_stop` once no process of the step is left. It cancels the running dbt queries with that token, waits for their end and logs `trino_stop: <n> statements cancelled in Trino`. Queries of any other client go on, a dbt run by hand included.
+- The token leaves the lock file when the step ends well or Trino confirms the end. A token still there, for example after a killed task process, makes the next pooled step cancel first, before it starts.
+- Each attempt takes 30 seconds at most. Without a confirmation the log says `statements of a stopped step may still run in Trino`. The next step then goes on, and later ones try again.
+
+**Limit:** in three cases a statement can still write its table after its step has ended, until Trino drops it after 5 minutes: the log has the line above; the task process was killed and no pooled step followed; the `airflow-scheduler` container was recreated, which loses the lock file (a restart keeps it). Wait 5 minutes then before you start a step with Make. After a recreated container, wait before a new run too. Steps started by Make have no token, so stopping one leaves its statements running.
+
+`tests/unit/infrastructure/test_stopped_step.py` stops and kills real task processes through Airflow's own task runner. `scripts/odp_221_stop_check.sh` does the same to `silver` and `dbt_build` on a live stack.
 
 ## Verification (2026-11-13, P3-03)
 
@@ -586,7 +593,7 @@ To refresh now, trigger it: `airflow dags trigger watershed_gold_hourly`. To sto
 
 Every `medallion_build` step, from Make or from `transform_lakehouse`, records its run in `lakehouse_state` in the catalog database ([ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md)). `run_label` is the Airflow run id unchanged, or `make-<UTC time>` for Make. Rows written before ODP-54 have `_` in place of `:` and `+`.
 
-A failed step also ends its log with one line, `event=step_failed …`, that holds the same run id, error type and message ([failure line](failure-log.md), ODP-54). When the step died without writing it, the Airflow wrapper does (ODP-219).
+A failed step also ends its log with one line, `event=step_failed …`, that holds the same run id, error type and message ([failure line](failure-log.md), ODP-54). When the step died without writing it, the Airflow wrapper does (ODP-219). In a task log, lines of the wrapper ([the cancel in Trino](#stopping-a-task-odp-221)) and of Airflow can follow it.
 
 | Table | Grain | Columns |
 | --- | --- | --- |

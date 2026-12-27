@@ -285,6 +285,21 @@ def test_every_step_is_stopped_with_its_task(dagbag) -> None:
         ), task.task_id
 
 
+def test_stop_settings_agree_with_the_package_and_fit_airflows_limit() -> None:
+    """ODP-223: the wrapper and ``trino_stop`` share no import."""
+    import ingest_common
+    import step_guard
+
+    from open_data_platform.lakehouse import trino_stop
+
+    assert ingest_common.TRINO_STOP == trino_stop.__name__
+    assert ingest_common.STEP_TOKEN_ENV == trino_stop.STEP_TOKEN_ENV
+    assert trino_stop.BUDGET_SECONDS < ingest_common.TRINO_STOP_SECONDS
+    # [core] killed_task_cleanup_time is 60 seconds; its value differs in tests.
+    processes = ingest_common.KILL_GRACE_SECONDS + step_guard.KILLED_SECONDS
+    assert processes + ingest_common.TRINO_STOP_SECONDS <= 60 - 10
+
+
 def _core_timetable(dag):
     from airflow.serialization.encoders import coerce_to_core_timetable
 

@@ -12,6 +12,10 @@ analysis-paths: ["analyses"]
 target-path: "target"
 clean-targets: ["target", "dbt_packages"]
 
+# On every query. odp_step is the token of the Airflow task that runs dbt:
+# lakehouse/trino_stop.py cancels the queries of a stopped step by it (ODP-223).
+query-comment: "dbt {{ node.unique_id if node else connection_name }} odp_step={{ env_var('ODP_STEP_TOKEN', '') }}"
+
 vars:
   warehouse_bucket: "odp-warehouse"
   gold_location_prefix: "gold"
