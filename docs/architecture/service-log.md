@@ -79,6 +79,27 @@ The service sets a lifecycle rule on the bucket at every start, for the keys und
 
 The days count from the upload. A file that waited on the volume for more than 30 days is deleted at the next start and not uploaded, and that start's log says so. So a text can exist for up to about 60 days when its upload was late, and a file stays on the volume as long as the service never starts.
 
+## Size
+
+Measured on 2026-12-27 on the local stack, with the telemetry simulator at scale 1:
+
+| Log of | Lines | Size |
+| --- | --- | --- |
+| A start without new data | about 630 | 80 KB |
+| One trigger (every 2 minutes) with about 34,000 new rows | about 6,000 | 0.9 MB |
+
+Estimated from three such triggers: 26 MB an hour, and up to about 19 GB in the bucket after 30 days without a break. 200 MB is then about 7 hours without MinIO. Four kinds of Spark `INFO` lines about single tasks (`TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor`, `DataWritingSparkTask`) are 90% of it.
+
 ## Checks
 
-`tests/unit/streaming/test_service_log.py` covers the masking, the keys, the upload and each row of "When something goes wrong". The live check is `scripts/odp_220_service_log_check.sh`.
+`tests/unit/streaming/test_service_log.py` covers the masking, the keys, the upload and each row of "When something goes wrong".
+
+`scripts/odp_220_service_log_check.sh` is the live check, on its own Compose project. It passed on 2026-12-27:
+
+| Step | What was observed |
+| --- | --- |
+| `gone` | Spark was killed and the container removed: the failure line and the end line are in the bucket. `docker stop` took 1 second, with exit status 143 |
+| `down` | The same with MinIO stopped: the failure line waited on the volume, and the next start uploaded it |
+| `values` | A made-up CPF, e-mail and password were in `docker logs`, and only their masks in the bucket |
+| `stream` | The queries went on with a bucket name MinIO refuses, and with no room for the log |
+| `keep` | MinIO reports 30 to 31 days for a real log, and deleted an object under the same rule with a past date. The file changed with the hour |

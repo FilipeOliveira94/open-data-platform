@@ -66,7 +66,8 @@ in_volume() { "${RUN[@]}" --entrypoint sh stream-checkpoints-init -c "$1" 2> /de
 progress() { docker exec "$(container)" sh -c 'cat /opt/odp/checkpoints/bronze/progress/*.json 2> /dev/null | cksum'; }
 reported() { docker exec "$(container)" sh -c 'find /opt/odp/checkpoints/bronze/progress -name "*.json" -newer /etc/hostname 2> /dev/null | grep -q .'; }
 changed() { local new; new="$(progress)" && [[ -n "${new}" && "${new}" != "$1" ]]; }
-moves() { until_true 90 changed "$(progress)"; }
+# A query triggers every 120 seconds.
+moves() { until_true 150 changed "$(progress)"; }
 up() {  # up [compose flags...]: the service, until its queries report
   quiet "${COMPOSE[@]}" "$@" up -d --no-deps telemetry-bronze && until_true 240 reported
 }
