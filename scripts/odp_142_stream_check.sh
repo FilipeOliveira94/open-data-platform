@@ -133,7 +133,7 @@ idle() {
 }
 compare() {
   need_day
-  check "${DAY} equals the planted lists, the simulator and Bronze" \
+  check "${DAY} equals the evaluation lists, the simulator and Bronze" \
     timed "${TAG}-compare" uv run python scripts/odp_142_planted_compare.py --day "${DAY}"
   while IFS= read -r line; do log "    ${line}"; done < "${OUT}/${TAG}-compare.out"
 }
@@ -201,7 +201,7 @@ loss() {
     check "deleted ${n} events of one device from ${table##*__}" test "${n:-0}" -gt 0
     lost=$((lost + n))
   done
-  dbt_r2 "${TAG}-loss" build || log "FAIL build after the planted loss"
+  dbt_r2 "${TAG}-loss" build || log "FAIL build after ${lost} events were deleted"
   check "the ${lost} deleted events are the unexplained loss" \
     test "$(q "SELECT sum(records) FROM ${R}.${FINDINGS} WHERE reason = 'unexplained_loss'")" = "${lost}"
   if dbt_r2 "${TAG}-loss" reconcile; then

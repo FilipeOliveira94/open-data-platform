@@ -118,8 +118,8 @@ print("edited 1 sidecar")
 plant() {  # plant <round>: a synthetic sidecar next to each raw object of the round
   # None of these sources has invalid records on a fresh stack, and the Olist
   # CSVs that do are not staged in this checkout. The sidecars carry the
-  # ingestion's layout and line shape, a planted reason and fake keys
-  # (planted-<n>), never a value from the raw object. They land after the
+  # ingestion's layout and line shape, a reason of their own and fake keys
+  # (sample-<n>), never a value from the raw object. They land after the
   # Silver checks, so Silver and its gate are unchanged; stage-quarantine
   # reads only sidecars, so it sees what an ingestion with invalid records
   # would have written.
@@ -129,7 +129,7 @@ from open_data_platform.object_storage import client_from_env
 tag = sys.argv[1]
 bucket = os.environ.get("ODP_RAW_BUCKET", "odp-raw")
 client = client_from_env(os.environ)
-planted = 0
+written = 0
 for prefix in ("raw/ibge_localidades/municipios/", "raw/dummyjson_products/products/",
                "raw/olist_synth_cdc/orders/"):
     kwargs = {"Bucket": bucket, "Prefix": prefix}
@@ -140,20 +140,20 @@ for prefix in ("raw/ibge_localidades/municipios/", "raw/dummyjson_products/produ
             name = key.rsplit("/", 1)[-1]
             if f"-{tag}/" not in key or name.startswith("_"):
                 continue
-            lines = 3 + planted % 3
+            lines = 3 + written % 3
             body = "".join(
-                json.dumps({"record_index": i, "reason": "odp148_planted", "field": "planted",
-                            "primary_key": {"id": f"planted-{i}"}}) + "\n"
+                json.dumps({"record_index": i, "reason": "odp148_sidecar", "field": "sample",
+                            "primary_key": {"id": f"sample-{i}"}}) + "\n"
                 for i in range(lines)
             ).encode()
             sidecar = "quarantine/" + key.removeprefix("raw/") + ".jsonl"
             client.put_object(Bucket=bucket, Key=sidecar, Body=body,
                               ContentType="application/x-ndjson")
-            planted += 1
+            written += 1
         if not page.get("IsTruncated"):
             break
         kwargs["ContinuationToken"] = page["NextContinuationToken"]
-print(f"planted {planted} sidecars")
+print(f"wrote {written} sidecars")
 ' "$1-${TAG}"
 }
 land() {  # land <round>: one new execution of each source that writes sidecars
@@ -179,7 +179,7 @@ seed() {
   timed source-roles make source-roles
   land seed
   upstream "odp148-seed-$TAG"
-  timed plant-seed plant seed
+  timed sidecars-seed plant seed
   stage "odp148-seed-$TAG"
   check "the first run takes the full path" \
     grep -q "full restage (no staged sidecar registered)" "${OUT}/odp148-seed-$TAG-stage-quarantine.out"
@@ -195,7 +195,7 @@ scenario_growth() {
     before=$(registry | awk '{print $1}')
     land "${round}"
     upstream "odp148-g${round}-$TAG"
-    timed "plant-${round}" plant "${round}"
+    timed "sidecars-${round}" plant "${round}"
     stage "odp148-g${round}-$TAG"
     after=$(registry | awk '{print $1}')
     listed=$(field "odp148-g${round}-$TAG" listed)
@@ -284,7 +284,7 @@ scenario_drift() {
   local key
   # A synthetic row under a key no sidecar has: what a lost registry write
   # for a since-deleted sidecar would leave.
-  trino "INSERT INTO iceberg.gold_staging.quarantine_findings VALUES ('odp148_drift', 'planted', 'odp148_drift.planted', 'odp148_planted', NULL, '{}', 0, 'quarantine/odp148_drift/planted/dt=2026-12-10/execution_id=drift/x.jsonl', 'drift', 'flagged', 0)" > /dev/null
+  trino "INSERT INTO iceberg.gold_staging.quarantine_findings VALUES ('odp148_drift', 'sample', 'odp148_drift.sample', 'odp148_sidecar', NULL, '{}', 0, 'quarantine/odp148_drift/sample/dt=2026-12-10/execution_id=drift/x.jsonl', 'drift', 'flagged', 0)" > /dev/null
   key=$(pgq "${CATALOG_DB}" "SELECT quarantine_object_key FROM lakehouse_state.quarantine_stagings WHERE finding_count >= 2 ORDER BY 1 LIMIT 1")
   if ! require "a sidecar with two findings or more" "${key}"; then return; fi
   timed edit-drift sidecar_edit first-line "${key}"
@@ -297,7 +297,7 @@ scenario_drift() {
   check "the registry is not written" diff -q "${OUT}/drift-registry-before.txt" "${OUT}/drift-registry-after.txt"
   stage "odp148-recover-$TAG" --full-rebuild
   check "a full rebuild recovers" test "$?" -eq 0
-  check "the planted row is gone" test "$(trino "SELECT count(*) FROM iceberg.gold_staging.quarantine_findings WHERE source_id = 'odp148_drift'" | tr -d '"')" -eq 0
+  check "the row the registry did not know is gone" test "$(trino "SELECT count(*) FROM iceberg.gold_staging.quarantine_findings WHERE source_id = 'odp148_drift'" | tr -d '"')" -eq 0
   check_total
 }
 

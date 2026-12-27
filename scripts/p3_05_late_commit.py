@@ -1,4 +1,4 @@
-"""P3-05 live check helper: plant a late commit and count olist-synth windows.
+"""P3-05 live check helper: write a late commit and count olist-synth windows.
 
 Run from the repository root with the PostgreSQL settings in the
 environment (``.env`` or ``.env.example``):
@@ -47,7 +47,7 @@ def plant(updated_at: datetime) -> None:
             (f"p3-05-late-{uuid.uuid4()}", 1000, "sao paulo", "SP", updated_at),
         )
         connection.commit()
-    print("planted\t1")
+    print("committed\t1")
 
 
 def count(start: datetime, end: datetime) -> None:
