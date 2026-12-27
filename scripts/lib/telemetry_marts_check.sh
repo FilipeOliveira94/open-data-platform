@@ -275,12 +275,12 @@ tm_failed_mart() {
     held="$(tm_snapshots | grep "^${T_RECORD#*.} ")"
     rm -rf "${OUT}/broken"; cp -R dbt "${OUT}/broken"
     file="$(find dbt/models -name "${mart#*.}.sql")"
-    { echo '{% if execute %}{{ exceptions.raise_compiler_error("live check drill") }}{% endif %}'; cat "${file}"; } \
+    { echo '{% if execute %}{{ exceptions.raise_compiler_error("this model does not compile") }}{% endif %}'; cat "${file}"; } \
       > "${OUT}/broken/${file#dbt/}"
     if PROJECT_DIR="${OUT}/broken" tm_build "${T_TAG}-fail-${mart#*.}"; then
       check "${mart#*.}: the build failed" false
     else
-      check "${mart#*.}: the build failed in it" grep -q "live check drill" "${OUT}/${T_TAG}-fail-${mart#*.}.out"
+      check "${mart#*.}: the build failed in it" grep -q "this model does not compile" "${OUT}/${T_TAG}-fail-${mart#*.}.out"
     fi
     same "${mart#*.}: the record has no new snapshot" "${held}" "$(tm_snapshots | grep "^${T_RECORD#*.} ")"
     check "${mart#*.}: the next good build" tm_build "${T_TAG}-fail-${mart#*.}-good"

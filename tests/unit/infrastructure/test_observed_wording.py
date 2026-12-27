@@ -18,15 +18,27 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / "scripts"
 SIMULATOR = ROOT / "src" / "open_data_platform" / "simulators" / "bioguardia"
 WORDS = re.compile(
-    r"\b(planted|inject(ed|ion|s)?|faults?|faulty|defects?|defective|sabotaged?|"
-    r"tampered|deliberate(ly)?|on purpose)\b",
+    r"\b(plant(ed)?|inject(ed|ion|s)?|faults?|faulty|defects?|defective|sabotaged?|"
+    r"tampered|deliberate(ly)?|on purpose|forced (\w+ )?(failure|write|error)|"
+    r"drill(?! (PASS|FAIL)\b))\b"
+    # A counter that is printed by its name, such as ``planted_days``.
+    # The Gold columns of planted seedlings are not one.
+    r"|(?-i:\bplanted_(?!compare|month)|not_planted\b)",
     re.IGNORECASE,
 )
-QUOTED = re.compile(r'"[^"]*"|(?<=timed )\S+')
+# Quoted text, the label of ``timed`` and the words after ``echo`` and ``log``.
+QUOTED = re.compile(
+    r'"[^"]*"|\'[^\']*\'|\btimed\s+[^\s"]+|\b(?:echo|log|printf)\s+[^\s"\'][^|>]*'
+)
+# A file, a variable, or a call such as ``"$(plant batch)"``, is a name.
+NAMES = re.compile(r"\S*(/|\.(json|py|sh|sql|out|log)\b)\S*|\$[({]\w+")
 
 
 def _python(text: str) -> Iterator[str]:
-    """The prose of a module: strings with a space, without the docstrings."""
+    """The prose of a module: strings with a space, without the docstrings.
+
+    A string without one is a name; a counter's name is prose, since it is printed.
+    """
     tree = ast.parse(text)
     skip = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
     parts = (n.values for n in ast.walk(tree) if isinstance(n, ast.JoinedStr))
@@ -41,7 +53,7 @@ def _python(text: str) -> Iterator[str]:
             value = "" if id(node) in skip else node.value
         else:
             continue
-        if " " in value.strip():
+        if re.search(r"\s", value.strip()) or "_" in value:
             yield value
 
 
@@ -53,7 +65,11 @@ def _shell(text: str) -> Iterator[str]:
 
 def _found(path: Path, text: str) -> list[str]:
     strings = _python(text) if path.suffix == ".py" else _shell(text)
-    return [f"{path.name}: {value}" for value in strings if WORDS.search(value)]
+    return [
+        f"{path.name}: {value}"
+        for value in strings
+        if WORDS.search(NAMES.sub(" ", value))
+    ]
 
 
 def _sources() -> list[Path]:
@@ -76,7 +92,14 @@ def test_no_log_text_says_a_defect_was_planted() -> None:
         ("a.py", 'print("file " "defects")'),
         ("a.sh", '  log "  fault: trino stopped"'),
         ("a.sh", 'check "x" timed "$1-planted" run'),
+        ("a.py", r'print("planted\t1")'),
+        ("a.py", 'counts = {"planted_days": 1, "quarantined_not_planted": 0}'),
         ("a.sh", "timed r2-planted run"),
+        ("a.sh", "timed plant-seed run"),
+        ("a.sh", '  log "  plant removed"'),
+        ("a.sh", "echo '### planted failure on orders'"),
+        ("a.sh", "echo planted 3 rows"),
+        ("a.sh", 'echo "== 1. forced Silver failure"'),
     ],
 )
 def test_such_a_text_is_found(name: str, text: str) -> None:
@@ -85,4 +108,11 @@ def test_such_a_text_is_found(name: str, text: str) -> None:
 
 def test_names_and_comments_are_not_log_text() -> None:
     assert not _found(Path("a.py"), '"""A planted row."""\nread(f"{day}/planted.json")')
-    assert not _found(Path("a.sh"), '  # a planted "row"\nrun a_planted_compare.py')
+    shell = (
+        '  # a planted "row"',
+        "run a_planted_compare.py",
+        'read "${OUT}/planted.json"',
+        'same "one check is open" 1 "$(plant "${kind}" failed)"',
+        'check "planting survival" run',
+    )
+    assert not _found(Path("a.sh"), "\n".join(shell))

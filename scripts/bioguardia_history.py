@@ -461,7 +461,7 @@ def land_days(
                 except landing.DropRejected as exc:
                     if (source, day) not in REJECTED:
                         raise HistoryError(f"unplanned rejection: {exc}") from exc
-                    print(f"rejected as planned: {exc}", flush=True)
+                    print(f"rejected, as REJECTED lists:{exc}", flush=True)
                     continue
                 if (source, day) in REJECTED:
                     msg = f"{label} landed, but REJECTED lists it"

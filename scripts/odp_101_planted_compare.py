@@ -406,7 +406,7 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
         print(f"R3 listed {label}: {count}")
     for label, count in sorted(explained.items()):
         print(f"R3 finding {label}: {count}")
-    print(f"R3 listed cases not found:{dict(missed) or 'none'}")
+    print(f"R3 listed cases not found: {dict(missed) or 'none'}")
     print(f"R3 findings not explained: {dict(unexplained) or 'none'}")
     return not missed and not unexplained and bool(cases)
 

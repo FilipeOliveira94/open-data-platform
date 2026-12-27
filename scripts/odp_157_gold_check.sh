@@ -239,7 +239,7 @@ kill_round() {  # r5: kill the dbt build once it starts a new model, then retry
   done
   docker ps --filter "label=com.docker.compose.service=spark" --format '{{.Names}}' | grep -- '-run-' | xargs -r docker kill > /dev/null
   q "SELECT query_id FROM system.runtime.queries WHERE state IN ('RUNNING', 'QUEUED', 'PLANNING') AND regexp_like(query, 'bioguardia_(restoration|operations)')" \
-    | while read -r qid; do [[ -n "${qid}" ]] && q "CALL system.runtime.kill_query(query_id => '${qid}', message => 'odp-157 drill')" > /dev/null; done
+    | while read -r qid; do [[ -n "${qid}" ]] && q "CALL system.runtime.kill_query(query_id => '${qid}', message => 'query ended')" > /dev/null; done
   wait "${pid}"
   log "  killed the dbt build after $(grep -oE "START sql table model [a-z_.]+" "${OUT}/${label}-killed-dbt-build.out" | tail -n 1)"
   for t in "${NEW[@]}"; do q "SELECT count(*) FROM iceberg.${t}" | grep -qE '^[0-9]+$' && readable=$((readable + 1)); done
@@ -250,7 +250,7 @@ kill_round() {  # r5: kill the dbt build once it starts a new model, then retry
   # A CREATE OR REPLACE that fails during execution (what dbt-trino runs
   # for a table with on_table_exists: replace) leaves the table as it was.
   q "CREATE OR REPLACE TABLE ${K}.probe AS SELECT * FROM ${R}.mart_bioguardia_carbon_stock" > /dev/null
-  q "CREATE OR REPLACE TABLE ${K}.probe AS SELECT zone_id, month_start, CASE WHEN surveys >= 0 THEN cast(fail('odp-157 drill') AS bigint) END AS surveys FROM ${R}.mart_bioguardia_carbon_stock" > /dev/null
+  q "CREATE OR REPLACE TABLE ${K}.probe AS SELECT zone_id, month_start, CASE WHEN surveys >= 0 THEN cast(fail('surveys out of range') AS bigint) END AS surveys FROM ${R}.mart_bioguardia_carbon_stock" > /dev/null
   LABEL="${label}"
   compare "a failed CREATE OR REPLACE left the probe table unchanged" \
     "SELECT * FROM ${K}.probe" "SELECT * FROM ${R}.mart_bioguardia_carbon_stock"

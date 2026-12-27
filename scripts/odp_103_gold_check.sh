@@ -297,7 +297,7 @@ kill_round() {  # r7: kill the dbt build during the species MERGE, then retry
     kill -0 "${pid}" 2>/dev/null || break
   done
   docker ps --filter "label=com.docker.compose.service=spark" --format '{{.Names}}' | grep -- '-run-' | xargs -r docker kill > /dev/null
-  [[ -n "${qid}" ]] && q "CALL system.runtime.kill_query(query_id => '${qid}', message => 'odp-103 drill')" > /dev/null
+  [[ -n "${qid}" ]] && q "CALL system.runtime.kill_query(query_id => '${qid}', message => 'query ended')" > /dev/null
   wait "${pid}"
   after="$(q "SELECT snapshot_id FROM ${B}.\"mart_bioguardia_species_activity\$snapshots\" ORDER BY committed_at DESC LIMIT 1")"
   log "  killed dbt build after ${waited}s with the species MERGE running (query found: ${qid:+yes}); species activity committed: $([[ "${before}" == "${after}" ]] && echo no || echo yes)"

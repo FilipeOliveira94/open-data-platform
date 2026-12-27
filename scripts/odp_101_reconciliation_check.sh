@@ -209,7 +209,7 @@ kill_round() {  # r7: kill the dbt build during the lineage MERGE, then retry
     kill -0 "${pid}" 2>/dev/null || break
   done
   docker ps --filter "label=com.docker.compose.service=spark" --format '{{.Names}}' | grep -- '-run-' | xargs -r docker kill > /dev/null
-  [[ -n "${qid}" ]] && q "CALL system.runtime.kill_query(query_id => '${qid}', message => 'odp-101 drill')" > /dev/null
+  [[ -n "${qid}" ]] && q "CALL system.runtime.kill_query(query_id => '${qid}', message => 'query ended')" > /dev/null
   wait "${pid}"
   after="$(latest_snapshot mart_bioguardia_export_lineage)"
   check "r7: the lineage MERGE was running when the build was killed" test -n "${qid}"

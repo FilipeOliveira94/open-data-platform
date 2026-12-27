@@ -175,7 +175,7 @@ project_failing_at() {  # project_failing_at <model>
   local file
   rm -rf "${OUT}/broken"; cp -r dbt "${OUT}/broken"
   file="$(find "${OUT}/broken/models" -name "$1.sql")"
-  { echo '{% if execute %}{{ exceptions.raise_compiler_error("odp-201 drill") }}{% endif %}'; cat "dbt/${file#"${OUT}/broken/"}"; } > "${file}"
+  { echo '{% if execute %}{{ exceptions.raise_compiler_error("this model does not compile") }}{% endif %}'; cat "dbt/${file#"${OUT}/broken/"}"; } > "${file}"
 }
 still_old() {  # still_old <label> <record snapshot before>
   check "$1: the build knew the new days, and none left Gold's marks" \
@@ -198,10 +198,10 @@ fail_test() {
   local before
   before="$(snapshot)"
   rm -rf "${OUT}/broken"; cp -r dbt "${OUT}/broken"
-  echo "select 1 as drill from (select count(*) as n from {{ ref('mart_bioguardia_planting_survival') }}) as t" \
-    > "${OUT}/broken/tests/odp_201_drill.sql"
+  echo "select 1 as found from (select count(*) as n from {{ ref('mart_bioguardia_planting_survival') }}) as t" \
+    > "${OUT}/broken/tests/odp_201_row_limit.sql"
   build_with fail-test "${OUT}/broken"
-  check "failing test on planting survival: the test failed" grep -q "FAIL 1 odp_201_drill" "${OUT}/fail-test-dbt-build.out"
+  check "failing test on planting survival: the test failed" grep -q "FAIL 1 odp_201_row_limit" "${OUT}/fail-test-dbt-build.out"
   still_old "failing test on planting survival" "${before}"
 }
 
