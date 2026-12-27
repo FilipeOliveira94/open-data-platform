@@ -146,6 +146,8 @@ SPARK_CASES = [
     (SPARK_CAST, 1, "spark_bad_value", "Spark CAST_INVALID_INPUT"),
     (SPARK_RAISE, 1, "spark_error", ""),
     (SPARK_CUT_FILE, 1, "input_rejected", "a compressed input file is cut short"),
+    # S3 broke off the read: the file itself may be whole.
+    (SPARK_CUT_FILE + SPARK_S3, 1, "spark_storage", "InvalidAccessKeyId"),
     # The end of another stream says nothing about a file.
     ("Caused by: java.io.EOFException: End of stream\n", 1, "spark_error", ""),
     (SPARK_OOM, 52, "spark_out_of_memory", "java.lang.OutOfMemoryError"),
@@ -259,7 +261,7 @@ EXCEPTION_CASES = [
         "SERVER_SHUTTING_DOWN",
     ),
     (
-        TrinoQueryError("GENERIC_INTERNAL_ERROR", "INTERNAL_ERROR", 1),
+        TrinoQueryError("GENERIC_INTERNAL_ERROR", "INTERNAL_ERROR", 1, VALUES),
         "trino_internal",
         "GENERIC_INTERNAL_ERROR",
     ),
@@ -324,6 +326,23 @@ def test_trino_that_does_not_answer(
         medallion_build.trino_scalar("SELECT 1", env, opener=_opener(error))
     failure = describe(caught.value, ENV)
     assert failure.error_type == kind
+    assert not any(value in failure.message for value in PLANTED)
+
+
+def test_a_query_cut_by_a_stopping_trino(tmp_path: Path) -> None:
+    (tmp_path / "password").write_text(PASSWORD, encoding="utf-8")
+    env = {"ODP_TRINO_PASSWORD_FILE": str(tmp_path / "password")}
+    error = {
+        "errorName": "GENERIC_INTERNAL_ERROR",
+        "errorType": "INTERNAL_ERROR",
+        "message": f"{TRINO_CUT} {VALUES}",
+    }
+    answer = io.BytesIO(json.dumps({"error": error}).encode())
+    with pytest.raises(TrinoQueryError) as caught:
+        medallion_build.trino_scalar("SELECT 1", env, opener=lambda *_a, **_k: answer)
+    failure = describe(caught.value, ENV)
+    assert failure.error_type == "trino_unavailable"
+    assert TRINO_CUT not in failure.message
     assert not any(value in failure.message for value in PLANTED)
 
 

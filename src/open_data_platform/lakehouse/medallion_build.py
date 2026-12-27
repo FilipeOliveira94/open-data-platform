@@ -284,9 +284,14 @@ _TRINO_STATUS = {
 
 
 class TrinoQueryError(MedallionBuildError):
-    """Trino rejected a query. Carries the error name, type, and code only."""
+    """Trino rejected a query. Carries the error name, type, and code only.
 
-    def __init__(self, name: str, error_type: str, code: object) -> None:
+    ``text``, Trino's message, is searched for a known phrase and not kept.
+    """
+
+    def __init__(
+        self, name: str, error_type: str, code: object, text: str = ""
+    ) -> None:
         name, error_type, code = (
             value if re.fullmatch(r"[A-Z0-9_]+", str(value)) else "UNKNOWN"
             for value in (name, error_type, code)
@@ -294,7 +299,7 @@ class TrinoQueryError(MedallionBuildError):
         super().__init__(
             f"trino query failed: errorName={name} errorType={error_type} "
             f"errorCode={code}",
-            failure_type=trino_type(name, error_type),
+            failure_type=trino_type(name, error_type, text),
         )
         self.error_name = name
         self.error_type = error_type
@@ -382,6 +387,7 @@ def trino_scalar(
                 str(error.get("errorName", "UNKNOWN")),
                 str(error.get("errorType", "UNKNOWN")),
                 error.get("errorCode", "UNKNOWN"),
+                str(error.get("message", "")),
             )
         for row in payload.get("data") or ():
             last = row[0] if row else None

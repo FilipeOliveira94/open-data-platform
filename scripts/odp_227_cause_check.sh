@@ -9,8 +9,10 @@
 #   copy    New volumes, filled from the ones ODP-54's check left (mounted
 #           read-only).
 #   start   PostgreSQL, MinIO, Trino and the Spark jars. No Airflow.
-#   trino   All of Gold is pending; Trino is stopped while a model of dbt-build
-#           runs in it. Then Trino comes back and dbt-build must succeed.
+#   trino   Bronze and Silver are brought up to date and all of Gold is pending.
+#           Trino is stopped while a model of dbt-build runs in it, up to four
+#           times, until the first failed node was cut in the middle of its
+#           query. Then Trino comes back and dbt-build must succeed.
 #   cut     A finance drop with half of fine_payments.csv.gz, and a manifest
 #           that matches the half, in the raw bucket of this project. Bronze
 #           must fail and register nothing. The drop is then removed and Bronze
@@ -75,6 +77,7 @@ copy() {
   need same "volumes of ${COMPOSE_PROJECT_NAME}" 0 "$(docker volume ls -q --filter "name=^${COMPOSE_PROJECT_NAME}_" | wc -l)"
   for volume in lakehouse_work minio_data postgres_data trino_client_auth trino_server_auth; do
     target="${COMPOSE_PROJECT_NAME}_odp_${volume}"
+    need check "${SOURCE}_odp_${volume} exists" eval 'docker volume inspect "${SOURCE}_odp_${volume}" > /dev/null 2>&1'
     docker volume create --label "com.docker.compose.project=${COMPOSE_PROJECT_NAME}" \
       --label "com.docker.compose.volume=odp_${volume}" "${target}" > /dev/null
     files="$(docker run --rm --network none -v "${SOURCE}_odp_${volume}:/from:ro" -v "${target}:/to" \
@@ -92,33 +95,46 @@ start() {
 model_runs() { [[ "$(trino "SELECT count(*) FROM system.runtime.queries WHERE state = 'RUNNING' AND query LIKE '/* dbt model.%'")" =~ ^[1-9] ]]; }
 gold_pending() { pgq "${CATALOG_DB}" "SELECT count(*) FROM ${STATE}.pending_layers WHERE layer = 'gold'"; }
 trino_stops() {
-  local step status
+  local try
+  # dbt-build does not start over open checks, and ODP-54 left some.
+  for try in bronze bronze-checks silver silver-scd2 silver-checks stage-quarantine; do
+    need check "${try} as it should run" build "sound-${try}" "${try}"
+  done
   pgq "${CATALOG_DB}" "INSERT INTO ${STATE}.pending_layers SELECT DISTINCT 'gold', source_id, dataset, 'odp-227', now() FROM ${STATE}.silver_applied_objects ON CONFLICT DO NOTHING" > /dev/null
   need check "$(gold_pending) datasets are pending for Gold" test "$(gold_pending)" -gt 5
-  build trino-stop dbt-build &
+  # Which node fails first is chance, so Trino is stopped until one was cut.
+  for try in 1 2 3 4; do
+    stop_once "trino-stop-${try}"
+    need check "Trino is back" "${COMPOSE[@]}" --profile lakehouse up -d --wait trino 2>> "${OUT}/up.err"
+    grep -q '^first=cut ' "${OUT}/trino-stop-${try}.nodes" && break
+  done
+  check "in one of ${try} stops the first failed node was cut in its query" grep -q '^first=cut ' "${OUT}/trino-stop-${try}.nodes"
+  check "dbt-build succeeds" build trino-back dbt-build
+  same "datasets pending for Gold" 0 "$(gold_pending)"
+}
+stop_once() {  # stop_once <name>: Trino stops during dbt-build
+  local step status
+  build "$1" dbt-build &
   step=$!
-  need check "a model runs in Trino" until_true 300 model_runs
+  until_true 120 eval "model_runs || ! kill -0 ${step} 2> /dev/null"
+  need check "$1: a model runs in Trino" kill -0 "${step}"
   "${COMPOSE[@]}" --profile lakehouse stop -t 2 trino 2> /dev/null
-  same "running Trino containers" 0 "$("${COMPOSE[@]}" --profile lakehouse ps --status running --services | grep -c '^trino$')"
+  same "$1: running Trino containers" 0 "$("${COMPOSE[@]}" --profile lakehouse ps --status running --services | grep -c '^trino$')"
   wait "${step}"; status=$?
-  same "trino-stop: exit status" 1 "${status}"
+  same "$1: exit status" 1 "${status}"
   # What dbt itself recorded, read without the code under test.
-  "${RUN[@]}" python - "/opt/odp/work/$(run_id trino-stop)/dbt-target/run_results.json" > "${OUT}/nodes.txt" <<'PY'
+  "${RUN[@]}" python - "/opt/odp/work/$(run_id "$1")/dbt-target/run_results.json" > "${OUT}/$1.nodes" <<'PY'
 import json, sys
 def kind(text):
     if "closed pool" in text or "SERVER_SHUTTING_DOWN" in text:
         return "cut"
-    return "lost" if "Connection refused" in text or "Failed to establish" in text else "other"
+    return "lost" if "Connection refused" in text or "Failed to resolve 'trino'" in text else "other"
 kinds = [kind(r["message"]) for r in json.load(open(sys.argv[1]))["results"] if r["status"] == "error"]
 print("first=" + kinds[0], *(f"{k}={kinds.count(k)}" for k in ("cut", "lost", "other")))
 PY
-  log "    failed nodes: $(cat "${OUT}/nodes.txt")"
-  check "trino-stop: nodes lost Trino" grep -qE ' (cut|lost)=[1-9]' "${OUT}/nodes.txt"
-  line_is trino-stop dbt-build trino_unavailable '(cannot connect to Trino|Trino stopped during the query|Trino SERVER_SHUTTING_DOWN)'
-
-  need check "Trino is back" "${COMPOSE[@]}" --profile lakehouse up -d --wait trino 2>> "${OUT}/up.err"
-  check "dbt-build succeeds" build trino-back dbt-build
-  same "datasets pending for Gold" 0 "$(gold_pending)"
+  log "    failed nodes: $(cat "${OUT}/$1.nodes")"
+  check "$1: nodes lost Trino" grep -qE ' (cut|lost)=[1-9]' "${OUT}/$1.nodes"
+  line_is "$1" dbt-build trino_unavailable '(cannot connect to Trino|Trino stopped during the query|Trino SERVER_SHUTTING_DOWN)'
 }
 
 drop() {  # drop <put|remove>: the cut finance drop of 2026-10-03, from the one of 2026-10-02

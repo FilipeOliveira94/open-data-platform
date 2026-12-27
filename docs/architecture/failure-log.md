@@ -36,7 +36,7 @@ It is the last line the step's process writes, on stderr. Airflow stores it in t
 | `step` | The step ("Who writes it" above) |
 | `layer` | `bronze`, `silver` or `gold`. Not set for `ensure-catalog`, `prune-work`, `storage` and in the wrapper's line |
 | `source_id` | The source. For dbt, the schema of the model, as in `dataset_runs` |
-| `dataset` | The dataset. For dbt, the first model that failed or that the failed test belongs to. When several datasets fail in one check step, the first one; the message names the others. `silver-scd2` writes five tables in one job and names only the source |
+| `dataset` | The dataset. For dbt, the first model that failed or that the failed test belongs to; when Trino was lost, the first one that lost it. When several datasets fail in one check step, the first one; the message names the others. `silver-scd2` writes five tables in one job and names only the source |
 | `error_type` | One of the values below |
 | `message` | One line, never empty, at most 500 characters |
 
@@ -159,3 +159,10 @@ The run with the failing dbt test had one run id in Airflow, the line, `step_run
 | Process of the `bronze` step killed | Airflow | `bronze` | `unexpected`, written by the wrapper |
 
 A landing that rejected a corrected version of an earlier day, and `docker stop` of the service, wrote no line.
+
+`scripts/odp_227_cause_check.sh` does it for two causes that had the wrong type before [ODP-227](https://github.com/FilipeOliveira94/open-data-platform/issues/227). On 2026-12-27, on a copy of the volumes of the first check, each gave one line, and the step succeeded after the cause was gone:
+
+| Failure | Started by | `step` | `error_type` |
+| --- | --- | --- | --- |
+| Trino stopped during `dbt-build`; the first of 48 failed nodes was cut in its query | Hand | `dbt-build` | `trino_unavailable` |
+| A raw file cut in half, with a manifest that matches it | Hand | `bronze` | `input_rejected` |

@@ -86,12 +86,6 @@ _SPARK_WORDS: tuple[tuple[str, str, str], ...] = (
     ),
     ("No space left on device", "spark_disk_full", "Spark found no space on the disk"),
     *_CHECK_WORDS,
-    # Hadoop's reader of compressed files; other readers have other texts.
-    (
-        "java.io.EOFException: Unexpected end of input stream",
-        "input_rejected",
-        "a compressed input file is cut short",
-    ),
     *(
         (word, "spark_storage", f"Spark could not use S3, {word}")
         for word in (
@@ -105,6 +99,13 @@ _SPARK_WORDS: tuple[tuple[str, str, str], ...] = (
             "AWSS3IOException",
             "SdkClientException",
         )
+    ),
+    # Hadoop's reader of compressed files. Below S3: a read that S3 broke off
+    # can end the same way.
+    (
+        "java.io.EOFException: Unexpected end of input stream",
+        "input_rejected",
+        "a compressed input file is cut short",
     ),
     # PostgreSQL refused the login. A login refused to psycopg has the same type.
     *(
@@ -469,18 +470,21 @@ _TRINO_DOWN = (
 )
 
 
-def trino_type(name: str, error_type: str) -> str:
-    """Our error type for Trino's ``errorName`` and ``errorType``."""
+def trino_type(name: str, error_type: str, text: str = "") -> str:
+    """Our error type for Trino's ``errorName``, ``errorType`` and message."""
+    if error_type == "INTERNAL_ERROR" and _TRINO_CLOSED in text:
+        return "trino_unavailable"
     return _TRINO_NAME_TYPES.get(name) or _TRINO_TYPES.get(error_type, "trino_internal")
 
 
 def _trino_in(text: str) -> tuple[str, str] | None:
     found = _TRINO_ERROR.search(text)
     if found and found[1] in _TRINO_TYPES:
-        if found[1] == "INTERNAL_ERROR" and _TRINO_CLOSED in text:
-            return "trino_unavailable", "Trino stopped during the query"
         name = found[2] if found[2] in _TRINO_NAMES else found[1]
-        return trino_type(name, found[1]), f"Trino {name}"
+        kind = trino_type(name, found[1], text)
+        if kind == "trino_unavailable" and _TRINO_CLOSED in text:
+            return kind, "Trino stopped during the query"
+        return kind, f"Trino {name}"
     if re.search(r"\berror 40[13]\b", text):
         return "trino_login", "Trino refused the login"
     if any(word in text for word in _TRINO_DOWN) or re.search(
