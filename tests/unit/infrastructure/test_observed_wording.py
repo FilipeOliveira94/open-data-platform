@@ -19,7 +19,8 @@ SCRIPTS = ROOT / "scripts"
 SIMULATOR = ROOT / "src" / "open_data_platform" / "simulators" / "bioguardia"
 WORDS = re.compile(
     r"\b(plant(ed)?|inject(ed|ion|s)?|faults?|faulty|defects?|defective|sabotaged?|"
-    r"tampered|deliberate(ly)?|on purpose|forced (\w+ )?(failure|write|error)|"
+    r"tampered|deliberate(ly)?|on purpose|broken(?! links?\b)|"
+    r"forced (\w+ )?(failure|write|error)|"
     r"drill(?! (PASS|FAIL)\b))\b"
     # A counter that is printed by its name, such as ``planted_days``.
     # The Gold columns of planted seedlings are not one.
@@ -96,6 +97,7 @@ def test_no_log_text_says_a_defect_was_planted() -> None:
         ("a.py", 'counts = {"planted_days": 1, "quarantined_not_planted": 0}'),
         ("a.sh", "timed r2-planted run"),
         ("a.sh", "timed plant-seed run"),
+        ("a.sh", 'timed "${label}-dbt-build-broken" run'),
         ("a.sh", '  log "  plant removed"'),
         ("a.sh", "echo '### planted failure on orders'"),
         ("a.sh", "echo planted 3 rows"),

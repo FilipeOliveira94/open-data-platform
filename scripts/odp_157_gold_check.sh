@@ -250,7 +250,7 @@ kill_round() {  # r5: kill the dbt build once it starts a new model, then retry
   # A CREATE OR REPLACE that fails during execution (what dbt-trino runs
   # for a table with on_table_exists: replace) leaves the table as it was.
   q "CREATE OR REPLACE TABLE ${K}.probe AS SELECT * FROM ${R}.mart_bioguardia_carbon_stock" > /dev/null
-  q "CREATE OR REPLACE TABLE ${K}.probe AS SELECT zone_id, month_start, CASE WHEN surveys >= 0 THEN cast(fail('surveys out of range') AS bigint) END AS surveys FROM ${R}.mart_bioguardia_carbon_stock" > /dev/null
+  q "CREATE OR REPLACE TABLE ${K}.probe AS SELECT zone_id, month_start, CASE WHEN surveys >= 0 THEN cast(fail('odp157_probe_write') AS bigint) END AS surveys FROM ${R}.mart_bioguardia_carbon_stock" > /dev/null
   LABEL="${label}"
   compare "a failed CREATE OR REPLACE left the probe table unchanged" \
     "SELECT * FROM ${K}.probe" "SELECT * FROM ${R}.mart_bioguardia_carbon_stock"
