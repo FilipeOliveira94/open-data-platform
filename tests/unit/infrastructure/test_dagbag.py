@@ -285,13 +285,6 @@ def test_every_step_is_stopped_with_its_task(dagbag) -> None:
         ), task.task_id
 
 
-def test_the_grace_of_a_stopped_step_fits_airflows_limit() -> None:
-    import ingest_common
-
-    # [core] killed_task_cleanup_time, 60 seconds; its value differs in tests.
-    assert ingest_common.KILL_GRACE_SECONDS <= 60 - 15
-
-
 def _core_timetable(dag):
     from airflow.serialization.encoders import coerce_to_core_timetable
 

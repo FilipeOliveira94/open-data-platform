@@ -17,11 +17,13 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
+from pathlib import Path
 
 from airflow.providers.standard.operators.python import PythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import Asset, Param
 from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
+from step_guard import stop_group
 
 REPO = "/opt/odp/repo"
 
@@ -51,9 +53,9 @@ RUN_INGESTION_TS = "{{ dag_run.run_after.isoformat() }}"
 # One slot: tasks that write lakehouse tables and the reconciliation tests
 # never run at the same time. Compose ``airflow-init`` creates the pool.
 LAKEHOUSE_GOLD_POOL = "lakehouse_gold"
-# Airflow frees the slot of a stopped task at once, up to 16 seconds before its
-# step has ended. The pooled tasks also share this lock, held until then. All
-# of them run in the scheduler's container (LocalExecutor).
+# Airflow frees the slot of a stopped task at once, before its step has ended.
+# The pooled tasks also share this lock, held until then. All of them run in the
+# scheduler's container (LocalExecutor).
 LAKEHOUSE_LOCK = "/tmp/odp-lakehouse-gold.lock"  # noqa: S108
 
 OLIST_SYNTH_CDC = "open_data_platform.ingestion.olist_synth_cdc"
@@ -112,8 +114,10 @@ TELEMETRY_SILVER = "open_data_platform.streaming.telemetry_silver"
 
 
 # Seconds between SIGTERM and SIGKILL for the child process group. Airflow kills
-# a stopped task 60 seconds after its own SIGTERM, so this must be well below.
+# the task process 60 seconds after its own SIGTERM, but 5 seconds after it when
+# the API server is out of reach. ``STEP_GUARD`` then finishes the stop.
 KILL_GRACE_SECONDS = 10.0
+STEP_GUARD = str(Path(__file__).with_name("step_guard.py"))
 # How soon a stop is noticed.
 STOP_POLL_SECONDS = 0.2
 
@@ -219,11 +223,13 @@ def _run_python(args: tuple[object, ...], *, lakehouse: bool = False) -> int:
             command,
             cwd=REPO,
             start_new_session=True,
-            # The step holds the lock too, in case this process is killed.
+            # For the moment before the guard has it.
             pass_fds=() if lock is None else (lock,),
         )
+        guard = None
         try:
             try:
+                guard = _start_guard(process.pid, lock)
                 while (returncode := process.poll()) is None:
                     _raise_if_stopped()
                     time.sleep(STOP_POLL_SECONDS)
@@ -233,7 +239,21 @@ def _run_python(args: tuple[object, ...], *, lakehouse: bool = False) -> int:
                 # fires once, so an alarm on this line changes nothing.
                 signal.setitimer(signal.ITIMER_REAL, 0)
         finally:
-            _stop_process_group(process)
+            gone = stop_group(process.pid, KILL_GRACE_SECONDS, process.poll)
+            if guard is not None and gone:
+                guard.communicate(b"\n")
+
+
+def _start_guard(pgid: int, lock: int | None) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        ["python", STEP_GUARD, str(pgid), str(KILL_GRACE_SECONDS)],
+        stdin=subprocess.PIPE,
+        # Airflow waits until nothing holds the output of the task process.
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        pass_fds=() if lock is None else (lock,),
+    )
 
 
 @contextmanager
@@ -260,30 +280,6 @@ def _lakehouse_lock() -> Iterator[int]:
         yield lock
     finally:
         os.close(lock)
-
-
-def _stop_process_group(process: subprocess.Popen[bytes]) -> None:
-    """SIGTERM the child's group, then SIGKILL what is left after the grace."""
-    pgid = process.pid
-    if not _signal_group(pgid, signal.SIGTERM):
-        process.wait()
-        return
-    deadline = time.monotonic() + KILL_GRACE_SECONDS
-    while time.monotonic() < deadline:
-        if process.poll() is not None and not _signal_group(pgid, 0):
-            return
-        time.sleep(0.1)
-    _signal_group(pgid, signal.SIGKILL)
-    process.wait()
-
-
-def _signal_group(pgid: int, sig: int) -> bool:
-    """Send ``sig`` to the group. Return False when the group is gone."""
-    try:
-        os.killpg(pgid, sig)
-    except ProcessLookupError:
-        return False
-    return True
 
 
 def execution_id_param() -> Param:

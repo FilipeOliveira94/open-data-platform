@@ -11,8 +11,9 @@
 #           before the scheduler starts.
 #   silver  Marks `silver` failed while its Spark runs, with a reconciliation
 #           waiting for the pool slot. The reconciliation is then stopped too.
-#   limit   The next run: `silver` passes its time limit. The retry, with the
-#           usual limit, must end the run and close its checks.
+#   limit   The next run: `silver` passes its time limit. The retry has the
+#           usual limit, but its task process is killed while a reconciliation
+#           waits. The third try must end the run and close its checks.
 #   again   For another round: Silver forgets that it applied the landed day.
 #
 # What a stopped `dbt_build` leaves in Trino is ODP-223's check.
@@ -187,6 +188,33 @@ stopped() {  # stopped <name> <run> <task> <step>: the log and the step_runs row
     "$(pgq "${CATALOG_DB}" "SELECT error_type, error_message FROM ${STATE}.step_runs WHERE run_label = '$2' AND step = '$4' ORDER BY started_at LIMIT 1")"
 }
 
+kill_task_process() {  # kill_task_process <step> <run id>: SIGKILL, for the parent of the step
+  "${COMPOSE[@]}" exec -T airflow-scheduler python - "$@" <<'PY'
+import os, signal, sys
+found = []
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        command = open(f"/proc/{pid}/cmdline").read().split("\0")
+        parent, _, sid = map(int, open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1:4])
+    except OSError:
+        continue
+    if int(pid) == sid and "open_data_platform.lakehouse.medallion_build" in command and {*sys.argv[1:3]} <= {*command}:
+        found.append(parent)
+if len(found) != 1 or found[0] == 1:
+    sys.exit(1)
+os.kill(found[0], signal.SIGKILL)
+PY
+}
+next_waited() {  # next_waited <name>: the watch, and the log of the reconciliation
+  log "    $(cat "${OUT}/$1.watch")"
+  check "$1: processes of the step were seen" grep -qE '^processes=([2-9]|[1-9][0-9])' "${OUT}/$1.watch"
+  check "$1: the next step started after the last of them ended" grep -qE ' gap=[0-9.]+ step=dbt-reconcile' "${OUT}/$1.watch"
+}
+lock_was_used() {  # lock_was_used <log file>
+  check "it had waited for the silver step to end (if not, the lock was not exercised: repeat)" \
+    grep -q 'waiting for the previous lakehouse_gold step to end' "$1"
+}
+
 silver() {
   local run next watched; run="$(run_id silver)"; next="$(run_id reconcile)"
   # Unpausing the DAG starts its overdue weekly run.
@@ -203,20 +231,17 @@ silver() {
   log "    silver marked failed"
   need check "marked failed" mark_failed "${TRANSFORM}" "${run}" silver
   wait "${watched}"
-  log "    $(cat "${OUT}/silver.watch")"
-  check "processes of the step were seen" grep -qE '^processes=([2-9]|[1-9][0-9])' "${OUT}/silver.watch"
-  check "the next step started after the last of them ended" grep -qE ' gap=[0-9.]+ step=dbt-reconcile' "${OUT}/silver.watch"
+  next_waited silver
   stopped silver "${run}" silver silver
 
   need check "dbt runs" until_true 60 "${COMPOSE[@]}" exec -T airflow-scheduler sh -c 'grep -slaE "dbt-venv/bin/[d]bt" /proc/[0-9]*/cmdline > /dev/null'
   need check "the reconciliation is marked failed" mark_failed "${RECONCILE}" "${next}" dbt_reconcile
   stopped reconcile "${next}" dbt_reconcile dbt-reconcile
-  check "it had waited for the silver step to end (if not, the lock was not exercised: repeat)" \
-    grep -q 'waiting for the previous lakehouse_gold step to end' "${OUT}/reconcile.log.txt"
+  lock_was_used "${OUT}/reconcile.log.txt"
 }
 
 limit() {
-  local run; run="$(run_id limit)"
+  local run next watched; run="$(run_id limit)"; next="$(run_id killed)"
   sed -i "s/\"execution_timeout\": timedelta(minutes=30)/\"execution_timeout\": timedelta(seconds=${LIMIT})/" "${OUT}/dags/ingest_common.py"
   need check "the limit is ${LIMIT} seconds" grep -q "timedelta(seconds=${LIMIT})" "${OUT}/dags/ingest_common.py"
   trigger "${TRANSFORM}" "${run}"
@@ -225,14 +250,30 @@ limit() {
   cp airflow/dags/ingest_common.py "${OUT}/dags/ingest_common.py"
   stopped limit "${run}" silver silver
   check "Airflow's reason is the time limit" grep -q 'Process timed out' "${OUT}/limit.log.txt"
+
+  need check "the second try runs" wait_ti "${TRANSFORM}" "${run}" silver running 300
+  need check "its Spark runs" until_true 120 spark_runs
+  trigger "${RECONCILE}" "${next}"
+  need check "the reconciliation waits for the slot" wait_ti "${RECONCILE}" "${next}" dbt_reconcile scheduled 60
+  watch_steps silver "${run}" 90 > "${OUT}/killed.watch" &
+  watched=$!
+  sleep 3
+  need check "the task process is killed" kill_task_process silver "${run}"
+  wait "${watched}"
+  next_waited killed
+  need check "the reconciliation is marked failed" mark_failed "${RECONCILE}" "${next}" dbt_reconcile
+  until_true 90 eval "task_log '${next}' dbt_reconcile 1 '${OUT}/killed.log.txt' && [[ -s '${OUT}/killed.log.txt' ]]"
+  lock_was_used "${OUT}/killed.log.txt"
+  same "stopped silver steps in step_runs" 2 "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM ${STATE}.step_runs WHERE run_label = '${run}' AND step = 'silver' AND error_type = 'terminated'")"
+
   wait_run "${TRANSFORM}" "${run}" 2400
-  same "the run, after the retry of silver" success "$(last_state)"
-  same "tries of silver" "success 2" "$(ti_state "${TRANSFORM}" "${run}" silver)"
+  same "the run, after two retries of silver" success "$(last_state)"
+  same "tries of silver" "success 3" "$(ti_state "${TRANSFORM}" "${run}" silver)"
   same "its checks against Bronze" success "$(ti_state "${TRANSFORM}" "${run}" silver_checks | cut -d' ' -f1)"
   same "open checks" 0 "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM ${STATE}.layer_checks WHERE status <> 'passed'")"
 }
 
-(( $# )) || { sed -n '2,24p' "$0"; exit 2; }
+(( $# )) || { sed -n '2,25p' "$0"; exit 2; }
 for step in "$@"; do
   SCENARIO="${step}"
   log "== ${step}"

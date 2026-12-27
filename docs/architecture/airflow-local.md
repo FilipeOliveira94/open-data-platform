@@ -260,14 +260,16 @@ The pool was chosen over an Asset that `dbt_build` emits. An Asset only orders r
 Marking a running task failed or successful, clearing it, or failing its run stops the step with it. The same happens when a task process loses Airflow's API server for too long.
 
 1. Airflow notices at the task's next heartbeat, at most 5 seconds later, and sends `SIGTERM` to the task process. Its handler only calls the operator's `on_kill`, so every task uses `StepOperator` or `StepSensor` from `ingest_common.py`, where `on_kill` leaves a note that the wait for the step reads every 0.2 seconds.
-2. The wrapper stops the step's process group as above: `SIGTERM`, then `SIGKILL` after 10 seconds. Airflow would kill the task process only after 60 seconds.
+2. The wrapper stops the step's process group as above: `SIGTERM`, then `SIGKILL` after 10 seconds.
 3. The task ends with `stopped by Airflow`. A task marked failed stays failed. After an outage of the API server its retries apply.
 
-Airflow frees the pool slot when the task is marked, before the step has ended. So the pooled tasks also share a file lock, `/tmp/odp-lakehouse-gold.lock` in the scheduler container, where LocalExecutor runs them all. The step's processes hold it too, so it is free only when the last one is gone, even if the task process was killed. The next pooled task, of another run or a retry, waits for it and writes `waiting for the previous lakehouse_gold step to end` to its log. The wait counts towards its time limit. Steps started by Make run in another container and do not take the lock.
+Airflow kills the task process itself 60 seconds after its `SIGTERM`, but only 5 seconds after it in an API server outage. The step would survive that, so a small process, `airflow/dags/step_guard.py`, runs beside each step in a session of its own. When the task process is gone before the step, it stops the step in the same way.
 
-**Limit:** a statement that a stopped `dbt_build`, `stage_quarantine`, `gold_watershed` or `dbt_reconcile` already sent to Trino can go on there and write its table after the step has ended; Trino drops a statement whose client is gone after 5 minutes ([ODP-223](https://github.com/FilipeOliveira94/open-data-platform/issues/223)). After stopping one of them, wait 5 minutes before you start the next run.
+Airflow frees the pool slot when the task is marked, before the step has ended. So the pooled tasks also share a file lock, `/tmp/odp-lakehouse-gold.lock` in the scheduler container, where LocalExecutor runs them all. The task process and the guard hold it until no process of the step is left, even if the task process was killed. The next pooled task, of another run or a retry, waits for it and writes `waiting for the previous lakehouse_gold step to end` to its log. The wait counts towards its time limit; if it does not end, restart `airflow-scheduler`, which ends every process of a step. Steps started by Make run in another container and do not take the lock.
 
-`tests/unit/infrastructure/test_stopped_step.py` stops real task processes through Airflow's own task runner. `scripts/odp_221_stop_check.sh` stops `silver` on a live stack.
+**Limit:** a statement that a stopped `dbt_build`, `stage_quarantine`, `gold_watershed` or `dbt_reconcile` already sent to Trino can go on there and write its table after the step has ended; Trino drops a statement whose client is gone after 5 minutes ([ODP-223](https://github.com/FilipeOliveira94/open-data-platform/issues/223)). After stopping one of them, wait 5 minutes before you start the next run. A retry does not wait that long: it starts 2 minutes after a time limit or an outage, so it can still meet the old statement.
+
+`tests/unit/infrastructure/test_stopped_step.py` stops and kills real task processes through Airflow's own task runner. `scripts/odp_221_stop_check.sh` does the same to `silver` on a live stack.
 
 ## Verification (2026-11-13, P3-03)
 

@@ -219,14 +219,32 @@ def test_a_waiting_task_can_be_stopped(tasks) -> None:
     assert not (tasks.folder / "step.json").exists()
 
 
-def test_the_lock_outlives_a_killed_task_process(tasks) -> None:
-    process = tasks.start()
+@pytest.mark.parametrize("sigterm_first", [True, False])
+def test_a_killed_task_process_leaves_the_stop_to_the_guard(
+    tasks, sigterm_first
+) -> None:
+    """Airflow kills it 5 seconds after SIGTERM when its API server is away."""
+    process = tasks.start(on_term="ignore", grace=3.0)
     step = tasks.step()
+    leader, grandchild = step["pids"]
+    if sigterm_first:
+        process.send_signal(signal.SIGTERM)
+        _until(lambda: not _alive(leader), 5, "the step was not stopped")
     process.kill()
     process.wait()
+    _until(lambda: not _alive(leader), 5, "the guard did not stop the step")
     with tasks.lock.open("r+") as lock:
+        # Spark and dbt do not inherit the lock from the step.
         with pytest.raises(BlockingIOError):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.kill(step["pids"][0], signal.SIGKILL)
-        _until(lambda: not _alive(step["pids"][0]), 5, "the step did not end")
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert _alive(grandchild)
+        _until(lambda: _locks(lock), 10, "the lock was not released")
+    _assert_stopped(step)
+
+
+def _locks(file) -> bool:
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True

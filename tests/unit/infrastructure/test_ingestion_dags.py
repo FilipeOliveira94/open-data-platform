@@ -31,6 +31,7 @@ DAG_FILES = {
     "telemetry_bronze_hourly.py",
     "telemetry_silver_hourly.py",
     "seed_olist_synth_cdc.py",
+    "step_guard.py",
     "transform_lakehouse.py",
     "watershed_gold_hourly.py",
 }
@@ -40,7 +41,7 @@ def test_dag_directory_matches_the_shipped_set() -> None:
     names = {path.name for path in DAG_DIR.iterdir() if path.name != "__pycache__"}
     assert names == DAG_FILES
     ignore = (DAG_DIR / ".airflowignore").read_text(encoding="utf-8")
-    assert "ingest_common.py" in ignore.splitlines()
+    assert {"ingest_common.py", "step_guard.py"} <= set(ignore.splitlines())
 
 
 def test_dag_sources_do_not_shell_out_or_embed_sql() -> None:
