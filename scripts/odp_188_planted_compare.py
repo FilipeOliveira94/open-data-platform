@@ -217,13 +217,13 @@ def main(phase: str) -> int:
     newer = replaced_later(reported, executions)
     in_silver = reported - newer
     in_gold = {row for row in reported if row[1] not in NOT_IN_GOLD}
-    print(f"planted per execution: { {e: len(rows) for e, rows in planted.items()} }")
+    print(f"listed per execution: { {e: len(rows) for e, rows in planted.items()} }")
     print(f"in force: {len(landed)}, in Silver: {len(in_silver)}, Gold: {len(in_gold)}")
     for what, rows in (("snapshots", landed - reported), ("change rows", newer)):
         tables = Counter(row[1] for row in rows)
         print(f"in replaced {what}: {dict(sorted(tables.items()))}")
-    print(f"planted tables and fields: {len({(t, c) for _, t, _, c in landed})}")
-    check("something was planted", len(in_gold) > 0)
+    print(f"listed tables and fields: {len({(t, c) for _, t, _, c in landed})}")
+    check("the lists are not empty", len(in_gold) > 0)
 
     silver = layer_rows("silver")
     findings = staged_rows()
@@ -232,7 +232,7 @@ def main(phase: str) -> int:
     if phase == "before":
         by_key = {(t, k, c) for _, t, k, c in in_silver}
         count = held(by_key)
-        check(f"planted rows in Silver: {count}", count == len(in_silver))
+        check(f"listed rows in Silver: {count}", count == len(in_silver))
         check(f"{REASON} in Silver: {len(silver)}", not silver)
         check(f"{REASON} in staging: {staged.total()}", not staged)
         return failures
@@ -244,7 +244,7 @@ def main(phase: str) -> int:
     expected = set(in_bronze)
     if phase == "superseded" or REPLACED_IN_BRONZE:
         expected = every
-        check("a replaced version has planted rows", len(expected) > len(landed))
+        check("a replaced version has listed rows", len(expected) > len(landed))
     check(
         f"staged findings: {staged.total()} on {len(staged)} rows",
         staged == Counter(expected),

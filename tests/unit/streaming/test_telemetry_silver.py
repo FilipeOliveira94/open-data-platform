@@ -562,7 +562,8 @@ def test_check_records_the_outcome(monkeypatch) -> None:
     assert state.updated[0] == ts.CHECK_PASSED and state.updated[2] == ["r1", "r2"]
     # The completeness checks read Bronze at the last run's snapshots.
     assert sum("FOR VERSION AS OF 11" in s for s in seen) == 1
-    assert ts.check({}, scalar=lambda _s, _e: "3", now=lambda: NOW) == 1
+    with pytest.raises(r.TelemetrySilverError, match=r"14 of 14 checks failed: rea"):
+        ts.check({}, scalar=lambda _s, _e: "3", now=lambda: NOW)
     assert state.updated[0] == ts.CHECK_FAILED
     assert not state.locked
     state.locked = True

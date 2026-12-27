@@ -1,4 +1,4 @@
-"""Why a Spark or dbt child process failed (ODP-54).
+"""Why a Spark or dbt child process failed (ODP-54, ODP-219).
 
 ``medallion_build`` used to see only an exit status. Spark's cause is read
 from its error stream while that is copied through unchanged; dbt's from
@@ -18,10 +18,15 @@ import re
 import subprocess
 import sys
 import threading
+import time
+import traceback
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
+
+from open_data_platform.step_failure import describe
 
 # -- Spark ------------------------------------------------------------------
 
@@ -95,9 +100,39 @@ _SPARK_WORDS: tuple[tuple[str, str, str], ...] = (
             "SdkClientException",
         )
     ),
+    # PostgreSQL refused the login. A login refused to psycopg has the same type.
+    *(
+        (f"PSQLException: {text}", "postgres_login", "PostgreSQL refused the login")
+        for text in (
+            "FATAL: password authentication failed",
+            "FATAL: no pg_hba.conf entry",
+            "The server requested SCRAM-based authentication, but no password",
+        )
+    ),
+    ("is not permitted to log in", "postgres_login", "PostgreSQL refused the login"),
     *(
         (word, "spark_catalog", f"Spark could not use the Iceberg catalog, {word}")
         for word in ("PSQLException", "UncheckedSQLException")
+    ),
+    *(
+        (word, "kafka_data_loss", "Kafka deleted messages before they were read")
+        for word in ("KAFKA_DATA_LOSS", "OffsetOutOfRangeException")
+    ),
+    *(
+        (word, "kafka_unavailable", f"Kafka does not answer, {word}")
+        for word in (
+            "org.apache.kafka.common.errors.TimeoutException",
+            "org.apache.kafka.common.errors.DisconnectException",
+            "No resolvable bootstrap urls",
+        )
+    ),
+    *(
+        (word, "kafka_error", f"Spark could not use Kafka, {word}")
+        for word in (
+            "UnknownTopicOrPartitionException",
+            "TopicAuthorizationException",
+            "org.apache.kafka.common.KafkaException",
+        )
     ),
     ("CommitFailedException", "spark_error", "Spark CommitFailedException"),
     *(
@@ -160,11 +195,16 @@ _LINE_LIMIT = 8192
 
 
 class SparkScan:
-    """Looks for a known word in each line of Spark's error stream."""
+    """Looks for a known word in each line of Spark's error stream.
 
-    def __init__(self) -> None:
-        self._rank = len(_SPARK_WORDS) + 1
-        self._found: tuple[str, str] | None = None
+    ``memory`` is for a process that runs for days: a word last seen more than
+    that many seconds ago belongs to an error the process survived.
+    """
+
+    def __init__(self, memory: float | None = None) -> None:
+        self._memory = memory
+        # By rank: when it was last seen, the error type and the detail.
+        self._found: dict[int, tuple[float, str, str]] = {}
 
     def feed(self, line: str) -> None:
         if _NOISE.match(line):
@@ -174,7 +214,7 @@ class SparkScan:
             self._keep(
                 -1, "configuration", f"environment variable {unset[1]} is not set"
             )
-        for rank, entry in enumerate(_SPARK_WORDS[: self._rank]):
+        for rank, entry in enumerate(_SPARK_WORDS):
             if entry[0] in line and (entry not in _CHECK_WORDS or _RAISED.search(line)):
                 self._keep(rank, *entry[1:])
                 return
@@ -184,14 +224,16 @@ class SparkScan:
             self._keep(len(_SPARK_WORDS), _SPARK_CONDITIONS[name], f"Spark {name}")
 
     def _keep(self, rank: int, error_type: str, detail: str) -> None:
-        if rank < self._rank:
-            self._rank = rank
-            self._found = (error_type, detail)
+        # Without a memory the first condition counts, else the newest.
+        if self._memory is not None or rank not in self._found:
+            self._found[rank] = (time.monotonic(), error_type, detail)
 
     def cause(self, status: int) -> tuple[str, str]:
         """Error type and detail for an exit ``status`` other than 0."""
-        if self._found is not None:
-            return self._found
+        now = time.monotonic()
+        for _, (seen, error_type, detail) in sorted(self._found.items()):
+            if self._memory is None or now - seen <= self._memory:
+                return error_type, detail
         if status == _EXIT_OOM:
             return "spark_out_of_memory", "Spark ended with its out-of-memory status"
         return "spark_error", _killed(status)
@@ -212,6 +254,54 @@ class ExitStatus(int):
 def spark_cause(status: int) -> tuple[str, str]:
     scan = getattr(status, "scan", None) or SparkScan()
     return scan.cause(int(status))
+
+
+# -- what a Spark job written in Python says of its own failure -------------
+
+# Types that say no cause: a listed word says more.
+_VAGUE = {"", "spark_error", "unexpected"}
+
+
+def leave_cause(path: Path, exc: BaseException) -> None:
+    """In the job: its parent writes the line, since Spark still logs after it.
+
+    Spark sends the traceback of a Python job to stdout, which the parent does
+    not search. So the text of ``exc``, Java's included, is searched here.
+    """
+    failure = describe(exc, os.environ)
+    error_type, message = failure.error_type, failure.message
+    if error_type in _VAGUE:
+        scan = SparkScan()
+        for line in "".join(traceback.format_exception(exc)).splitlines():
+            scan.feed(line)
+        found, detail = scan.cause(1)
+        if found != "spark_error":
+            error_type, message = found, f"{message}: {detail}"
+    cause = {"error_type": error_type, "message": message, "dataset": failure.dataset}
+    part = path.with_suffix(".part")
+    with suppress(OSError):  # a full disk must not hide the job's own error
+        part.write_text(json.dumps(cause), encoding="utf-8")
+        part.replace(path)
+
+
+def left_cause(path: Path) -> dict[str, str]:
+    """In the parent: what the job left, if it could."""
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def job_cause(status: int, left: Mapping[str, str]) -> tuple[str, str]:
+    """Error type and message: what the job ``left``, unless Spark says more."""
+    error_type, message = left.get("error_type", ""), left.get("message", "")
+    if error_type == "unexpected" and _killed(int(status)):
+        # The Python part outlived Spark and only saw that it was gone.
+        error_type = message = ""
+    if error_type in _VAGUE:
+        found, detail = spark_cause(status)
+        if not error_type or found != "spark_error":
+            error_type = found
+        text = message or f"the Spark job ended with status {int(status)}"
+        message = ": ".join(filter(None, (text, detail)))
+    return error_type, message
 
 
 # -- running a child --------------------------------------------------------
@@ -276,11 +366,13 @@ def _write_all(data: bytes) -> None:
         view = view[os.write(2, view) :]
 
 
-def run_process(command: Sequence[str], env: Mapping[str, str]) -> ExitStatus:
+def run_process(
+    command: Sequence[str], env: Mapping[str, str], scan: SparkScan | None = None
+) -> ExitStatus:
     """Run ``command`` without a shell; copy and scan its error stream."""
     sys.stdout.flush()
     sys.stderr.flush()
-    scan = SparkScan()
+    scan = scan or SparkScan()
     process = subprocess.Popen(list(command), env=dict(env), stderr=subprocess.PIPE)
     assert process.stderr is not None
     copier = _Copier(process.stderr, scan)

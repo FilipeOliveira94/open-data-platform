@@ -36,6 +36,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from open_data_platform.lakehouse.child_failure import leave_cause
 from open_data_platform.lakehouse.silver.scd2 import as_of_join_sql
 from open_data_platform.streaming.telemetry_silver_rules import (
     ALL_METRICS,
@@ -44,6 +45,7 @@ from open_data_platform.streaming.telemetry_silver_rules import (
     CAUSE_DEVICES,
     CAUSE_NEW,
     CAUSE_REBUILD,
+    CAUSE_SUFFIX,
     CHANGED_HOURS_COLUMNS,
     CLOCK_AHEAD,
     CLOCK_BEHIND,
@@ -849,8 +851,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         plan = JobPlan.from_json(args.plan.read_text(encoding="utf-8"))
         result = run(_session(), plan)
-    except (TelemetrySilverError, OSError, ValueError) as exc:
-        _say(f"FAIL {type(exc).__name__}: {exc}")
+    except TelemetrySilverError as exc:
+        leave_cause(args.result.with_suffix(CAUSE_SUFFIX), exc)
+        _say(f"FAIL {exc}")
+        return 1
+    except Exception as exc:
+        leave_cause(args.result.with_suffix(CAUSE_SUFFIX), exc)
+        if not isinstance(exc, (OSError, ValueError)):
+            raise
+        _say(f"FAIL {type(exc).__name__}")
         return 1
     tmp = args.result.with_suffix(".tmp")
     tmp.write_text(json.dumps(result, sort_keys=True), encoding="utf-8")

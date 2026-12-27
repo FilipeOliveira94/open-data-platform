@@ -1,8 +1,8 @@
 # Failure line of a step
 
-[ODP-54](https://github.com/FilipeOliveira94/open-data-platform/issues/54), epic [`observability`](../epics/observability.md). Code: `src/open_data_platform/step_failure.py` and `src/open_data_platform/lakehouse/child_failure.py`.
+[ODP-54](https://github.com/FilipeOliveira94/open-data-platform/issues/54) and [ODP-219](https://github.com/FilipeOliveira94/open-data-platform/issues/219), epic [`observability`](../epics/observability.md). Code: `src/open_data_platform/step_failure.py`, `src/open_data_platform/lakehouse/child_failure.py` and, for a step that dies without its line, `airflow/dags/step_line.py`.
 
-A failed `medallion_build` step ends with one line that says what failed, where and why:
+A failed `medallion_build`, BioGuardia landing or hourly telemetry step, and a failed `telemetry-bronze` service, ends with one line that says what failed, where and why:
 
 ```text
 event=step_failed run_id="scheduled__2026-12-26T03:00:00+00:00" step=silver layer=silver source_id=bioguardia_ops dataset=incidents error_type=spark_bad_value message="spark run_silver.sh failed for bioguardia_ops__incidents.sql with status 1: Spark CAST_INVALID_INPUT"
@@ -10,7 +10,20 @@ event=step_failed run_id="scheduled__2026-12-26T03:00:00+00:00" step=silver laye
 
 It is the last line the step's process writes, on stderr. Airflow stores it in the `event` field of a JSON record and adds lines of its own after it. The full output of Spark and dbt stays above it, as before.
 
-Landing, the telemetry steps and a process that dies without a line (SIGKILL, a failed import) follow in [ODP-219](https://github.com/FilipeOliveira94/open-data-platform/issues/219).
+## Who writes it
+
+| Process | `step` | `run_id` |
+| --- | --- | --- |
+| `medallion_build` | Its step, such as `silver` | The `--run-label`: the Airflow run id, or `make-<UTC time>` |
+| BioGuardia landing | `wait-for-drop` (the sensor), `land-drop` | The Airflow run id, or `make-<UTC time>` |
+| Hourly telemetry | `landing-report`, `telemetry-silver`, `telemetry-silver-checks` | The Airflow run id, or `make-<UTC time>` |
+| `telemetry-bronze` service | `telemetry-bronze` | The time the service started, `2026-12-27T12:00:00Z` |
+| The Airflow wrapper, for any step that ended without its line | The `medallion_build` step, else the task id with `-` for `_` | The Airflow run id |
+
+- **The wrapper's line.** The wrapper names a file in `ODP_FAILURE_LINE_FILE`, and the step creates it after its line. When a failed step left no file (SIGKILL, a failed import), the wrapper writes the line in the task log: `unexpected` with the signal or exit status, or `terminated` when the step was stopped.
+- **The service.** `telemetry_bronze_service.py` starts the Spark job and writes the line when the job fails or is killed. Docker restarts the service, so a cause that stays gives one line per start. `docker stop` writes none.
+- **A rejected correction is not a failure.** A landing that succeeds and rejects a new version of an earlier day writes no line. The reason is in its log as `<source> <date> v2: <what is wrong>`, and nowhere else.
+- **Limit.** The other ingestion DAGs (Olist, DummyJSON, IBGE, storefront, `olist_synth_cdc`) have only the wrapper's line, which gives the exit status and no cause. The CDC consumer has none.
 
 ## Fields
 
@@ -19,15 +32,15 @@ Landing, the telemetry steps and a process that dies without a line (SIGKILL, a 
 | Field | Meaning |
 | --- | --- |
 | `event` | Always `step_failed` |
-| `run_id` | The Airflow run id, unchanged; `make-<UTC time>` for Make |
-| `step` | The `medallion_build` step |
-| `layer` | `bronze`, `silver` or `gold`. Not set for `ensure-catalog`, `prune-work` and `storage` |
+| `run_id` | The run, unchanged ("Who writes it" above) |
+| `step` | The step ("Who writes it" above) |
+| `layer` | `bronze`, `silver` or `gold`. Not set for `ensure-catalog`, `prune-work`, `storage` and in the wrapper's line |
 | `source_id` | The source. For dbt, the schema of the model, as in `dataset_runs` |
 | `dataset` | The dataset. For dbt, the model that failed or that the failed test belongs to. When several datasets fail in one check step, the first one; the message names the others. `silver-scd2` writes five tables in one job and names only the source |
 | `error_type` | One of the values below |
 | `message` | One line, never empty, at most 500 characters |
 
-`lakehouse_state.step_runs` stores the same `error_type` and `message` (`error_message`). Rows written before ODP-54 hold the class of the exception.
+For `medallion_build`, `lakehouse_state.step_runs` stores the same `error_type` and `message` (`error_message`). Rows written before ODP-54 hold the class of the exception.
 
 ## Finding the run
 
@@ -67,22 +80,22 @@ The type names the underlying error, not the wrapper that caught it. A test comp
 | `dbt_compile` | The dbt project does not parse or compile |
 | `dbt_test_failed` | A dbt test found rows |
 | `dbt_error` | Any other dbt failure. A model that Trino refused gets the Trino value |
-| `kafka_unavailable` | Kafka does not answer (stream service, ODP-219) |
-| `kafka_data_loss` | Kafka deleted messages the stream had not read (ODP-219) |
-| `kafka_error` | Any other Kafka failure (ODP-219) |
+| `kafka_unavailable` | Kafka does not answer |
+| `kafka_data_loss` | Kafka deleted messages the stream had not read |
+| `kafka_error` | Any other Kafka failure |
 | `s3_unavailable` | MinIO does not answer |
 | `s3_access_denied` | MinIO refused the credentials or the action |
 | `s3_not_found` | A bucket or key does not exist |
 | `s3_error` | Any other S3 failure |
 | `postgres_unavailable` | PostgreSQL does not answer |
-| `postgres_login` | PostgreSQL refused the login |
+| `postgres_login` | PostgreSQL refused the login, Spark's catalog connection included |
 | `postgres_error` | Any other PostgreSQL failure |
 | `check_failed` | A check of the platform found a difference |
 | `blocked_by_check` | The step did not start: an earlier check is open |
 | `input_rejected` | The input does not follow its contract |
-| `drop_overdue` | A BioGuardia drop did not arrive in time (ODP-219) |
+| `drop_overdue` | A BioGuardia drop did not arrive in time, or is not there when `land-drop` runs |
 | `volume_drop` | The volume guard found too few rows |
-| `stream_stale` | The telemetry stream made no progress (ODP-219) |
+| `stream_stale` | The telemetry stream made no progress |
 | `configuration` | A setting is missing or wrong |
 | `terminated` | The step was stopped by SIGTERM or Ctrl-C |
 | `unexpected` | None of the above; the message names the exception and its place in the code |
@@ -129,3 +142,20 @@ Spark's error stream is copied through unchanged while it is searched for the li
 | A task time limit of 40 seconds | Airflow | `terminated` |
 
 The run with the failing dbt test had one run id in Airflow, the line, `step_runs`, `dataset_runs` and `run.json`.
+
+`scripts/odp_219_failure_line_check.sh` does the same for landing, the telemetry steps, the service and the wrapper. On 2026-12-27, on fresh volumes with BioGuardia drops at scale 0.1, each failure gave one line, and no line held a secret:
+
+| Failure | Started by | `step` | `error_type` |
+| --- | --- | --- | --- |
+| A drop file shorter than its manifest says | Hand | `land-drop` | `input_rejected` |
+| Wrong MinIO password | Hand | `land-drop` | `s3_access_denied` |
+| Wrong PostgreSQL password | Hand | `land-drop` | `postgres_login` |
+| Wrong PostgreSQL password | Hand | `telemetry-silver` | `postgres_login` |
+| Wrong PostgreSQL password | Docker | `telemetry-bronze` | `postgres_login` |
+| Kafka stopped | Docker | `telemetry-bronze` | `kafka_unavailable` |
+| Spark process of the stream killed | Docker | `telemetry-bronze` | `spark_error` |
+| No drop by the deadline | Airflow | `wait-for-drop` | `drop_overdue` |
+| No progress of the stream | Airflow | `landing-report` | `stream_stale` |
+| Process of the `bronze` step killed | Airflow | `bronze` | `unexpected`, written by the wrapper |
+
+A landing that rejected a corrected version of an earlier day, and `docker stop` of the service, wrote no line.

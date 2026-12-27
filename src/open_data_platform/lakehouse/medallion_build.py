@@ -62,7 +62,9 @@ from open_data_platform.step_failure import (
     current_dataset,
     describe,
     frames,
+    line_written,
     working_on,
+    write_line,
 )
 
 if TYPE_CHECKING:
@@ -1644,6 +1646,7 @@ def _line_on_sigterm(
         silence_children()
         # Not ``print``: the signal may have interrupted a write to stderr.
         os.write(2, f"{failure.line()}\n".encode())
+        line_written()
         # "run log: … not recorded" must not follow the line.
         sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
         row = StepRun(
@@ -1681,7 +1684,7 @@ def _report(exc: BaseException, step: str, run_id: str) -> None:
         exc, os.environ, run_id=run_id, step=step, layer=STEP_LAYERS.get(step, "")
     )
     silence_children()
-    print(failure.line(), file=sys.stderr, flush=True)
+    write_line(failure)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

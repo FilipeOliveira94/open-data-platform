@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import logging
+import shlex
 import sys
 from collections.abc import Sequence
 from dataclasses import replace
@@ -16,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError
 
 from open_data_platform.contracts.load import load_contracts
 from open_data_platform.contracts.model import ContractError
@@ -787,6 +789,136 @@ def test_logs_carry_no_record_value(
         k for k in _raw(store) if k.startswith("quarantine/") and "incidents" in k
     )
     assert canary.encode() in store.objects[(RAW, sidecar)]["Body"]
+
+
+# --- The failure line (ODP-219) ----------------------------------------------------
+
+RUN_ID = "scheduled__2026-12-03T03:00:00+00:00"
+CPF, EMAIL, PASSWORD = "111.444.777-35", "ana.souza@example.com", "s3cr3t-Pa55-word"
+
+
+@pytest.fixture
+def cli(monkeypatch: pytest.MonkeyPatch, capfd):
+    """Run the CLI on a store; returns the exit status, stderr and its line."""
+    for name, value in {
+        "ODP_LANDING_BUCKET": LANDING,
+        "ODP_RAW_BUCKET": RAW,
+        "AIRFLOW_CTX_DAG_RUN_ID": RUN_ID,
+        "POSTGRES_USER": "odp",
+        "POSTGRES_PASSWORD": PASSWORD,
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("ODP_BIOGUARDIA_LANDING_WORK_DIR", raising=False)
+
+    def run(client: object, command: str, day: date, *more: str):
+        monkeypatch.setattr(
+            "open_data_platform.object_storage.client_from_env", lambda _env: client
+        )
+        argv = [command, "--source", OPS, "--export-date", day.isoformat(), *more]
+        status = landing.main(argv)
+        err = capfd.readouterr().err
+        lines = err.splitlines()
+        found = [i for i, x in enumerate(lines) if x.startswith("event=step_failed")]
+        assert found in ([], [len(lines) - 1])  # one line at most, and the last
+        fields = shlex.split(lines[-1]) if found else []
+        return status, err, dict(field.split("=", 1) for field in fields[0:])
+
+    return run
+
+
+def _refuses(exc: Exception):
+    class Refusing(FakeS3):
+        def list_objects_v2(self, **_kwargs: object) -> dict[str, object]:
+            raise exc
+
+    return Refusing()
+
+
+def _s3_error(code: str) -> ClientError:
+    text = f"{EMAIL} {CPF} {PASSWORD}"
+    return ClientError({"Error": {"Code": code, "Message": text}}, "ListObjectsV2")
+
+
+@pytest.mark.parametrize("command", ["status", "land"])
+@pytest.mark.parametrize(
+    ("exc", "kind"),
+    [
+        (_s3_error("InvalidAccessKeyId"), "s3_access_denied"),
+        (EndpointConnectionError(endpoint_url="http://minio:9000"), "s3_unavailable"),
+        (ValueError(f"{EMAIL} {CPF} {PASSWORD}"), "unexpected"),
+        (landing.LandingError(f"{EMAIL} {CPF} {PASSWORD}"), "configuration"),
+    ],
+)
+def test_a_failed_landing_step_ends_with_one_line(cli, command, exc, kind) -> None:
+    status, _, line = cli(_refuses(exc), command, DAY, *NO_LEDGER[command])
+    assert status == 1
+    assert (line["run_id"], line["source_id"]) == (RUN_ID, OPS)
+    assert line["step"] == {"status": "wait-for-drop", "land": "land-drop"}[command]
+    assert line["error_type"] == kind and line["message"]
+    assert not any(value in str(line) for value in (CPF, EMAIL, PASSWORD))
+
+
+NO_LEDGER = {"status": (), "land": ("--no-coverage", "--lookback-days", "0")}
+
+
+def test_the_sensor_writes_a_line_only_when_it_gives_up(cli, store: FakeS3) -> None:
+    status, _, line = cli(store, "status", date(2020, 1, 1))
+    assert (status, line["error_type"]) == (landing.OVERDUE_EXIT_CODE, "drop_overdue")
+    assert "2020-01-01: no released drop by the release deadline" in line["message"]
+    assert cli(store, "status", date(2100, 1, 1))[::2] == (landing.WAIT_EXIT_CODE, {})
+    status, _, line = cli(store, "land", date(2020, 1, 1), *NO_LEDGER["land"])
+    assert (status, line["error_type"]) == (landing.WAIT_EXIT_CODE, "drop_overdue")
+
+
+def test_a_rejected_drop_names_its_table(cli, store: FakeS3) -> None:
+    del store.objects[(LANDING, _table_key(store, "incidents"))]
+    # Released in 2026-12: the CLI reads the real clock.
+    manifest = _manifest(store)
+    _put_manifest(store, {**manifest, "released_at": "2020-01-01T00:00:00+00:00"})
+    status, _, line = cli(store, "land", DAY, *NO_LEDGER["land"])
+    assert status == landing.REJECTED_EXIT_CODE
+    assert (line["error_type"], line["dataset"]) == ("input_rejected", "incidents")
+    # A file the store no longer has is not an S3 failure either.
+    del store.objects[(LANDING, _prefix() + "_manifest.json")]
+    status, _, line = cli(store, "status", DAY)
+    assert status == landing.REJECTED_EXIT_CODE
+    assert line["error_type"] == "input_rejected"
+    assert line["message"].endswith("_manifest.json is missing")
+
+
+def test_a_rejected_version_2_keeps_its_reason_without_a_line(
+    cli, store: FakeS3, generated: Path
+) -> None:
+    """The run succeeds, and its log is the only place that says why."""
+    _add_version_2(store, generated)
+    _put_manifest(store, {**_manifest(store, 2), "table_count": 1}, 2)
+    for key, item in store.objects.items():
+        if key[1].endswith("_manifest.json"):
+            item["Body"] = item["Body"].replace(
+                b'"released_at":"2026', b'"released_at":"2020'
+            )
+            success = (LANDING, key[1].replace("_manifest.json", "_SUCCESS"))
+            body = json.loads(store.objects[success]["Body"])
+            body["manifest_sha256"] = hashlib.sha256(item["Body"]).hexdigest()
+            store.objects[success]["Body"] = json.dumps(body).encode()
+    status, err, line = cli(store, "land", LATER, "--no-coverage")
+    assert (status, line) == (0, {})
+    assert f"{OPS} 2026-12-02 v2: table_count does not match" in err
+
+
+def test_a_refused_ledger_login_is_named(cli, store: FakeS3, monkeypatch) -> None:
+    import psycopg
+
+    def refuse(**_kwargs: object) -> None:
+        text = f'FATAL:  password authentication failed for user "{EMAIL}"'
+        raise psycopg.OperationalError(text)
+
+    monkeypatch.setattr(psycopg, "connect", refuse)
+    manifest = _manifest(store)
+    _put_manifest(store, {**manifest, "released_at": "2020-01-01T00:00:00+00:00"})
+    status, _, line = cli(store, "land", DAY, "--lookback-days", "0")
+    assert (status, line["error_type"]) == (1, "postgres_login")
+    assert EMAIL not in str(line)
 
 
 # --- References to species and zones of the same drop (ODP-189) -------------------

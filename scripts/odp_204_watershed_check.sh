@@ -158,13 +158,13 @@ telemetry() {
   for mart in "${RIVER} high_alerts" "${SOIL} swdi"; do
     column="${mart#* }"; mart="${mart% *}"
     q "UPDATE iceberg.${mart} SET ${column} = ${column} + 1 WHERE event_day = DATE '${DAY}'" > /dev/null
-    if tm_test "${TAG}-planted-${column}" "${RECONCILE}"; then
-      check "${mart#*.}: a planted ${column} is found" false
+    if tm_test "${TAG}-changed-${column}" "${RECONCILE}"; then
+      check "${mart#*.}: a changed ${column} is found" false
     else
-      check "${mart#*.}: a planted ${column} is found" grep -qE "FAIL [0-9]+ .*${mart#*.}" "${OUT}/${TAG}-planted-${column}.out"
+      check "${mart#*.}: a changed ${column} is found" grep -qE "FAIL [0-9]+ .*${mart#*.}" "${OUT}/${TAG}-changed-${column}.out"
     fi
     tm_forget
-    check "${mart#*.}: the day built again" tm_build "${TAG}-planted-${column}-good"
+    check "${mart#*.}: the day built again" tm_build "${TAG}-changed-${column}-good"
     same "${mart#*.}: every mart is as before" "${before}" "$(tm_days)"
   done
 }
@@ -198,7 +198,7 @@ gauge() {
   # An hour of 3 December with a flood alert loses its reading: the sensor was
   # out. That day has no drop, so only the gauge's zone can change it.
   q "DELETE FROM iceberg.silver.bioguardia_telemetry__readings_device_hour WHERE (device_id, event_hour) IN (SELECT min_by(device_id, event_hour), min(event_hour) FROM iceberg.silver.bioguardia_telemetry__alerts WHERE alert_type IN ('water_level_high', 'water_level_critical') AND event_hour >= TIMESTAMP '2026-12-03 03:00:00 UTC')" > /dev/null
-  check "the build after the planted outage" tm_build "${TAG}-outage"
+  check "the build without that hour's reading" tm_build "${TAG}-outage"
   alert_only="$(rows "${RIVER}" "reading_count = 0 AND high_alerts + critical_alerts > 0 AND level_cm_mean IS NULL AND provisional")"
   check "it has ${alert_only} hour with an alert and no level" test "${alert_only:-0}" -gt 0
   old="$(snapshot_of "${RIVER}")"
@@ -223,7 +223,7 @@ gauge() {
   same "no level and no alert count changed" 0 \
     "$(q "SELECT count(*) ${moved} WHERE (n.reading_count, n.value_count, n.high_alerts, n.critical_alerts) <> (o.reading_count, o.value_count, o.high_alerts, o.critical_alerts) OR n.level_cm_min IS DISTINCT FROM o.level_cm_min OR n.level_cm_mean IS DISTINCT FROM o.level_cm_mean OR n.level_cm_max IS DISTINCT FROM o.level_cm_max")"
 
-  check "Silver gets the planted hour back" silver_hours gauge-restore 2026-12-03T03:00:00+00:00..2026-12-04T00:00:00+00:00
+  check "Silver gets that hour back" silver_hours gauge-restore 2026-12-03T03:00:00+00:00..2026-12-04T00:00:00+00:00
   check "the build after it" tm_build "${TAG}-restored"
   same "no hour of 3 December is without a reading" 0 "$(rows "${RIVER}" "reading_count = 0 AND provisional")"
   check "the dbt reconciliation tests" tm_test "${TAG}-gauge-reconcile" "${RECONCILE}"

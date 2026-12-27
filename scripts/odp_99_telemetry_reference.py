@@ -394,16 +394,16 @@ def skew(env: dict[str, str]) -> dict[str, int]:
                 )
                 planted[entry["device_id"]].add(reason)
     return {
-        "planted_days": days,
-        "planted_in_window": len(planted),
-        "planted_found": sum(
+        "listed_days": days,
+        "listed_in_window": len(planted),
+        "listed_found": sum(
             1 for d, rs in planted.items() if rs <= found.get(d, set())
         ),
-        "planted_missing": sum(
+        "listed_missing": sum(
             1 for d, rs in planted.items() if not rs <= found.get(d, set())
         ),
         "quarantined_devices": len(found),
-        "quarantined_not_planted": len(set(found) - set(planted)),
+        "quarantined_not_listed": len(set(found) - set(planted)),
     }
 
 
@@ -501,7 +501,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_skew:
         counts = skew(env)
         print("skew: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
-        failed += counts["quarantined_not_planted"] > 0 or counts["planted_missing"] > 0
+        failed += counts["quarantined_not_listed"] > 0 or counts["listed_missing"] > 0
     return 1 if failed else 0
 
 

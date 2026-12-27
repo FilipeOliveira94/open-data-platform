@@ -304,15 +304,15 @@ def main() -> int:
     # The list also holds outages that ended on the stroke of the day's start.
     offline = {d for d, seconds in outage.items() if seconds}
     reported = found.get("device_dropped", set()) | found.get("device_outage", set())
-    check("every planted outage is a finding", offline <= reported, f"{len(offline)}")
-    check("every outage finding was planted", reported <= out, f"{len(reported)}")
+    check("every listed outage is a finding", offline <= reported, f"{len(offline)}")
+    check("every outage finding is listed", reported <= out, f"{len(reported)}")
     lists_dropped: Counter = Counter()
     for o in lists["outages"]:
         lists_dropped[o["device_id"]] = max(
             lists_dropped[o["device_id"]], o["dropped_today"]
         )
     check(
-        "planted dropped counts equal device_dropped",
+        "listed dropped counts equal device_dropped",
         differing(
             {d: v for d, v in column("device_dropped").items() if v},
             {d: v for d, v in lists_dropped.items() if v},
@@ -326,10 +326,9 @@ def main() -> int:
     # landed, or a fast clock arrived in a late replay (ODP-191). Then this
     # fails, and the day does not prove the class.
     check(
-        "the clock_skew findings are the planted devices",
+        "the clock_skew findings are the listed devices",
         seen == skewed,
-        f"planted {len(skewed)}, found {len(seen & skewed)}, other"
-        f" {len(seen - skewed)}",
+        f"listed {len(skewed)}, found {len(seen & skewed)}, other {len(seen - skewed)}",
     )
     wrong = wrong_clocks(day)
     check(
@@ -355,11 +354,11 @@ def main() -> int:
     check(
         "every chattering device that emitted is a burst",
         emitted <= burst,
-        f"planted {len(chatter)}, emitting {len(emitted)}",
+        f"listed {len(chatter)}, emitting {len(emitted)}",
     )
     other = burst - chatter
     check(
-        "every other burst is a sensor in a planted fire zone",
+        "every other burst is a sensor in a listed fire zone",
         all(zone.get(d) in fires for d in other),
         f"{len(other)}",
     )
