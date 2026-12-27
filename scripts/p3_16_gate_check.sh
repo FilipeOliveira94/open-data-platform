@@ -47,7 +47,7 @@ run apply-schema open_data_platform.ingestion.olist_synth_cdc apply-schema
 echo "  triggers: $(psqlc "$POSTGRES_DB" "select count(*) from pg_trigger where tgname='set_updated_at'")"
 extract after-schema
 
-echo "### 1. run r1: Bronze writes; planted failure on orders"
+echo "### 1. run r1: Bronze writes; the orders check expects one row more"
 step "p316-r1-$TAG" bronze
 psqlc iceberg "update lakehouse_state.layer_checks set expected_rows = expected_rows + 1 where layer='bronze' and source_id='olist_synth_cdc' and dataset='orders' and status='pending'" > /dev/null
 step "p316-r1-$TAG" bronze-checks
@@ -60,7 +60,7 @@ step "p316-r2-$TAG" silver
 step "p316-r2-$TAG" dbt-build
 checks
 
-echo "### 3. run r3: planted value removed"
+echo "### 3. run r3: the orders check expects the rows written"
 psqlc iceberg "update lakehouse_state.layer_checks set expected_rows = expected_rows - 1 where layer='bronze' and source_id='olist_synth_cdc' and dataset='orders'" > /dev/null
 for s in bronze bronze-checks silver silver-checks stage-quarantine dbt-build; do
   step "p316-r3-$TAG" "$s"

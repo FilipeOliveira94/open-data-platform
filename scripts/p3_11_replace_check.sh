@@ -48,27 +48,27 @@ snapshots() {
 
 now() { date +%s; }
 
-echo "== 1. forced Silver failure"
+echo "== 1. a Silver write whose row filter raises an error"
 before_count="$(trino "SELECT count(*) FROM ${SILVER}")"
 before_snaps="$(snapshots "${SILVER}")"
 set +e
 "${COMPOSE[@]}" --profile lakehouse run --rm -T spark bash -c '
   set -euo pipefail
-  dir=/opt/odp/work/p3-11/forced-failure
+  dir=/opt/odp/work/p3-11/row-filter
   rm -rf "${dir}" && mkdir -p "${dir}"
   python -m open_data_platform.lakehouse.silver.cli \
     --source olist_brazilian_ecommerce --dataset geolocation --sql-out "${dir}"
   file="$(ls "${dir}"/*.sql)"
-  sed -i "s/^WHERE _silver_rn = 1;\$/WHERE _silver_rn = 1 AND raise_error('"'"'p3_11_forced_failure'"'"') IS NULL;/" "${file}"
-  grep -q p3_11_forced_failure "${file}"
+  sed -i "s/^WHERE _silver_rn = 1;\$/WHERE _silver_rn = 1 AND raise_error('"'"'p3_11_row_filter'"'"') IS NULL;/" "${file}"
+  grep -q p3_11_row_filter "${file}"
   ODP_SPARK_SQL="${file}" exec bash /opt/odp/spark/run_silver.sh
-' >"${OUT}/forced-failure.log" 2>&1
+' >"${OUT}/row-filter.log" 2>&1
 forced_status=$?
 set -e
 after_count="$(trino "SELECT count(*) FROM ${SILVER}")"
 after_snaps="$(snapshots "${SILVER}")"
-grep -c "p3_11_forced_failure" "${OUT}/forced-failure.log" >/dev/null \
-  || { echo "forced failure did not reach Spark" >&2; exit 1; }
+grep -c "p3_11_row_filter" "${OUT}/row-filter.log" >/dev/null \
+  || { echo "Spark did not evaluate the row filter" >&2; exit 1; }
 {
   printf 'check\tvalue\n'
   printf 'spark_exit_status\t%s\n' "${forced_status}"
@@ -76,8 +76,8 @@ grep -c "p3_11_forced_failure" "${OUT}/forced-failure.log" >/dev/null \
   printf 'count_after\t%s\n' "${after_count}"
   printf 'snapshots_before\t%s\n' "${before_snaps}"
   printf 'snapshots_after\t%s\n' "${after_snaps}"
-} | tee "${OUT}/forced-failure.tsv"
-[[ "${forced_status}" -ne 0 ]] || { echo "forced write did not fail" >&2; exit 1; }
+} | tee "${OUT}/row-filter.tsv"
+[[ "${forced_status}" -ne 0 ]] || { echo "the write did not fail" >&2; exit 1; }
 [[ "${after_count}" == "${before_count}" ]] || { echo "count changed" >&2; exit 1; }
 [[ "${after_snaps}" == "${before_snaps}" ]] || { echo "snapshot added" >&2; exit 1; }
 

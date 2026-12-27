@@ -154,10 +154,10 @@ scenario_failed_build() {
   log "  gold marks before dbt: $(gold_marks | tr '\n' ' ')"
   local marks_before
   marks_before=$(gold_marks)
-  timed "${label}-dbt-build-broken" \
+  timed "${label}-dbt-build-bin-false" \
     "${COMPOSE[@]}" --profile lakehouse run --rm -T -e ODP_DBT_BIN=/bin/false spark python -m \
     open_data_platform.lakehouse.medallion_build dbt-build --run-label "${label}"
-  check "the broken build fails the step" test "$?" -ne 0
+  check "dbt-build with ODP_DBT_BIN=/bin/false fails" test "$?" -ne 0
   snapshot failed-mid
   check "the Gold marks are unchanged" test "$(gold_marks)" == "${marks_before}"
   check "no Gold table changed" test -z "$(changed failed-before failed-mid | in_schema "${GOLD_SCHEMAS}")"

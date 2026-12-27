@@ -68,7 +68,7 @@ dbt() {  # dbt <name> <dbt arguments>
     "python -m open_data_platform.lakehouse.dbt_exec $2 --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /tmp/dbt-target --log-path /tmp/dbt-logs"
 }
 gold_tables() { q "SELECT table_schema || '.' || table_name FROM iceberg.information_schema.tables WHERE table_schema LIKE 'bioguardia\_%' ESCAPE '\' ORDER BY 1"; }
-planted() { check "$1: planted values" timed "$1-planted" uv run python "${COMPARE}" "$1"; while IFS= read -r l; do log "    ${l}"; done < "${OUT}/$1-planted.out"; }
+planted() { check "$1: listed values" timed "$1-compare" uv run python "${COMPARE}" "$1"; while IFS= read -r l; do log "    ${l}"; done < "${OUT}/$1-compare.out"; }
 sidecars() {  # every BioGuardia sidecar: key and ETag
   uv run python -c '
 import os
@@ -95,7 +95,7 @@ for name in ("LANDING", "EVALUATION", "RAW", "WAREHOUSE"):
       export generate --start "${d}" --end "${d}" --source all --workers 4
   done
   # shellcheck disable=SC2086
-  [[ -z "${PLANT}" ]] || must timed plant uv run python ${PLANT}
+  [[ -z "${PLANT}" ]] || must timed write-dates uv run python ${PLANT}
   land before bioguardia_ops "${DATES[0]}" --export-version 1
   land before bioguardia_ops "${DATES[0]}" --export-version 2
   for d in "${DATES[@]:1}"; do land before bioguardia_ops "${d}" --export-version 1; done

@@ -64,7 +64,7 @@ dbt_checks() {  # dbt_checks <label>
 }
 gold_tables() { q "SELECT table_schema || '.' || table_name FROM iceberg.information_schema.tables WHERE table_schema LIKE 'bioguardia\_%' ESCAPE '\' ORDER BY 1"; }
 reasons() { q "SELECT array_join(array_agg(k || '=' || cast(n AS varchar) ORDER BY k), ' ') FROM (SELECT issue_class || ':' || reason || ':' || field AS k, count(*) AS n FROM $1 GROUP BY 1)"; }
-planted() { check "$1: $2" timed "$1-planted" uv run python scripts/odp_158_planted_compare.py "$1"; while IFS= read -r l; do log "    ${l}"; done < "${OUT}/$1-planted.out"; }
+planted() { check "$1: $2" timed "$1-compare" uv run python scripts/odp_158_planted_compare.py "$1"; while IFS= read -r l; do log "    ${l}"; done < "${OUT}/$1-compare.out"; }
 
 before() {
   local s t
@@ -90,7 +90,7 @@ for name in ("LANDING", "EVALUATION", "RAW", "WAREHOUSE"):
   for t in $(gold_tables); do q "CREATE OR REPLACE TABLE ${C}.${t#*.} AS SELECT * FROM iceberg.${t}" > /dev/null; done
   s="$(gold_tables | wc -l)"
   check "before: every Gold table is saved (${s})" test "${s}" -gt 0 -a "${s}" = "$(q "SHOW TABLES FROM ${C}" | wc -l)"
-  planted before "every planted malformed row is unparsed and unflagged"
+  planted before "every listed malformed row is unparsed and unflagged"
 }
 
 same_marts() {  # same_marts <label>: every saved Gold table but the findings
@@ -116,7 +116,7 @@ after() {
   done
   step after dbt-build
   must dbt after-dbt-r1 "build --full-refresh --select path:models/bioguardia_reconciliation ${NO_EXTRAS}"
-  planted after "each planted malformed row is flagged with one type_mismatch finding"
+  planted after "each listed malformed row is flagged with one type_mismatch finding"
   for f in biodiversity operations restoration; do
     log "    ${f} findings before: $(reasons "${C}.fct_bioguardia_${f}_quality_findings")"
     log "    ${f} findings after: $(reasons "iceberg.bioguardia_${f}.fct_bioguardia_${f}_quality_findings")"

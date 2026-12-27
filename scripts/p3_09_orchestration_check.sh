@@ -50,9 +50,9 @@ mkdir -p "${OUT}"
 
 olist_synth_connections() {  # olist_synth_connections true|false
   pgq postgres "ALTER DATABASE \"${OLIST_SYNTH_DB}\" ALLOW_CONNECTIONS $1" >/dev/null
-  log "  fault: ${OLIST_SYNTH_DB} ALLOW_CONNECTIONS $1"
+  log "  ${OLIST_SYNTH_DB} ALLOW_CONNECTIONS $1"
 }
-trino_stop() { "${COMPOSE[@]}" --profile lakehouse stop trino >/dev/null 2>&1; log "  fault: trino stopped"; }
+trino_stop() { "${COMPOSE[@]}" --profile lakehouse stop trino >/dev/null 2>&1; log "  trino stopped"; }
 trino_start() {
   "${COMPOSE[@]}" --profile lakehouse up -d --wait trino >/dev/null 2>&1
   log "  trino started"
@@ -196,7 +196,7 @@ scenario_reconcile() {
   wait_run "${RECONCILE}" "${run}"
   check "reconcile succeeds on try 2" test "$(ti_state "${RECONCILE}" "${run}" dbt_reconcile)" == "success 2"
 
-  run="p309-reconcile-fail-${TAG}"
+  run="p309-reconcile-tries-${TAG}"
   trino_stop
   trigger "${RECONCILE}" "${run}"
   wait_run "${RECONCILE}" "${run}"
@@ -257,7 +257,7 @@ scenario_write_failure() {
   sleep 5
   catalog_versions > "${OUT}/write-at-kill.txt"
   "${COMPOSE[@]}" exec -T airflow-scheduler bash -c "kill -TERM -- -${pid}"
-  log "  fault: SIGTERM to the silver process group ${pid}"
+  log "  SIGTERM to the silver process group ${pid}"
   wait_ti "${TRANSFORM}" "${tr}" silver "up_for_retry|failed"
   catalog_versions > "${OUT}/write-after-kill.txt"
   silver_counts > "${OUT}/write-counts-after-kill.txt"
@@ -330,7 +330,7 @@ gate_plant() {
   pgq "${CATALOG_DB}" "CREATE TRIGGER p309_plant_mismatch BEFORE UPDATE ON lakehouse_state.layer_checks
     FOR EACH ROW WHEN (NEW.layer='bronze' AND NEW.source_id='olist_synth_cdc' AND NEW.dataset='orders' AND NEW.status='pending')
     EXECUTE FUNCTION lakehouse_state.p309_plant_mismatch()" >/dev/null
-  log "  fault: Bronze orders check expects one row more than written"
+  log "  Bronze orders check expects one row more than written"
 }
 gate_unplant() {
   pgq "${CATALOG_DB}" "DROP TRIGGER IF EXISTS p309_plant_mismatch ON lakehouse_state.layer_checks" >/dev/null
@@ -365,7 +365,7 @@ scenario_gate() {
 
   gate_unplant
   pgq "${CATALOG_DB}" "UPDATE lakehouse_state.layer_checks SET expected_rows = expected_rows - 1 WHERE ${GATE_WHERE} AND status='failed'" >/dev/null
-  log "  plant removed"
+  log "  Bronze orders check expects the rows written"
   trigger "${TRANSFORM}" "${r3}"
   wait_run "${TRANSFORM}" "${r3}"
   check "r3 succeeds" test "$(last_state)" == success

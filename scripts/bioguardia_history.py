@@ -180,7 +180,7 @@ def last_released_sunday(now: datetime) -> date:
         msg = f"the drops of {EARLIEST_END} are not all released yet"
         raise HistoryError(msg)
     if end > PLANNED_TO:
-        msg = f"{end}: planted rejections are listed to {PLANNED_TO}; extend REJECTED"
+        msg = f"{end}: expected rejections are listed to {PLANNED_TO}; extend REJECTED"
         raise HistoryError(msg)
     return end
 
@@ -461,10 +461,10 @@ def land_days(
                 except landing.DropRejected as exc:
                     if (source, day) not in REJECTED:
                         raise HistoryError(f"unplanned rejection: {exc}") from exc
-                    print(f"rejected as planned: {exc}", flush=True)
+                    print(f"rejected, as REJECTED lists: {exc}", flush=True)
                     continue
                 if (source, day) in REJECTED:
-                    msg = f"{label} landed, but its planted defect should reject it"
+                    msg = f"{label} landed, but REJECTED lists it"
                     raise HistoryError(msg)
                 landed.append(label)
     return landed
@@ -848,7 +848,7 @@ def load(history: History) -> None:
     # After the start: a load that another stack blocked has fixed nothing.
     state.fix_end(utc_now())
     end = state.end
-    print(f"range {FIRST} to {end}, {len(rejected_to(end))} planned gaps", flush=True)
+    print(f"range {FIRST} to {end}, {len(rejected_to(end))} listed gaps", flush=True)
     client = history.client()
     from open_data_platform.object_storage import ensure_bucket
 
@@ -947,7 +947,7 @@ def verify(history: History) -> None:
     )
     problems = r2_problems(odp, end)
     check(
-        "R2 compares every day, planted losses only",
+        "R2 compares every day, listed losses only",
         not problems,
         ", ".join(problems) or f"{FIRST} to {end}",
     )
@@ -1016,7 +1016,7 @@ def verify(history: History) -> None:
     suites = {
         "dbt-reconciliation": history.spark,
         "dbt-unit": history.spark,
-        "planted-compare": history.run,
+        "list-compare": history.run,
         "telemetry-compare": history.run,
     }
     arguments: dict[str, tuple[Any, ...]] = {
@@ -1032,7 +1032,7 @@ def verify(history: History) -> None:
             "tag:test_control",
         ),
         # R1 and R3 findings against the planted lists, both ways (ODP-101).
-        "planted-compare": ([sys.executable, "scripts/odp_101_planted_compare.py"],),
+        "list-compare": ([sys.executable, "scripts/odp_101_planted_compare.py"],),
         # Every telemetry event, copy and wrong clock against the simulator, per
         # device and day (ODP-199): R2 alone would accept a wrong reason.
         "telemetry-compare": (

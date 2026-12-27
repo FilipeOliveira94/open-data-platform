@@ -138,7 +138,7 @@ def main(contracts: Path) -> int:
         prefix = drop_prefix(source, day, version)
         listed = client.list_objects_v2(Bucket=evaluation, Prefix=f"{prefix}/")
         if any(o["Key"].endswith(LIST_NAME) for o in listed.get("Contents", [])):
-            print(f"{source} {day} v{version}: already planted")
+            print(f"{source} {day} v{version}: already written")
             continue
         manifest = json.loads(get(landing, f"{prefix}/_manifest.json"))
         marker = json.loads(get(landing, f"{prefix}/_SUCCESS"))
