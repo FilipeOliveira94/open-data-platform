@@ -59,6 +59,8 @@ x-lakehouse-env: &lakehouse-env
   # dbt manifests published per Gold build (ODP-139).
   ODP_DBT_ARTIFACTS_BUCKET: ${ODP_DBT_ARTIFACTS_BUCKET:-odp-dbt-artifacts}
   ODP_DBT_ARTIFACT_KEEP_RUNS: ${ODP_DBT_ARTIFACT_KEEP_RUNS:-30}
+  # OpenLineage events of the steps (ODP-235, docs/architecture/lineage.md).
+  ODP_LINEAGE_BUCKET: ${ODP_LINEAGE_BUCKET:-odp-lineage}
   # Total seconds for one Trino check query, nextUri polling included (P3-08).
   ODP_TRINO_QUERY_TIMEOUT: ${ODP_TRINO_QUERY_TIMEOUT:-600}
 
@@ -75,6 +77,9 @@ x-airflow-env: &airflow-env
   AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-local-dev-jwt}
   AIRFLOW__API_AUTH__JWT_ISSUER: ${AIRFLOW_JWT_ISSUER:-airflow}
   AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+  # The provider is in the image, and one setting would turn it on. Its events
+  # can hold the source code of a task and carry no lineage of ours (ODP-235).
+  AIRFLOW__OPENLINEAGE__DISABLED: "True"
   AIRFLOW__LOGGING__REMOTE_LOGGING: "True"
   AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER: s3://${ODP_AIRFLOW_LOG_BUCKET:-odp-airflow-logs}/task-logs
   AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID: minio_logs

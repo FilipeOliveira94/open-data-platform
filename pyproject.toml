@@ -40,13 +40,19 @@ dbt = [
 sources = [
     "confluent-kafka==2.16.1",
 ]
+# Lineage events (ODP-235). The runtime image has this version already: the
+# constraints of Airflow 3.4.0 pin it. Here for the unit tests, so a default
+# group; not a project dependency, which would add it to the odp-sources image.
+lineage = [
+    "openlineage-python==1.55.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv]
-default-groups = ["dev"]
+default-groups = ["dev", "lineage"]
 required-version = "==0.13.1"
 
 [tool.ruff]

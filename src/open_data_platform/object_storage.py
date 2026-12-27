@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import boto3
 from botocore.client import BaseClient
@@ -67,3 +67,25 @@ def client_from_env(env: Mapping[str, str], config: Config | None = None) -> Bas
         region_name=region,
         config=config,
     )
+
+
+def side_client(env: Mapping[str, str]) -> BaseClient:
+    """A client for logs and lineage: it gives up soon and never retries."""
+    config = Config(
+        connect_timeout=3, read_timeout=10, retries={"total_max_attempts": 1}
+    )
+    return client_from_env(env, config)
+
+
+def keep_days_rule(prefix: str, days: int = 30) -> dict[str, Any]:
+    """Lifecycle rules that delete what is under ``prefix`` after ``days``.
+
+    Only there, also when the setting names a bucket with other data.
+    """
+    rule = {
+        "ID": f"delete-after-{days}-days",
+        "Status": "Enabled",
+        "Filter": {"Prefix": prefix},
+        "Expiration": {"Days": days},
+    }
+    return {"Rules": [rule]}

@@ -55,6 +55,8 @@ def test_airflow_profile_runs_local_executor_without_celery() -> None:
         assert services[name]["profiles"] == ["orchestration"], name
         environment = services[name]["environment"]
         assert environment["AIRFLOW__CORE__EXECUTOR"] == "LocalExecutor", name
+        # Its events can hold the source code of a task (ODP-235).
+        assert environment["AIRFLOW__OPENLINEAGE__DISABLED"] == "True", name
     assert {"redis", "flower"}.isdisjoint(services)
     commands = " ".join(str(spec.get("command", "")) for spec in services.values())
     assert "celery" not in commands

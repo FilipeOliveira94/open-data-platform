@@ -1415,6 +1415,7 @@ wheels = [
 name = "open-data-platform"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["dev", "lineage"]
 dependencies = [
     { name = "boto3" },
     { name = "psycopg", extra = ["binary"] },
@@ -1434,6 +1435,9 @@ dbt = [
 dev = [
     { name = "pytest" },
     { name = "ruff" },
+]
+lineage = [
+    { name = "openlineage-python" },
 ]
 sources = [
     { name = "confluent-kafka" },
@@ -1460,7 +1464,24 @@ dev = [
     { name = "pytest", specifier = ">=8.3.0,<9" },
     { name = "ruff", specifier = ">=0.9.0,<1" },
 ]
+lineage = [{ name = "openlineage-python", specifier = "==1.55.0" }]
 sources = [{ name = "confluent-kafka", specifier = "==2.16.1" }]
+
+[[package]]
+name = "openlineage-python"
+version = "1.55.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "attrs" },
+    { name = "httpx2" },
+    { name = "packaging" },
+    { name = "python-dateutil" },
+    { name = "pyyaml" },
+    { name = "requests" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/09/a3/6a2c400405a648fa305651a38b6a588fabf92d852e9d6f655a4c1e6bae6d/openlineage_python-1.55.0-py3-none-any.whl", hash = "sha256:fc26969dc8c379109f148d27ddd6525527ad9e811052c9943f98721f85638bf8", size = 130784, upload-time = "2026-10-29T15:08:39.917Z" },
+]
 
 [[package]]
 name = "opentelemetry-api"

@@ -9,9 +9,12 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-from open_data_platform.object_storage import client_from_env, ensure_bucket
+from open_data_platform.object_storage import (
+    client_from_env,
+    ensure_bucket,
+    keep_days_rule,
+)
 from open_data_platform.secret_env import secret_values
-from open_data_platform.streaming.service_log import keep_days_rule
 
 KEY = re.compile(
     r"telemetry-bronze/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/(\d{4}-\d\d-\d\dT\d\d)Z\.log"
@@ -81,7 +84,7 @@ def expire(bucket: str) -> bool:
     ensure_bucket(client, bucket)
     client.put_object(Bucket=bucket, Key="telemetry-bronze/old.log", Body=b"x")
     there = keys(bucket) == ["telemetry-bronze/old.log"]
-    config = keep_days_rule()
+    config = keep_days_rule("telemetry-bronze/")
     config["Rules"][0]["Expiration"] = {"Date": datetime(2026, 1, 1, tzinfo=UTC)}
     client.put_bucket_lifecycle_configuration(
         Bucket=bucket, LifecycleConfiguration=config
