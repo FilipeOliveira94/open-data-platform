@@ -88,7 +88,7 @@ Kaggle credentials are the container variables `KAGGLE_API_TOKEN`, `KAGGLE_USERN
 
 Each ingestion task runs `python` with an argument vector and `cwd=/opt/odp/repo`. There is no shell. Retries are 2, the delay is 2 minutes, and the execution timeout is 30 minutes. `schedule` is `None` and `catchup` is false; `ingest_olist_synth_cdc_daily` (P3-04) is the one scheduled ingestion DAG, and it catches up missed days. `airflow/dags/ingest_common.py` holds the task defaults and is listed in `.airflowignore`.
 
-Since P3-04 `run_python_args` starts the child with `start_new_session=True`, so the child and everything it starts (`spark-sql`, Java, dbt) share one process group. When the wait ends, normally or through an exception, the group gets `SIGTERM`; whatever is left after 10 seconds gets `SIGKILL`. The Airflow task timeout (`AirflowTaskTimeout`) derives from `BaseException` in Airflow 3.4 and arrives while the task waits, so it takes this path. Marking a running task failed does not: Airflow sends SIGTERM to the task process only, where nothing passes it on, and kills that process after 60 seconds. The step then runs on by itself ([ODP-221](https://github.com/FilipeOliveira94/open-data-platform/issues/221)). `tests/unit/infrastructure/test_run_python_args.py` checks that no child or grandchild survives a timeout, a grandchild that ignores `SIGTERM`, another exception, a non-zero exit, and a zero exit that leaves a grandchild behind.
+Since P3-04 `run_python_args` starts the child with `start_new_session=True`, so the child and everything it starts (`spark-sql`, Java, dbt) share one process group. When the wait ends, normally or through an exception, the group gets `SIGTERM`; whatever is left after 10 seconds gets `SIGKILL`. The Airflow task timeout (`AirflowTaskTimeout`) derives from `BaseException` in Airflow 3.4 and arrives while the task waits, so it takes this path. So does a stop from Airflow since ODP-221 ([below](#stopping-a-task-odp-221)). `tests/unit/infrastructure/test_run_python_args.py` checks that no child or grandchild survives a timeout, a grandchild that ignores `SIGTERM`, another exception, a non-zero exit, and a zero exit that leaves a grandchild behind.
 
 `execution_id` defaults to the Airflow `run_id`. A new run keeps the previous raw object. Passing `execution_id` in the trigger conf overwrites the keys of that id. The storefront `seed`, `count`, and `event_time_start` stay the documented generator inputs. The PostgreSQL window bounds stay required and are not calculated here.
 
@@ -254,6 +254,20 @@ docker compose --profile orchestration exec -T airflow-scheduler \
 `bronze_checks` and `silver_checks` only read through Trino and use `default_pool`. With one slot, a reconciliation run never overlaps a write, and two writes never overlap either. The slot is per task, not per run. Between two pooled transform steps, a waiting `dbt_reconcile` can take the slot. It then reads a lakehouse that is half rebuilt (for example new Bronze and old Silver and Gold), but no table changes while it reads. `tests/unit/infrastructure/test_dagbag.py` checks the exact list of pooled tasks. The `check_contracts` DAG (P10-08) joins the same pool.
 
 The pool was chosen over an Asset that `dbt_build` emits. An Asset only orders runs. A manual reconciliation or a second rebuild can still overlap, and the weekly cadence would become "after every build".
+
+### Stopping a task (ODP-221)
+
+Marking a running task failed or successful, clearing it, or failing its run stops the step with it. The same happens when a task process loses Airflow's API server for too long.
+
+1. Airflow notices at the task's next heartbeat, at most 5 seconds later, and sends `SIGTERM` to the task process. Its handler only calls the operator's `on_kill`, so every task uses `StepOperator` or `StepSensor` from `ingest_common.py`, where `on_kill` leaves a note that the wait for the step reads every 0.2 seconds.
+2. The wrapper stops the step's process group as above: `SIGTERM`, then `SIGKILL` after 10 seconds. Airflow would kill the task process only after 60 seconds.
+3. The task ends with `stopped by Airflow`. A task marked failed stays failed. After an outage of the API server its retries apply.
+
+Airflow frees the pool slot when the task is marked, before the step has ended. So the pooled tasks also share a file lock, `/tmp/odp-lakehouse-gold.lock` in the scheduler container, where LocalExecutor runs them all. The step's processes hold it too, so it is free only when the last one is gone, even if the task process was killed. The next pooled task, of another run or a retry, waits for it and writes `waiting for the previous lakehouse_gold step to end` to its log. The wait counts towards its time limit. Steps started by Make run in another container and do not take the lock.
+
+**Limit:** a statement that a stopped `dbt_build`, `stage_quarantine`, `gold_watershed` or `dbt_reconcile` already sent to Trino can go on there and write its table after the step has ended; Trino drops a statement whose client is gone after 5 minutes ([ODP-223](https://github.com/FilipeOliveira94/open-data-platform/issues/223)). After stopping one of them, wait 5 minutes before you start the next run.
+
+`tests/unit/infrastructure/test_stopped_step.py` stops real task processes through Airflow's own task runner. `scripts/odp_221_stop_check.sh` stops `silver` on a live stack.
 
 ## Verification (2026-11-13, P3-03)
 

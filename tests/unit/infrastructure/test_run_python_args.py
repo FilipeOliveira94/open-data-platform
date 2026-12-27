@@ -132,15 +132,15 @@ def test_other_exception_while_waiting_kills_the_group(
     real_popen = common.subprocess.Popen
 
     class _Popen(real_popen):  # type: ignore[misc, valid-type]
-        def wait(self, timeout: float | None = None) -> int:
-            if timeout is None and not getattr(self, "_raised", False):
+        def poll(self) -> int | None:
+            if not getattr(self, "_raised", False):
                 self._raised = True
                 deadline = time.monotonic() + 5
                 while not pid_file.exists() and time.monotonic() < deadline:
                     time.sleep(0.05)
                 msg = "terminated"
                 raise KeyboardInterrupt(msg)
-            return super().wait(timeout)
+            return super().poll()
 
     monkeypatch.setattr(common.subprocess, "Popen", _Popen)
     with pytest.raises(KeyboardInterrupt):

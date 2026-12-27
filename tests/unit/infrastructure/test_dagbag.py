@@ -173,7 +173,7 @@ def test_transform_runs_bronze_silver_gold_in_order(dagbag) -> None:
             "--skip-exit-code",
             "99",
         ]
-        assert task.op_kwargs == {"skip_exit_code": 99}
+        assert task.op_kwargs["skip_exit_code"] == 99
         expected_rule = "none_failed" if task_id in NONE_FAILED_TASKS else "all_success"
         assert task.trigger_rule == expected_rule, task_id
         upstream = set(task.upstream_task_ids)
@@ -255,6 +255,41 @@ def test_lakehouse_pool_holds_exactly_the_writes_and_reconciliation(dagbag) -> N
     transform = dagbag.dags["transform_lakehouse"]
     for task_id in ("bronze_checks", "silver_checks"):
         assert transform.get_task(task_id).pool == "default_pool"
+
+
+def test_exactly_the_pooled_tasks_take_the_lock(dagbag) -> None:
+    """ODP-221: the pool frees the slot before a stopped step has ended."""
+    locked = {
+        (dag_id, task.task_id)
+        for dag_id, dag in dagbag.dags.items()
+        for task in dag.tasks
+        if getattr(task, "op_kwargs", {}).get("lakehouse")
+    }
+    assert locked == POOLED_TASKS
+
+
+def test_every_step_is_stopped_with_its_task(dagbag) -> None:
+    """ODP-221: only these two operators pass a stop on."""
+    import ingest_common
+
+    steps = [
+        task
+        for dag in dagbag.dags.values()
+        for task in dag.tasks
+        if hasattr(task, "python_callable")
+    ]
+    assert len(steps) > 20
+    for task in steps:
+        assert isinstance(
+            task, (ingest_common.StepOperator, ingest_common.StepSensor)
+        ), task.task_id
+
+
+def test_the_grace_of_a_stopped_step_fits_airflows_limit() -> None:
+    import ingest_common
+
+    # [core] killed_task_cleanup_time, 60 seconds; its value differs in tests.
+    assert ingest_common.KILL_GRACE_SECONDS <= 60 - 15
 
 
 def _core_timetable(dag):
@@ -651,7 +686,7 @@ def test_watershed_refresh_follows_the_checked_telemetry_silver(dagbag) -> None:
         "--skip-exit-code",
         "99",
     ]
-    assert task.op_kwargs == {"skip_exit_code": 99}
+    assert task.op_kwargs == {"skip_exit_code": 99, "lakehouse": True}
     # No Asset: a consumer would read it as a whole Gold build.
     assert not task.outlets
     emitters = {
