@@ -88,7 +88,14 @@ Measured on 2026-12-27 on the local stack, with the telemetry simulator at scale
 | A start without new data | about 630 | 80 KB |
 | One trigger (every 2 minutes) with about 34,000 new rows | about 6,000 | 0.9 MB |
 
-Estimated from three such triggers: 26 MB an hour, and up to about 19 GB in the bucket after 30 days without a break. 200 MB is then about 7 hours without MinIO. Four kinds of Spark `INFO` lines about single tasks (`TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor`, `DataWritingSparkTask`) are 90% of it.
+Estimated from three such triggers: 26 MB an hour, and up to about 19 GB in the bucket after 30 days without a break. Four kinds of Spark `INFO` lines about single tasks are 90% of it: `TaskSetManager` 30%, `ShuffleBlockFetcherIterator` 29%, `Executor` 21% and `DataWritingSparkTask` 10%.
+
+New lines are no longer kept when 200 MB wait. That takes, also estimated:
+
+| Uploads fail while | Time to 200 MB |
+| --- | --- |
+| The service goes on with new data, for example when only the log's bucket is refused | About 8 hours |
+| The service fails and starts again every minute, at up to 170 KB per start | About 20 hours |
 
 ## Checks
 
