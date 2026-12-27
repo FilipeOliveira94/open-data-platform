@@ -15,11 +15,11 @@ Anything that reads or writes a table needs the stack: the `live-*` and `dbt-*` 
 
 ## Taking and giving back the stack
 
-One thread uses the stack at a time ("One lane" and "Shared resources" in [AGENTS.md](../../../AGENTS.md#agent-workflow)). Before you start anything, list every container, stopped ones too, with its Compose project.
+Only one thread at a time may start the stack ("One lane" and "Shared resources" in [AGENTS.md](../../../AGENTS.md#agent-workflow)). Before you start anything, list every container, stopped ones too, with its Compose project.
 
-- **Another ODP project is running:** leave it. Do the rest and report that the live part waits.
-- **Another project's containers are stopped:** `make stack-names`, which every stack target runs first, removes the ones with fixed names. Allow that only when their thread is finished (its PR is merged) and only the container goes, never a volume. Otherwise, and always for `odp-bioguardia-history`, run no stack target: name your own containers in a Compose override, or wait.
-- **Yours:** its own project name, volumes and copy of the data. A new worktree has no `.env`, Spark jars (`make spark-ivy-warm`) or staged Olist files. [live_check.sh](../../../scripts/lib/live_check.sh) has the helpers and the rules for a check script.
+- **Another ODP project is running:** leave it and ask Filipe, naming the project. Do the rest meanwhile and report that the live part waits.
+- **Another project's containers are stopped:** the make targets that start services (`make up`, `make spark-ivy-warm`, `live-*`, `dbt-*` and others) first run `make stack-names`, which removes the ones with fixed names. Allow that only once you have confirmed that their thread is finished and that only the container goes, never a volume. Otherwise, and always for `odp-bioguardia-history`, run none of these targets: wait, or start your own containers under other names with a Compose override.
+- **Yours:** its own project name, volumes and copy of the data. A new worktree has no `.env`, Spark jars or staged Olist files; `make spark-ivy-warm` gets the jars, under the rule above. [live_check.sh](../../../scripts/lib/live_check.sh) has the helpers and the rules for a check script. Its `pgq` calls `odp-postgres` by name, so replace it when yours has another name.
 - **Done:** stop your stack, keep its volumes, say so.
 
 ## Real rows

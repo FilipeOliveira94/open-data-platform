@@ -18,10 +18,10 @@ PRODUCT = ROOT / "docs" / "PRODUCT.md"
 
 pytestmark = pytest.mark.docs
 
-CODE = re.compile(r"`([^`\n]+)`")
-LINK = re.compile(r"\]\(([^)\s]+)\)")
-MAKE = re.compile(r"\bmake ([a-zA-Z][\w-]*)")
-PATH = re.compile(r"[\w.-]+(?:/[\w.-]+)+/?")
+CODE = re.compile(r"```.*?\n(.*?)```|`([^`\n]+)`", re.DOTALL)
+LINK = re.compile(r"\]\(([^)\s]+)")
+TARGET = re.compile(r"[a-zA-Z][\w-]*")
+PATH = re.compile(r"[\w.-]+(?:/[\w.-]+)+/?|[\w.-]+\.(?:md|ya?ml|py|sh|toml)")
 
 
 def _targets() -> set[str]:
@@ -40,10 +40,20 @@ def _anchors(path: Path) -> set[str]:
 def _missing(text: str, folder: Path) -> list[str]:
     """What `text`, a Markdown file in `folder`, names and the repository lacks."""
     missing = []
-    for span in CODE.findall(text):
-        missing += [f"make {t}" for t in MAKE.findall(span) if t not in _targets()]
-        if PATH.fullmatch(span) and not (ROOT / span).exists():
-            missing.append(span)
+    for command in (a or b for a, b in CODE.findall(text)):
+        for line in command.splitlines():
+            words = line.split()
+            targets = words[words.index("make") + 1 :] if "make" in words else []
+            missing += [
+                f"make {word}"
+                for word in targets
+                if TARGET.fullmatch(word) and word not in _targets()
+            ]
+            missing += [
+                word
+                for word in words
+                if PATH.fullmatch(word) and not (ROOT / word).exists()
+            ]
     for link in LINK.findall(text):
         if re.match(r"[a-z]+:", link):
             continue
@@ -65,7 +75,13 @@ def test_names_only_what_exists(path: Path) -> None:
     [
         "`make no-such-target`",
         "`ENV_FILE=x make no-such-target`",
+        "`make lint no-such-target`",
+        "`make -s no-such-target`",
+        "```bash\nmake no-such-target\n```",
         "`scripts/no_such_file.sh`",
+        "`bash scripts/no_such_file.sh --flag`",
+        "`NO_SUCH_FILE.md`",
+        '[rules](NO_SUCH_FILE.md "title")',
         "[rules](NO_SUCH_FILE.md)",
         "[rules](../AGENTS.md#no-such-section)",
     ],
@@ -80,6 +96,13 @@ def test_the_skill_has_a_name_and_a_description() -> None:
     head = SKILL.read_text(encoding="utf-8").split("---\n")[1]
     assert re.search(r"^name: verify$", head, re.MULTILINE)
     assert re.search(r"^description: .{40,}$", head, re.MULTILINE)
+
+
+def test_the_rules_the_skill_names_are_in_agents_md() -> None:
+    skill = SKILL.read_text(encoding="utf-8")
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    for rule in ("One lane", "Shared resources"):
+        assert f'"{rule}"' in skill and f"- **{rule}" in agents
 
 
 def test_agents_md_points_to_both() -> None:
