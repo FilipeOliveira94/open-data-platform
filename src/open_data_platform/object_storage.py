@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import boto3
 from botocore.client import BaseClient
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 if TYPE_CHECKING:
@@ -18,6 +19,7 @@ def create_s3_client(
     access_key: str,
     secret_key: str,
     region_name: str = "us-east-1",
+    config: Config | None = None,
 ) -> BaseClient:
     """Create a boto3 S3 client pointed at an S3-compatible endpoint."""
     return boto3.client(
@@ -26,6 +28,7 @@ def create_s3_client(
         aws_access_key_id=access_key,
         aws_secret_access_key=secret_key,
         region_name=region_name,
+        config=config,
     )
 
 
@@ -51,7 +54,7 @@ def put_and_get_object(
     return response["Body"].read()
 
 
-def client_from_env(env: Mapping[str, str]) -> BaseClient:
+def client_from_env(env: Mapping[str, str], config: Config | None = None) -> BaseClient:
     """Build an S3 client from environment-style settings."""
     endpoint = env["MINIO_ENDPOINT_URL"]
     access_key = env["MINIO_ROOT_USER"]
@@ -62,4 +65,5 @@ def client_from_env(env: Mapping[str, str]) -> BaseClient:
         access_key=access_key,
         secret_key=secret_key,
         region_name=region,
+        config=config,
     )

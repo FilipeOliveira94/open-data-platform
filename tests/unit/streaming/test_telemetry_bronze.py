@@ -356,7 +356,7 @@ def test_compose_service_runs_outside_airflow_and_restarts() -> None:
     assert service["entrypoint"] == [
         "python",
         "-m",
-        "open_data_platform.streaming.telemetry_bronze_service",
+        "open_data_platform.streaming.service_log",
     ]
     assert service["command"] == ["run"]
     assert not any(name.startswith("airflow") for name in service["depends_on"])

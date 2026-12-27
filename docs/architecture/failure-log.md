@@ -21,7 +21,7 @@ It is the last line the step's process writes, on stderr. Airflow stores it in t
 | The Airflow wrapper, for any step that ended without its line | The `medallion_build` step, else the task id with `-` for `_` | The Airflow run id |
 
 - **The wrapper's line.** The wrapper names a file in `ODP_FAILURE_LINE_FILE`, and the step creates it after its line. When a failed step left no file (SIGKILL, a failed import), the wrapper writes the line in the task log: `unexpected` with the signal or exit status, or `terminated` when the step was stopped.
-- **The service.** `telemetry_bronze_service.py` starts the Spark job and writes the line when the job fails or is killed. Docker restarts the service, so a cause that stays gives one line per start. `docker stop` writes none.
+- **The service.** `telemetry_bronze_service.py` starts the Spark job and writes the line when the job fails or is killed. Docker restarts the service, so a cause that stays gives one line per start. `docker stop` writes none. The service's log, this line included, is [kept in MinIO](service-log.md) (ODP-220).
 - **A rejected correction is not a failure.** A landing that succeeds and rejects a new version of an earlier day writes no line. The reason is in its log as `<source> <date> v2: <what is wrong>`, and nowhere else.
 - **Limit.** The other ingestion DAGs (Olist, DummyJSON, IBGE, storefront, `olist_synth_cdc`) have only the wrapper's line, which gives the exit status and no cause. The CDC consumer has none.
 
@@ -104,7 +104,7 @@ The type names the underlying error, not the wrapper that caught it. A test comp
 
 Spark, Trino, dbt and PostgreSQL quote row values in their errors, often on the first line. So the message never copies their text. It has two sources:
 
-1. The text of the platform's own exceptions, which is written in this repository: its first non-empty line, after a filter for CPF, e-mail and the values of secret variables of 8 characters or more.
+1. The text of the platform's own exceptions, which is written in this repository: its first non-empty line, after a filter for CPF, e-mail, the values of secret variables of 8 characters or more, and what follows `password=` and similar names ([the same as in the service's log](service-log.md#what-is-masked)).
 2. A phrase built from codes and names: a SQLSTATE, an S3 error code, the class of an exception. A word found in Spark's or dbt's output is used only when it is on a fixed list in the code. A dbt node is named from dbt's own result file, or when a file of the project has that name.
 
 An error that is not on a list becomes `spark_error`, `dbt_error` or `unexpected`, and the message says less. Add the word to the list in `child_failure.py`; do not repeat the text.

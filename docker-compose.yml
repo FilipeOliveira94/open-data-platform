@@ -659,6 +659,7 @@ services:
       ODP_STREAM_CHECKPOINT_ROOT: /opt/odp/checkpoints
       ODP_TELEMETRY_TRIGGER_SECONDS: ${ODP_TELEMETRY_TRIGGER_SECONDS:-120}
       ODP_TELEMETRY_MAX_OFFSETS_PER_TRIGGER: ${ODP_TELEMETRY_MAX_OFFSETS_PER_TRIGGER:-500000}
+      ODP_SERVICE_LOG_BUCKET: ${ODP_SERVICE_LOG_BUCKET:-odp-service-logs}
     volumes:
       - ./src:/opt/odp/repo/src:ro
       - ./pyproject.toml:/opt/odp/repo/pyproject.toml:ro
@@ -666,7 +667,8 @@ services:
       - ./.local/spark-ivy:/tmp/.ivy2
       - odp_stream_checkpoints:/opt/odp/checkpoints
     working_dir: /opt/odp/repo
-    entrypoint: ["python", "-m", "open_data_platform.streaming.telemetry_bronze_service"]
+    # Runs telemetry_bronze_service and keeps its log in MinIO (ODP-220).
+    entrypoint: ["python", "-m", "open_data_platform.streaming.service_log"]
     command: ["run"]
     # Healthy while a query wrote its progress in the last 10 minutes (idle
     # queries report every few seconds too).

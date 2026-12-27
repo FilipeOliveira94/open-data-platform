@@ -23,6 +23,10 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
   7. **Raw task logs.** The account of `pipeline-oncall-agent` may read them, although Spark and dbt output in them can quote a row value (ODP-218). This holds while the data is synthetic or public, and **ends if real personal data ever enters the platform**.
 - 2026-12-26 (Filipe): the order of the milestone is ODP-54, 221, 219, 220, 57, 218, 217, 55, 56, 59. ODP-221, from the [lakehouse](lakehouse.md) epic, joined it because ODP-54's live check found that a task stopped from Airflow leaves its step running. ODP-223 was split from it and can start once it is merged.
 - 2026-12-26 (plan of ODP-54, no objection from Filipe): Grafana asks for a password and listens only on this PC; monitoring is its own Compose profile, off when nobody uses it; there is no lineage server; the read-only accounts of ODP-218 are created by a command, as in ODP-141; ODP-57 is Hi, because a listener on every Spark run can put SQL text and environment variables into events.
+- 2026-12-27 (Filipe, plan of ODP-220), for the [log of `telemetry-bronze`](../architecture/service-log.md):
+  1. Decision 7 above covers this log too, with the same end: it holds only while the data is synthetic or public.
+  2. Kafka's `INFO` seek messages are left out and counted. Warnings and errors stay, and `docker logs` keeps everything.
+  3. When 200 MB of logs wait for MinIO, the oldest are kept and new ordinary lines are dropped and counted. The failure line, the counts and the end line are still written.
 
 ## Reports
 
@@ -39,6 +43,8 @@ None recorded yet.
 ## Limitations
 
 - Stream-specific metrics wait for `cdc-streaming`.
+- The 30 days of the stream service log count from its upload, so a log that waited on the checkpoint volume can exist for up to about 60 days, and stays there while the service never starts ([ODP-220](../architecture/service-log.md#the-30-days)). Nothing alerts on a failed upload.
+- With the telemetry simulator running, that log grows by about 26 MB an hour, up to about 19 GB in 30 days (estimated from three triggers). 90% of it is four kinds of Spark `INFO` lines about single tasks ([ODP-220](../architecture/service-log.md#size)).
 
 ## Risks
 
