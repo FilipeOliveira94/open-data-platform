@@ -33,9 +33,10 @@ class FakeTrino:
         self.db.create_function("strpos", 2, lambda text, part: text.find(part) + 1)
         self.db.execute("CREATE TABLE queries (query_id, state, user, source, query)")
         self.db.executemany("INSERT INTO queries VALUES (?, ?, ?, ?, ?)", queries)
+        self.db.execute("CREATE TABLE tasks (query_id, state)")
         self.killed: list[str] = []
         self.polls = 0
-        self.busy_tasks = 0  # polls in which a killed query's tasks still end
+        self.tasks_end = 0  # the poll by which every task has ended
         self.late: dict[int, tuple[str, str, str, str, str]] = {}
         self.refuses = False
         self.now = 0.0
@@ -49,20 +50,18 @@ class FakeTrino:
                 "UPDATE queries SET state = 'FAILED' WHERE query_id = ?", found.groups()
             )
             return ""
-        if "system.runtime.tasks" in sql:
-            assert all(f"'{query_id}'" in sql for query_id in self.killed)
-            self.busy_tasks -= 1
-            return "1" if self.busy_tasks >= 0 else "0"
-        self.polls += 1
-        if self.polls in self.late:
-            self.db.execute(
-                "INSERT INTO queries VALUES (?, ?, ?, ?, ?)", self.late[self.polls]
-            )
+        if "system.runtime.tasks" not in sql:
+            self.polls += 1
+            if late := self.late.get(self.polls):
+                self.db.execute("INSERT INTO queries VALUES (?, ?, ?, ?, ?)", late)
+            if self.polls == self.tasks_end:
+                self.db.execute("UPDATE tasks SET state = 'ABORTED'")
         sql = sql.replace("system.runtime.", "").replace("current_user", "'odp'")
         sql = sql.replace(
             "array_join(array_agg(query_id), ',')", "group_concat(query_id)"
         )
-        return self.db.execute(sql).fetchone()[0]
+        [answer] = self.db.execute(sql).fetchone()
+        return str(answer)
 
     def cancel(self, *tokens: str) -> int:
         def sleep(seconds: float) -> None:
@@ -118,12 +117,28 @@ def test_a_statement_that_shows_up_late_is_cancelled() -> None:
     assert trino.killed == ["q_late"]
 
 
-def test_it_waits_for_the_tasks_of_a_cancelled_statement() -> None:
-    trino = FakeTrino(("q_mine", "RUNNING", "odp", DBT, _comment(TOKEN)))
-    trino.busy_tasks = 6
-    trino.cancel()
-    assert trino.busy_tasks < 0
-    assert trino.polls > 6
+@pytest.mark.parametrize("state", ["RUNNING", "FAILED"])
+def test_it_waits_for_the_tasks_of_a_cancelled_statement(state) -> None:
+    """``FAILED``: an attempt before this one cancelled it."""
+    trino = FakeTrino(("q_mine", state, "odp", DBT, _comment(TOKEN)))
+    trino.db.execute("INSERT INTO tasks VALUES ('q_mine', 'FAILING')")
+    trino.tasks_end = 7
+    assert trino.cancel() == (state == "RUNNING")
+    assert trino.polls == 7 + trino_stop.QUIET_POLLS - 1
+
+
+def test_ended_tasks_and_those_of_other_statements_do_not_hold_it_up() -> None:
+    trino = FakeTrino(
+        ("q_mine", "FAILED", "odp", DBT, _comment(TOKEN)),
+        ("q_other_step", "RUNNING", "odp", DBT, _comment(OTHER)),
+    )
+    ended = ("FINISHED", "CANCELED", "ABORTED", "FAILED")
+    trino.db.executemany(
+        "INSERT INTO tasks VALUES (?, ?)",
+        [("q_other_step", "RUNNING"), *(("q_mine", state) for state in ended)],
+    )
+    assert trino.cancel() == 0
+    assert trino.polls == trino_stop.QUIET_POLLS
 
 
 def test_a_statement_that_does_not_end_is_an_error() -> None:
@@ -150,7 +165,7 @@ def test_exit_status_and_limit_of_each_request(monkeypatch, capsys, fails) -> No
         seen.append((env["ODP_TRINO_QUERY_TIMEOUT"], TOKEN in sql and OLDER in sql))
         if fails:
             raise MedallionBuildError("trino request failed: URLError")
-        return ""
+        return "0" if "count(*)" in sql else ""
 
     monkeypatch.setattr(trino_stop, "trino_scalar", scalar)
     monkeypatch.setattr(trino_stop, "POLL_SECONDS", 0.0)

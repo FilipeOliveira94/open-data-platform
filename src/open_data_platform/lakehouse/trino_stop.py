@@ -68,8 +68,9 @@ def cancel_statements(
                 # the deadline show that it did not.
                 continue
             cancelled.add(query_id)
-        # Trino calls a query failed while its tasks may still be ending.
-        busy = running or (cancelled and query(_tasks_sql(cancelled)) != "0")
+        # Trino calls a query failed while its tasks may still be ending, also
+        # one that an earlier attempt cancelled.
+        busy = running or query(_tasks_sql(tokens)) != "0"
         quiet = 0 if busy else quiet + 1
         if quiet == QUIET_POLLS:
             return len(cancelled)
@@ -87,24 +88,28 @@ def _ids(answer: str) -> set[str]:
     return ids
 
 
-def _running_sql(tokens: Sequence[str]) -> str:
+def _queries_sql(select: str, tokens: Sequence[str]) -> str:
     # ``source``: this statement holds the tokens too, and is not dbt's.
     marks = " OR ".join(f"strpos(query, 'odp_step={token}') > 0" for token in tokens)
     return (
-        "SELECT coalesce(array_join(array_agg(query_id), ','), '') "
-        "FROM system.runtime.queries "
-        "WHERE state NOT IN ('FINISHED', 'FAILED') "
-        "AND \"user\" = current_user AND source LIKE 'dbt-trino-%' "
+        f"SELECT {select} FROM system.runtime.queries "
+        "WHERE \"user\" = current_user AND source LIKE 'dbt-trino-%' "
         f"AND ({marks})"
     )
 
 
-def _tasks_sql(query_ids: set[str]) -> str:
-    ids = ", ".join(f"'{query_id}'" for query_id in sorted(query_ids))
+def _running_sql(tokens: Sequence[str]) -> str:
+    return (
+        _queries_sql("coalesce(array_join(array_agg(query_id), ','), '')", tokens)
+        + " AND state NOT IN ('FINISHED', 'FAILED')"
+    )
+
+
+def _tasks_sql(tokens: Sequence[str]) -> str:
     return (
         "SELECT count(*) FROM system.runtime.tasks "
         "WHERE state NOT IN ('FINISHED', 'CANCELED', 'ABORTED', 'FAILED') "
-        f"AND query_id IN ({ids})"
+        f"AND query_id IN ({_queries_sql('query_id', tokens)})"
     )
 
 
