@@ -100,7 +100,7 @@ New lines are no longer kept when 200 MB wait. That takes, also estimated:
 | Uploads fail while | Time to 200 MB |
 | --- | --- |
 | The service goes on with new data, for example when only the log's bucket is refused | About 4 to 7 days |
-| The service fails and starts again every minute, at up to 170 KB per start | About 20 hours |
+| The service fails and starts again every minute, at up to 170 KB per start (measured before ODP-236, so an upper bound) | At least 20 hours |
 
 ## Checks
 
