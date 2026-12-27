@@ -3,21 +3,27 @@
 ``run_python_args`` executes ``python`` with an argument vector. The
 arguments are not passed through a shell. The child starts in its own
 session, and the whole process group is stopped when the task ends, times
-out, or is killed. This module is not a DAG. ``airflow/dags/.airflowignore``
-keeps the dag processor from parsing it.
+out, or is stopped from Airflow (ODP-221). This module is not a DAG.
+``airflow/dags/.airflowignore`` keeps the dag processor from parsing it.
 """
 
 from __future__ import annotations
 
+import fcntl
 import os
 import signal
 import subprocess
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
+from pathlib import Path
 
 from airflow.providers.standard.operators.python import PythonOperator
+from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import Asset, Param
 from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
+from step_guard import stop_group
 
 REPO = "/opt/odp/repo"
 
@@ -47,6 +53,10 @@ RUN_INGESTION_TS = "{{ dag_run.run_after.isoformat() }}"
 # One slot: tasks that write lakehouse tables and the reconciliation tests
 # never run at the same time. Compose ``airflow-init`` creates the pool.
 LAKEHOUSE_GOLD_POOL = "lakehouse_gold"
+# Airflow frees the slot of a stopped task at once, before its step has ended.
+# The pooled tasks also share this lock, held until then. All of them run in the
+# scheduler's container (LocalExecutor).
+LAKEHOUSE_LOCK = "/tmp/odp-lakehouse-gold.lock"  # noqa: S108
 
 OLIST_SYNTH_CDC = "open_data_platform.ingestion.olist_synth_cdc"
 
@@ -103,8 +113,13 @@ SILVER_TELEMETRY_ASSET = Asset(
 TELEMETRY_SILVER = "open_data_platform.streaming.telemetry_silver"
 
 
-# Seconds between SIGTERM and SIGKILL for the child process group.
+# Seconds between SIGTERM and SIGKILL for the child process group. Airflow kills
+# the task process 60 seconds after its own SIGTERM, but 5 seconds after it when
+# the API server is out of reach. ``STEP_GUARD`` then finishes the stop.
 KILL_GRACE_SECONDS = 10.0
+STEP_GUARD = str(Path(__file__).with_name("step_guard.py"))
+# How soon a stop is noticed.
+STOP_POLL_SECONDS = 0.2
 
 DEFAULT_ARGS: dict[str, object] = {
     "retries": 2,
@@ -113,20 +128,59 @@ DEFAULT_ARGS: dict[str, object] = {
 }
 
 
+# Set when Airflow stops this task process, which runs one task and ends.
+_stop_requested = False
+
+
+class _StopsItsStep:
+    """Pass a stop from Airflow (marked failed, cleared, ...) on to the step.
+
+    Airflow's SIGTERM handler only calls ``on_kill``. It interrupts the wait
+    for the step, where ``Popen.poll`` and ``wait`` do not work, and an
+    exception from it could cut a clean-up short: it only leaves a note.
+    Airflow also calls it after a time limit, when the step has ended.
+    """
+
+    def on_kill(self) -> None:
+        global _stop_requested
+        _stop_requested = True
+
+
+class StepOperator(_StopsItsStep, PythonOperator):
+    """A ``PythonOperator`` whose step ends with it."""
+
+
+class StepSensor(_StopsItsStep, PythonSensor):
+    """A ``PythonSensor`` whose step ends with it."""
+
+
+def _raise_if_stopped() -> None:
+    # Not AirflowTaskTerminated, which Airflow never retries: an outage of its
+    # API server ends in the same signal. A task marked failed stays failed.
+    if _stop_requested:
+        msg = "stopped by Airflow"
+        raise RuntimeError(msg)
+
+
 def run_python_args(
     *args: object,
     skip_exit_code: int | None = None,
     fail_exit_code: int | None = None,
+    lakehouse: bool = False,
 ) -> None:
     """Run ``python`` with ``args`` and fail when the process exits non-zero.
 
-    An exception while waiting (Airflow timeout, SIGTERM, or any other) and a
-    normal exit both end with the child's process group stopped, so Spark,
-    Java, and dbt descendants do not outlive the task. ``skip_exit_code``
-    turns that status into a skipped task; ``fail_exit_code`` into a failure
-    without retries (a deterministic rejection).
+    A stop from Airflow, an exception while waiting (Airflow timeout or any
+    other) and a normal exit all end with the child's process group stopped,
+    so Spark, Java, and dbt descendants do not outlive the task.
+    A statement that dbt already sent to Trino can still finish there
+    (ODP-223).
+    ``skip_exit_code`` turns that status into a skipped task;
+    ``fail_exit_code`` into a failure without retries (a deterministic
+    rejection). ``lakehouse`` is for the tasks of ``LAKEHOUSE_GOLD_POOL``: one
+    such step at a time, also while a stopped one is ending.
     """
-    returncode = _run_python(args)
+    returncode = _run_python(args, lakehouse=lakehouse)
     if skip_exit_code is not None and returncode == skip_exit_code:
         msg = "entrypoint had nothing to do"
         raise AirflowSkipException(msg)
@@ -161,37 +215,76 @@ def poke_python_args(
     raise RuntimeError(msg)
 
 
-def _run_python(args: tuple[object, ...]) -> int:
+def _run_python(args: tuple[object, ...], *, lakehouse: bool = False) -> int:
     command = ["python", *(str(arg) for arg in args)]
-    process = subprocess.Popen(command, cwd=REPO, start_new_session=True)
+    with _lakehouse_lock() if lakehouse else nullcontext() as lock:
+        _raise_if_stopped()
+        process = subprocess.Popen(
+            command,
+            cwd=REPO,
+            start_new_session=True,
+            # For the moment before the guard has it.
+            pass_fds=() if lock is None else (lock,),
+        )
+        guard = None
+        try:
+            try:
+                guard = _start_guard(process.pid, lock)
+                while (returncode := process.poll()) is None:
+                    _raise_if_stopped()
+                    time.sleep(STOP_POLL_SECONDS)
+                return returncode
+            finally:
+                # The time limit must not interrupt the clean-up. Its timer
+                # fires once, so an alarm on this line changes nothing.
+                signal.setitimer(signal.ITIMER_REAL, 0)
+        finally:
+            gone = stop_group(process.pid, KILL_GRACE_SECONDS, process.poll)
+            if guard is not None and gone:
+                guard.communicate(b"\n")
+                if guard.returncode != 0:
+                    print(
+                        f"the step guard failed (status {guard.returncode})",
+                        flush=True,
+                    )
+
+
+def _start_guard(pgid: int, lock: int | None) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        ["python", STEP_GUARD, str(pgid), str(KILL_GRACE_SECONDS)],
+        stdin=subprocess.PIPE,
+        # Airflow waits until nothing holds the output of the task process.
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        pass_fds=() if lock is None else (lock,),
+    )
+
+
+@contextmanager
+def _lakehouse_lock() -> Iterator[int]:
+    """Wait until no other pooled step runs, then keep the next one out."""
+    lock = os.open(LAKEHOUSE_LOCK, os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        return process.wait()
+        waiting = False
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not waiting:
+                    print(
+                        "waiting for the previous lakehouse_gold step to end",
+                        flush=True,
+                    )
+                waiting = True
+            _raise_if_stopped()
+            time.sleep(STOP_POLL_SECONDS)
+        if waiting:
+            print("the previous lakehouse_gold step has ended", flush=True)
+        yield lock
     finally:
-        _stop_process_group(process)
-
-
-def _stop_process_group(process: subprocess.Popen[bytes]) -> None:
-    """SIGTERM the child's group, then SIGKILL what is left after the grace."""
-    pgid = process.pid
-    if not _signal_group(pgid, signal.SIGTERM):
-        process.wait()
-        return
-    deadline = time.monotonic() + KILL_GRACE_SECONDS
-    while time.monotonic() < deadline:
-        if process.poll() is not None and not _signal_group(pgid, 0):
-            return
-        time.sleep(0.1)
-    _signal_group(pgid, signal.SIGKILL)
-    process.wait()
-
-
-def _signal_group(pgid: int, sig: int) -> bool:
-    """Send ``sig`` to the group. Return False when the group is gone."""
-    try:
-        os.killpg(pgid, sig)
-    except ProcessLookupError:
-        return False
-    return True
+        os.close(lock)
 
 
 def execution_id_param() -> Param:
@@ -221,6 +314,7 @@ def python_task(
     """Return a task that runs ``python`` with the rendered argument vector.
 
     ``retries`` overrides ``DEFAULT_ARGS``; a deterministic check passes 0.
+    A task in ``LAKEHOUSE_GOLD_POOL`` also takes the lock of the pool.
     """
     extra: dict[str, object] = {}
     if retries is not None:
@@ -233,13 +327,14 @@ def python_task(
         extra["outlets"] = outlets
     if trigger_rule is not None:
         extra["trigger_rule"] = trigger_rule
-    return PythonOperator(
+    return StepOperator(
         task_id=task_id,
         python_callable=run_python_args,
         op_args=op_args,
         op_kwargs={
             "skip_exit_code": skip_exit_code,
             **({"fail_exit_code": fail_exit_code} if fail_exit_code else {}),
+            **({"lakehouse": True} if pool == LAKEHOUSE_GOLD_POOL else {}),
         },
         show_return_value_in_logs=False,
         **extra,
@@ -268,10 +363,8 @@ def bioguardia_landing_tasks(source_id: str) -> PythonOperator:
     ``landing land``; a drop that fails its manifest checks fails the task
     without retries. Returns the landing task.
     """
-    from airflow.providers.standard.sensors.python import PythonSensor
-
     when = ["--source", source_id, "--window-start", DROP_WINDOW_START]
-    wait = PythonSensor(
+    wait = StepSensor(
         task_id="wait_for_drop",
         python_callable=poke_python_args,
         op_args=["-m", BIOGUARDIA_LANDING, "status", *when],

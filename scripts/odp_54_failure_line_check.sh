@@ -23,7 +23,7 @@
 #            same for steps that work.
 #   timeout  Airflow: Bronze of one more day passes a task limit of 40 seconds,
 #            so the Airflow wrapper sends SIGTERM. Stops the scheduler after it.
-#            Marking the task failed does not reach the step (ODP-221).
+#            Marking the task failed: scripts/odp_221_stop_check.sh.
 #   values   No secret of 8 characters or more, the Trino password included, and
 #            neither the wrong key nor the e-mail of `compile`, is in a line or
 #            in step_runs. A shorter secret cannot be told from ordinary text;

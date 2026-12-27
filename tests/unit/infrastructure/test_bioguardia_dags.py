@@ -112,9 +112,9 @@ def test_sensor_waits_in_reschedule_mode_and_gives_up(dagbag) -> None:
     for dag_id, source in DAGS.items():
         dag = dagbag.dags[dag_id]
         sensor = dag.get_task("wait_for_drop")
-        assert type(sensor).__name__ == "PythonSensor"
+        assert type(sensor).__name__ == "StepSensor"
         assert sensor.mode == "reschedule"
-        # PythonSensor cannot defer, and local Compose has no triggerer (D-006).
+        # It cannot defer, and local Compose has no triggerer (D-006).
         assert not getattr(sensor, "deferrable", False)
         assert sensor.timeout == timedelta(hours=36).total_seconds()
         assert sensor.python_callable.__name__ == "poke_python_args"
@@ -181,7 +181,7 @@ def test_poke_maps_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:
     from airflow.sdk.exceptions import AirflowFailException
 
     codes = iter([0, 75, 76, 3])
-    monkeypatch.setattr(ingest_common, "_run_python", lambda args: next(codes))
+    monkeypatch.setattr(ingest_common, "_run_python", lambda args, **_: next(codes))
     kwargs = {"wait_exit_code": 75, "fail_exit_codes": (76, 77)}
     assert ingest_common.poke_python_args("-m", "x", **kwargs) is True
     assert ingest_common.poke_python_args("-m", "x", **kwargs) is False
@@ -190,6 +190,6 @@ def test_poke_maps_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError):
         ingest_common.poke_python_args("-m", "x", **kwargs)
 
-    monkeypatch.setattr(ingest_common, "_run_python", lambda args: 77)
+    monkeypatch.setattr(ingest_common, "_run_python", lambda args, **_: 77)
     with pytest.raises(AirflowFailException):
         ingest_common.run_python_args("-m", "x", fail_exit_code=77)

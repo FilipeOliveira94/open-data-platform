@@ -104,9 +104,9 @@ The raw Spark and dbt output above the line can still quote a row value. Who may
 
 ## Stopped steps
 
-On SIGTERM, which the Airflow wrapper sends when a task times out, the step writes the line with `terminated`, waits up to 5 seconds for its `step_runs` row, and dies of the signal. It runs no clean-up code of a table write that it did not run before. If PostgreSQL does not answer in time, the line is there and the row is not.
+On SIGTERM, which the Airflow wrapper sends when a task times out or is stopped from Airflow (marked failed or cleared, for example), the step writes the line with `terminated`, waits up to 5 seconds for its `step_runs` row, and dies of the signal. It runs no clean-up code of a table write that it did not run before. If PostgreSQL does not answer in time, the line is there and the row is not.
 
-Marking a running task failed in Airflow does not reach the step: it runs on, and its line is not in the task's log ([ODP-221](https://github.com/FilipeOliveira94/open-data-platform/issues/221)).
+The line does not tell the two apart. Airflow's own lines below it do: `Process timed out` for the time limit, `stopped by Airflow` for a stop ([how a task is stopped](airflow-local.md#stopping-a-task-odp-221)).
 
 ## Child processes
 

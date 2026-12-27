@@ -35,7 +35,8 @@ Value: a failed run can be traced from its structured logs and lineage to its ca
 | [ODP-218](https://github.com/FilipeOliveira94/open-data-platform/issues/218) | Read-only access for the pipeline on-call agent | metrics-access | security | v0.5.0 Traceable pipeline failures | Hi/- | Md/- | Planned |
 | [ODP-219](https://github.com/FilipeOliveira94/open-data-platform/issues/219) | Failure line in landing and telemetry steps | observability | infrastructure | v0.5.0 Traceable pipeline failures | Med/- | Md/- | Planned |
 | [ODP-220](https://github.com/FilipeOliveira94/open-data-platform/issues/220) | Stream service log in MinIO | observability | infrastructure | v0.5.0 Traceable pipeline failures | Hi/- | Sm/- | Planned |
-| [ODP-221](https://github.com/FilipeOliveira94/open-data-platform/issues/221) | A task stopped from Airflow leaves its step running | lakehouse | fix | v0.5.0 Traceable pipeline failures | Hi/- | Sm/- | Planned |
+| [ODP-221](https://github.com/FilipeOliveira94/open-data-platform/issues/221) | A task stopped from Airflow leaves its step running | lakehouse | fix | v0.5.0 Traceable pipeline failures | Hi/- | Md/- | Planned |
+| [ODP-223](https://github.com/FilipeOliveira94/open-data-platform/issues/223) | A stopped dbt step leaves its statement running in Trino | lakehouse | fix | v0.5.0 Traceable pipeline failures | Hi/- | Md/- | Planned |
 
 ## Later
 
