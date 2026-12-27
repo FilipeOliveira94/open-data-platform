@@ -55,6 +55,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-193](https://github.com/FilipeOliveira94/open-data-platform/issues/193) | Live metric check times out on naive occupancy | metrics-access | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-214](https://github.com/FilipeOliveira94/open-data-platform/issues/214) | Gold: telemetry marts build over more than 100 days | bioguardia-gold | fix | - | Hi/- | Sm/- | Planned |
 | [ODP-227](https://github.com/FilipeOliveira94/open-data-platform/issues/227) | Failure line names the wrong cause when Trino stops during dbt | observability | fix | - | Med/- | Sm/- | Planned |
+| [ODP-230](https://github.com/FilipeOliveira94/open-data-platform/issues/230) | A full rebuild can leave rows of a removed execution in the R1 tables | bioguardia-gold | fix | - | Med/- | Sm/- | Planned |
 
 ### Planned Features
 
