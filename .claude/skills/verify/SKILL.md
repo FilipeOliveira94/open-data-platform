@@ -35,7 +35,7 @@ Pick every class that can apply, and say why the others cannot.
 - **Bad input.** It is refused before any state is written, and the next good run works.
 - **Awkward rows.** Late, repeated, out of order, deleted and restored. A corrected version that arrives clean. One snapshot delivered on two dates.
 - **Nothing there.** A missing file, an empty file, an empty topic, a first run on an empty catalog. "Nothing new" has to be true, not the result of a failed read.
-- **Rebuild against incremental.** Compare both ways, row by row: exact for decimals, to a stated precision for floats.
+- **Rebuild against incremental.** Compare both ways, row by row: exact for decimals, to a stated precision for floats, without build ids. Check which tables the rebuild really wrote: `--full-rebuild` leaves Gold's incremental models as they are, and those need a dbt `--full-refresh`.
 - **Neighbours.** Every reader, writer and direct caller of what you changed, not only the shared helper.
 - **Private values.** Plant one, then look for it in logs, SQL text, errors and Gold.
 - **Your own check.** Break the thing on purpose and watch the check fail. No rows, no tests selected, all skipped or an empty answer is a failure. Look out for helpers that hide an error and return nothing, above all just after a service restarts.
