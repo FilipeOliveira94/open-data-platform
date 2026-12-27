@@ -1,0 +1,47 @@
+---
+name: verify
+description: "Finds the bugs in your own change before the review gates do: run it on real rows, try to break it, and report counts. Use before review, once the code and its unit tests are done, for any change to pipelines, models, the stack or the report site. Not for a change to docs alone."
+---
+
+# Verify your own change
+
+Assume the change is wrong and look for the rows that show it. Reviewers read code; you can run it. Stop when each behaviour the issue promises has a count behind it, or is listed as not run.
+
+## Without the stack
+
+Run `make lint` and `make test` on their own and read their exit status. `make test` includes the `airflow` group; without it, those tests skip. Build the site if a page changed. Run a new check script against stubs before it takes the stack.
+
+Anything that reads or writes a table needs the stack: the `live-*` and `dbt-*` targets, `tests/integration` and the DAGs.
+
+## Taking and giving back the stack
+
+One thread uses the stack at a time ("One lane" and "Shared resources" in [AGENTS.md](../../../AGENTS.md#agent-workflow)). Before you start anything, list every container, stopped ones too, with its Compose project.
+
+- **Another ODP project is running:** leave it. Do the rest and report that the live part waits.
+- **Another project's containers are stopped:** `make stack-names`, which every stack target runs first, removes the ones with fixed names. Allow that only when their thread is finished (its PR is merged) and only the container goes, never a volume. Otherwise, and always for `odp-bioguardia-history`, run no stack target: name your own containers in a Compose override, or wait.
+- **Yours:** its own project name, volumes and copy of the data. A new worktree has no `.env`, Spark jars (`make spark-ivy-warm`) or staged Olist files. [live_check.sh](../../../scripts/lib/live_check.sh) has the helpers and the rules for a check script.
+- **Done:** stop your stack, keep its volumes, say so.
+
+## Real rows
+
+Use the entry point that ships (the DAG, the make target, the command) and the smallest data that reaches the changed branch. For a pipeline step, the plan's answers to the [design checklist](../../../docs/pipeline-design-checklist.md) are the list of paths to run. First show that your input reaches the change: count the rows it touches.
+
+## Try to break it
+
+Pick every class that can apply, and say why the others cannot.
+
+- **Again.** The same run, the same window, a replay after a crash. Counts and content stay the same.
+- **Halfway.** Kill it between a write and the record of that write. The next run redoes the work, and a reader never sees half of it.
+- **Bad input.** It is refused before any state is written, and the next good run works.
+- **Awkward rows.** Late, repeated, out of order, deleted and restored. A corrected version that arrives clean. One snapshot delivered on two dates.
+- **Nothing there.** A missing file, an empty file, an empty topic, a first run on an empty catalog. "Nothing new" has to be true, not the result of a failed read.
+- **Rebuild against incremental.** Compare both ways, row by row: exact for decimals, to a stated precision for floats.
+- **Neighbours.** Every reader, writer and direct caller of what you changed, not only the shared helper.
+- **Private values.** Plant one, then look for it in logs, SQL text, errors and Gold.
+- **Your own check.** Break the thing on purpose and watch the check fail. No rows, no tests selected, all skipped or an empty answer is a failure.
+
+## What to report
+
+For each behaviour: what ran, the counts before and after, what they were reconciled with, what broke, and what did not run and why. "The run ended" and exit status 0 are not evidence. Print counts and names, never row values.
+
+Fix a bug in your change before review. An older bug becomes its own issue. A change someone sees in a browser also goes through the `browser-proof` skill.

@@ -1,0 +1,45 @@
+# What this platform is for
+
+Read this before you ask Filipe a product or scope question. If a principle here answers it, decide, and name the principle in the plan and the PR. Ask when none does, or when two disagree. A plan rated Hi or Lg still stops for his approval.
+
+Rules for the work are in [AGENTS.md](../AGENTS.md), decisions in the [ADRs](decisions/README.md) and the [epic docs](epics), and what comes next in the [roadmap](../ROADMAP.md).
+
+## Purpose
+
+A number in a report should have a path you can follow, from the source to the person who uses it. The platform builds that path in the open, with parts anyone can run on one PC.
+
+## Who it serves, in this order
+
+1. **The AI projects built on it.** `governed-metrics-mcp` answers questions from Gold metrics, and `pipeline-oncall-agent` diagnoses failed runs. Their [interfaces](BIOGUARDIA.md#interfaces-for-the-ai-projects) come first when two uses compete for a milestone.
+2. **The reader of the [report site](epics/report-site.md),** who wants to see results and how they were checked.
+
+Whoever operates the platform needs to find out why a run failed ([observability](epics/observability.md)).
+
+## Principles
+
+1. **A published number comes from a recorded run and is checked against its source.** What was not verified is not claimed. ([AGENTS.md §8](../AGENTS.md#8-security-and-cost), [report site](epics/report-site.md#decisions))
+2. **Wrong rows are kept, flagged and counted.** They do not stop the build, unless the contract says the file fails. A gap is shown, never filled. ([ADR-0013](decisions/0013-data-contracts.md), [BioGuardia](BIOGUARDIA.md#data-available), [ODP-138](epics/bioguardia-gold.md#decisions))
+3. **Publish only what the source supports.** There is no total when one of its parts is missing, no level without a confirmed limit, and no zero for a day nobody measured. ([ODP-157, ODP-204, ODP-142](epics/bioguardia-gold.md#decisions))
+4. **A day is the day the source counts by:** the agency's local day for its files, the paid day for a fine, the UTC day for a device counter. ([ODP-149](epics/bioguardia-ingest.md#decisions), [ODP-142](epics/bioguardia-gold.md#decisions); general since ODP-225)
+5. **No person in Gold.** Gold holds aggregates only. No real personal data enters any layer; Silver holds synthetic identifiers until ODP-97. ([scope rules](BIOGUARDIA.md#scope-rules), [security and privacy](epics/security-privacy.md#decisions))
+6. **Measure, then take the simplest design that holds.** If the measurement is unclear, take the one that grows with new data, not with history. ([ODP-102](epics/bioguardia-gold.md#decisions); general since ODP-225)
+7. **A limit may cost time or space, or leave something out where people can see it.** Accept it and write it in the epic doc. A limit that could make a shown number wrong is not accepted. (Filipe, ODP-225)
+8. **Everything runs locally on open source, and outside tools only read.** ([ADR-0029](decisions/0029-open-source-only-platform.md), [metrics access](epics/metrics-access.md#decisions))
+
+## What it is not
+
+- A cloud service, or a deployment path to one.
+- A service for many users.
+- A home for real personal data.
+- A claim of exactly-once delivery without a written proof.
+- A place to try a tool that has no job here.
+
+## What good looks like
+
+- Running a step again changes nothing, and a full rebuild gives what the incremental runs gave.
+- Reconciliation finds every defect planted in the synthetic data.
+- A failed run leads to its cause and to the tables it affected.
+- A reader never sees a partial table ([lakehouse](epics/lakehouse.md#definition)).
+- What was not verified or not covered is written down.
+
+Not all of this holds today: the gaps are under "Known limits" in [PROJECT_STATUS.md](../PROJECT_STATUS.md#known-limits).
