@@ -12,6 +12,8 @@ The platform demonstrates:
 - Data quality, lineage, observability, and a measured local resource footprint with the machine cost to run it.
 - Automated testing and CI/CD.
 
+What it is for, who it serves and the principles that settle trade-offs: [docs/PRODUCT.md](docs/PRODUCT.md).
+
 ## 2. Working Language
 
 - Use English for everything: replies to Filipe (he may write in Portuguese), code, identifiers, comments, commit messages, PRs and documentation.
@@ -26,7 +28,7 @@ For each task:
 3. Check the issue's milestone and dependencies. Identify dependencies, assumptions, risks and acceptance criteria.
 4. Check the issue's Size and Risk (see "Size and risk" below) and plan it. Hi risk or Lg size: present the plan in the thread and stop until Filipe approves it. Anything else: implement after planning. The plan cites the milestone's decisions in the epic doc and asks Filipe only what they and the issue leave open.
 5. Implement the smallest coherent increment. When extracting repeated logic or choosing module boundaries (ingestion sources, Spark jobs, statement builders), use the `module-boundaries` skill; the principles in §4 take precedence.
-6. Run relevant tests, linting and validation commands.
+6. Run relevant tests, linting and validation commands, then the [`verify` skill](.claude/skills/verify/SKILL.md) on any change to pipelines, models, the stack or the report site.
 7. Inspect the results and fix regressions caused by the changes.
 8. Run the review gates in "Agent workflow" below and fix blocking findings.
 9. Update documentation, the epic doc when a decision or limitation outlives the PR, and `PROJECT_STATUS.md` when the current state changes (§12).

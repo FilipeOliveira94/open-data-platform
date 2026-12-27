@@ -13,6 +13,8 @@ Every pull request is gated by automated checks, and recovery paths have recorde
 - CI needs no cloud credentials; no cloud provisioning or deploy workflows ([ADR-0029](../decisions/0029-open-source-only-platform.md)).
 - 2026-12-01 (ODP-109): heavy CI jobs skip on docs-only PRs at job level; `docs-checks` runs on every PR because tests marked `docs` read Markdown.
 - 2026-12-02 (#112): the shared PR-text check (`.github/workflows/pr-text.yml`) checks the issue and epic links of every PR.
+- 2026-12-27 (Filipe, ODP-225 plan): an agent runs the [`verify` skill](../../.claude/skills/verify/SKILL.md) on its own change before the review gates, and settles a question that a principle in [`docs/PRODUCT.md`](../PRODUCT.md) answers, naming the principle in the plan and the PR. Hi and Lg plans still stop for him. ODP-225 has no milestone and joins v0.5.0 when that closes.
+- 2026-12-27 (Filipe, ODP-225 plan): an Lg plan is split when a part is useful or can be checked on its own; line count alone is no reason. The AGENTS.md "Size cap" line changes in [ODP-226](https://github.com/FilipeOliveira94/open-data-platform/issues/226).
 
 ## Reports
 

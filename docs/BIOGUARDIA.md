@@ -58,7 +58,7 @@ ODP-102 was split at planning (Filipe, 2026-12-23) into ODP-203, ODP-204, ODP-20
 
 - **Deferred, for all sources together:** PII protection (ODP-97), snapshot expiry (ODP-60), footprint (ODP-58). They do not block BioGuardia Gold. `DECISIONS.md`, the epic docs `bioguardia-gold` and `security-privacy`, and the issue dependencies match this since 2026-12-08.
 - **Storage guard:** ODP-95 records storage per table after every refresh (`lakehouse_state.storage_bytes`); Bronze adds one file per table and drop and reads no history. ODP-149 writes Silver incrementally with merge-on-read and checks that storage over five drops grows with the data, not with history; if it does not, ODP-60 moves ahead of ODP-103.
-- **Gold boundary:** aggregates only. Gold never selects direct identifiers, free text, reporter coordinates, individual tracks, exact sensitive-species coordinates, images with people or `human_voice` detections. A test checks it (ODP-103 writes it; the other Gold issues extend it).
+- **Gold boundary:** aggregates and events, never a person's data. Gold never selects direct identifiers, free text, reporter coordinates, individual tracks, exact sensitive-species coordinates, images with people or `human_voice` detections. A test checks it (ODP-103 writes it; the other Gold issues extend it).
 - Silver holds synthetic identifiers until ODP-97; this is listed under known limits.
 - Pipelines never read the `odp-evaluation` bucket.
 
