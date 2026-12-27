@@ -15,7 +15,7 @@
 #           Meanwhile the size of the log for three triggers of the producer.
 #
 # A Compose override renames the containers with fixed names, so no other
-# project's container is touched. Planted values are made up. Output is names,
+# project's container is touched. The values are made up. Output is names,
 # counts and states.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -65,7 +65,8 @@ start_name() { docker exec "$(container)" sh -c "ls ${LOGS} | tail -n 1"; }
 in_volume() { "${RUN[@]}" --entrypoint sh stream-checkpoints-init -c "$1" 2> /dev/null; }
 progress() { docker exec "$(container)" sh -c 'cat /opt/odp/checkpoints/bronze/progress/*.json 2> /dev/null | cksum'; }
 reported() { docker exec "$(container)" sh -c 'find /opt/odp/checkpoints/bronze/progress -name "*.json" -newer /etc/hostname 2> /dev/null | grep -q .'; }
-moves() { local first; first="$(progress)"; sleep 30; [[ "$(progress)" != "${first}" ]]; }
+changed() { local new; new="$(progress)" && [[ -n "${new}" && "${new}" != "$1" ]]; }
+moves() { until_true 90 changed "$(progress)"; }
 up() {  # up [compose flags...]: the service, until its queries report
   quiet "${COMPOSE[@]}" "$@" up -d --no-deps telemetry-bronze && until_true 240 reported
 }
@@ -97,12 +98,13 @@ setup() {
 }
 
 gone() {
-  local killed stopped began
+  local killed stopped began first
   need "the service reports progress" up
   killed="$(start_name)"
   need "Spark is killed" kill_spark
+  first="$(progress)"
   need "Docker started the service again" until_true 60 restarted
-  need "the second start reports progress" until_true 240 reported
+  need "the second start reports progress" until_true 240 changed "${first}"
   stopped="$(start_name)"
   began="$(date +%s)"
   quiet "${COMPOSE[@]}" stop telemetry-bronze
@@ -131,21 +133,21 @@ down() {
   need "the service reports progress again" up
   check "the next start uploaded it" until_true 90 complete "${killed}" 'ended with status [1-9][0-9]*'
   check "with its failure line" test "$(failure_lines "${OUT}/bucket" "${killed}")" = 1
-  check "and removed it from the volume" test -z "$(in_volume "ls ${LOGS}/${killed}/*.log")"
+  check "and removed it from the volume" test "$(in_volume "ls ${LOGS}/${killed}/*.log 2> /dev/null | wc -l")" = 0
   need "the container is gone" remove
 }
 
 values() {
-  local cpf=111.444.777-35 email=ana.souza@example.com password=pl4nted-Pa55-word value raw="${OUT}/raw.txt"
+  local cpf=111.444.777-35 email=ana.souza@example.com password=s3rvice-Pa55-word value raw="${OUT}/raw.txt"
   "${RUN[@]}" -e POSTGRES_USER="${cpf} ${email}" telemetry-bronze > "${raw}" 2>&1
-  "${RUN[@]}" -e PLANTED_PASSWORD="${password}" -e ODP_KAFKA_BOOTSTRAP="${password}:9092" telemetry-bronze >> "${raw}" 2>&1
+  "${RUN[@]}" -e OTHER_PASSWORD="${password}" -e ODP_KAFKA_BOOTSTRAP="${password}:9092" telemetry-bronze >> "${raw}" 2>&1
   need "the bucket's logs" fetch
   in_volume "cat ${LOGS}/*/*.log" > "${OUT}/volume.txt"
   for value in "${cpf}" "${email}" "${password}"; do
-    check "a planted value is in docker logs, $(grep -cF -- "${value}" "${raw}") lines" grep -qF -- "${value}" "${raw}"
+    check "a personal or secret value is in docker logs, $(grep -cF -- "${value}" "${raw}") lines" grep -qF -- "${value}" "${raw}"
     check "and not in the bucket or on the volume" test "$(cat "${OUT}/volume.txt" <(cat "${OUT}"/bucket/*/*/*) | grep -cF -- "${value}")" = 0
   done
-  check "the masks are there" test "$(cat "${OUT}"/bucket/*/*/* | grep -oE '\[(cpf|email|PLANTED_PASSWORD)\]' | sort -u | wc -l)" = 3
+  check "the masks are there" test "$(cat "${OUT}"/bucket/*/*/* | grep -oE '\[(cpf|email|OTHER_PASSWORD)\]' | sort -u | wc -l)" = 3
   check "no secret of the .env is in the bucket" s3 secrets "${OUT}/bucket"
 }
 
