@@ -81,7 +81,7 @@ land() {  # land <date> <version>
     land --source bioguardia_finance --export-date "${d}" --export-version 1 \
     --lookback-days 0 --no-coverage
   local rc=$?
-  [[ "${rc}" == 77 ]] && { log "  finance ${d} rejected at landing (planted defect): a gap"; return 0; }
+  [[ "${rc}" == 77 ]] && { log "  finance ${d} rejected at landing: a gap"; return 0; }
   return "${rc}"
 }
 # dbt on the BioGuardia Gold models only: this stack holds no other Silver.

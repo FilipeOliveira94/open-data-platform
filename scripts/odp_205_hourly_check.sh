@@ -101,7 +101,7 @@ own_stack() {
 PLANTED_CHECK=""  # the kind of check `open` holds open now
 restore_check() {
   [[ -z "${PLANTED_CHECK}" ]] && return
-  log "interrupted: closing the planted ${PLANTED_CHECK} check"
+  log "interrupted: closing the open ${PLANTED_CHECK} check"
   plant "${PLANTED_CHECK}" passed > /dev/null
 }
 KILLER=""  # the MERGE killer that `kill` runs in the background; it ignores Ctrl-C
@@ -254,8 +254,8 @@ for name in ("ODP_LANDING_BUCKET", "ODP_EVALUATION_BUCKET", "ODP_RAW_BUCKET", "O
   need check "the first Gold build" medallion setup dbt-build
   by_hand_skips before-telemetry "telemetry Silver tables are absent"
   # A pending mark that no refresh may read or complete.
-  pgq "${CATALOG_DB}" "INSERT INTO ${STATE}.pending_layers (layer, source_id, dataset, marked_by_run, marked_at) VALUES ('gold', 'bioguardia_finance', 'fine_payments', 'odp205-planted', now())" > /dev/null
-  need same "a Gold mark is planted" 1 "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM ${STATE}.pending_layers WHERE ${PLANTED}")"
+  pgq "${CATALOG_DB}" "INSERT INTO ${STATE}.pending_layers (layer, source_id, dataset, marked_by_run, marked_at) VALUES ('gold', 'bioguardia_finance', 'fine_payments', 'odp205-setup', now())" > /dev/null
+  need same "one Gold mark is pending" 1 "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM ${STATE}.pending_layers WHERE ${PLANTED}")"
   need check "the live producer and the Bronze stream" timed setup-stream start_stream
   need check "Airflow" timed setup-airflow start_airflow
   local waited=0
@@ -476,7 +476,7 @@ drop() {
     same "${mart#*.}: none of them is provisional" 0 "$(rows_of_day "${mart}" provisional)"
   done
   same "the record names ${DAY}" "${DAY} true" "$(tm_record | tail -n 1)"
-  same "dbt_build cleared the planted mark" 0 "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM ${STATE}.pending_layers WHERE ${PLANTED}")"
+  same "dbt_build cleared the pending mark" 0 "$(pgq "${CATALOG_DB}" "SELECT count(*) FROM ${STATE}.pending_layers WHERE ${PLANTED}")"
 }
 
 final() {

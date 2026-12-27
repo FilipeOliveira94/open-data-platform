@@ -121,11 +121,9 @@ def main(phase: str) -> int:
 
     rows = {row for row, _ in silver.values()}
     flagged = {row for row, flag in silver.values() if flag == "true"}
-    print(
-        f"planted in force: {len(planted)}, by table: {Counter(t for t, _ in planted)}"
-    )
+    print(f"listed in force:{len(planted)}, by table: {Counter(t for t, _ in planted)}")
     check(f"Silver rows with no event day: {len(silver)}", set(silver) == planted)
-    check("something was planted", len(planted) > 0)
+    check("the lists are not empty", len(planted) > 0)
     if phase == "before":
         check(f"flagged in Silver: {len(flagged)}", not flagged)
         check(f"staged type_mismatch: {staged.total()}", not staged)

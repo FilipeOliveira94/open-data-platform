@@ -60,7 +60,7 @@ def with_dates() -> dict[str, set[compare.Row]]:
                 rows[f"{day}-v{version}"].add(
                     (cell["table"], cell["key"], cell["column"])
                 )
-    print(f"planted dates: {dict(sorted(written.items()))}")
+    print(f"written dates: {dict(sorted(written.items()))}")
     print(f"fields with a date outside: {len(fields)}")
     return rows
 

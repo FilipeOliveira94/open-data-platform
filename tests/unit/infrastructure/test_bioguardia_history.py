@@ -490,7 +490,7 @@ def test_an_unplanned_rejection_stops_the_load(history, env) -> None:
 
 def test_a_landed_planned_gap_stops_the_load(history, env) -> None:
     s3 = FakeS3()
-    with pytest.raises(history.HistoryError, match="should reject it"):
+    with pytest.raises(history.HistoryError, match="landed, but REJECTED lists it"):
         _land(history, s3, env, Lander(s3, set()))
 
 
@@ -711,7 +711,7 @@ def test_verify_fails_on_each_broken_fact(history, loaded, monkeypatch) -> None:
         raise history.HistoryError(f"{name} failed")
 
     monkeypatch.setattr(loaded.history, "run", failing_run)
-    fails("dbt-reconciliation, dbt-unit, planted-compare, telemetry-compare")
+    fails("dbt-reconciliation, dbt-unit, list-compare, telemetry-compare")
 
 
 @pytest.mark.parametrize(

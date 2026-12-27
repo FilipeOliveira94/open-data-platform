@@ -186,12 +186,11 @@ def publish(
 
 
 def describe(summary: DropSummary) -> str:
-    defects = ",".join(d["defect"] for d in summary.file_defects) or "none"
+    """The log line of a drop. What the drop lacks is only in its evaluation list."""
     return (
         f"{summary.source} {summary.day} v{summary.version}: "
         f"{len(summary.tables)} tables, "
-        f"{summary.rows:,} rows, {summary.size:,} bytes, {summary.seconds:.1f} s, "
-        f"file defects {defects}"
+        f"{summary.rows:,} rows, {summary.size:,} bytes, {summary.seconds:.1f} s"
     )
 
 
