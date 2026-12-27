@@ -15,7 +15,7 @@ Anything that reads or writes a table needs the stack: the `live-*` and `dbt-*` 
 
 ## Taking and giving back the stack
 
-Only one thread at a time may start the stack ("One lane" and "Shared resources" in [AGENTS.md](../../../AGENTS.md#agent-workflow)). Before you start anything, list every container, stopped ones too, with its Compose project.
+Only the thread that holds the lane starts the stack, even when nothing is running ("One lane" and "Shared resources" in [AGENTS.md](../../../AGENTS.md#agent-workflow)). Before you start anything, list every container, stopped ones too, with its Compose project.
 
 - **Another ODP project is running:** leave it and ask Filipe, naming the project. Do the rest meanwhile and report that the live part waits.
 - **Another project's containers are stopped:** the make targets that start services (`make up`, `make spark-ivy-warm`, `live-*`, `dbt-*` and others) first run `make stack-names`, which removes the ones with fixed names. Allow that only once you have confirmed that their thread is finished and that only the container goes, never a volume. Otherwise, and always for `odp-bioguardia-history`, run none of these targets: wait, or start your own containers under other names with a Compose override.
