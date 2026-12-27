@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -256,15 +257,26 @@ def spark_cause(status: int) -> tuple[str, str]:
 
 # -- what a Spark job written in Python says of its own failure -------------
 
+# Types that say no cause: a listed word says more.
+_VAGUE = {"", "spark_error", "unexpected"}
+
 
 def leave_cause(path: Path, exc: BaseException) -> None:
-    """In the job: its parent writes the line, since Spark still logs after it."""
+    """In the job: its parent writes the line, since Spark still logs after it.
+
+    Spark sends the traceback of a Python job to stdout, which the parent does
+    not search. So the text of ``exc``, Java's included, is searched here.
+    """
     failure = describe(exc, os.environ)
-    cause = {
-        "error_type": failure.error_type,
-        "message": failure.message,
-        "dataset": failure.dataset,
-    }
+    error_type, message = failure.error_type, failure.message
+    if error_type in _VAGUE:
+        scan = SparkScan()
+        for line in "".join(traceback.format_exception(exc)).splitlines():
+            scan.feed(line)
+        found, detail = scan.cause(1)
+        if found != "spark_error":
+            error_type, message = found, f"{message}: {detail}"
+    cause = {"error_type": error_type, "message": message, "dataset": failure.dataset}
     part = path.with_suffix(".part")
     part.write_text(json.dumps(cause), encoding="utf-8")
     part.replace(path)
@@ -281,7 +293,7 @@ def job_cause(status: int, left: Mapping[str, str]) -> tuple[str, str]:
     if error_type == "unexpected" and _killed(int(status)):
         # The Python part outlived Spark and only saw that it was gone.
         error_type = message = ""
-    if error_type in {"", "spark_error", "unexpected"}:
+    if error_type in _VAGUE:
         found, detail = spark_cause(status)
         if not error_type or found != "spark_error":
             error_type = found

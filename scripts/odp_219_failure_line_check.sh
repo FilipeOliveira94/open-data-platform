@@ -12,8 +12,9 @@
 #            earlier day, which writes no line but keeps the reason in its log.
 #   airflow  A day with no drop, the hourly report with no stream, and Bronze
 #            whose process gets SIGKILL. Stops the scheduler after it.
-#   service  PostgreSQL with a wrong password, Kafka stopped, the Spark process
-#            killed while the stream runs, and `docker stop`, which writes no line.
+#   service  PostgreSQL with a wrong password (the hourly Silver step too), Kafka
+#            stopped, the Spark process killed while the stream runs, and
+#            `docker stop`, which writes no line.
 #   values   No secret of 8 characters or more is in a line.
 #
 # Each failure is first shown by something other than the line. A Compose
@@ -191,9 +192,14 @@ airflow_steps() {
   need check "no-drop: the sensor failed" wait_ti "${LANDING_DAG}" "${run}" wait_for_drop failed 180
   airflow_line no-drop "${run}" wait_for_drop wait-for-drop drop_overdue
 
-  run="$(first_run "${REPORT_DAG}")"
-  need check "no-stream: run ${run}" test -n "${run}"
-  need check "no-stream: the report failed" wait_ti "${REPORT_DAG}" "${run}" landing_report failed 180
+  "${COMPOSE[@]}" stop telemetry-bronze > /dev/null 2>&1
+  need check "no-stream: the stream has reported nothing" timed no-stream-progress "${RUN[@]}" --entrypoint sh \
+    stream-checkpoints-init -c 'rm -rf /opt/odp/checkpoints/bronze/progress'
+  run="odp219-no-stream__$(now)"
+  airflow dags unpause "${REPORT_DAG}" > /dev/null
+  trigger "${REPORT_DAG}" "${run}"
+  need check "no-stream: the report failed" wait_ti "${REPORT_DAG}" "${run}" landing_report failed 240
+  airflow dags pause "${REPORT_DAG}" > /dev/null
   airflow_line no-stream "${run}" landing_report landing-report stream_stale
 
   run="odp219-killed__$(now)"
@@ -210,9 +216,15 @@ airflow_steps() {
 service_container() { "${COMPOSE[@]}" ps -aq telemetry-bronze; }
 service() {
   local started='20[0-9T:-]+Z' id lines
+  "${COMPOSE[@]}" rm -sf telemetry-bronze > /dev/null 2>&1  # and the log of an earlier round
   POSTGRES_PASSWORD="${WRONG_KEY}" timed service-pg-key "${RUN[@]}" -e POSTGRES_PASSWORD telemetry-bronze
   check "service-pg-key: it failed" test "$?" -ne 0
   hand_line service-pg-key telemetry-bronze postgres_login "${started}"
+
+  POSTGRES_PASSWORD="${WRONG_KEY}" timed silver-pg-key "${RUN[@]}" -e POSTGRES_PASSWORD spark \
+    python -m open_data_platform.streaming.telemetry_silver run --run-label odp219-silver
+  same "silver-pg-key: exit status" 1 "$?"
+  hand_line silver-pg-key telemetry-silver postgres_login odp219-silver
 
   "${COMPOSE[@]}" stop kafka > /dev/null 2>&1
   timed service-no-kafka timeout 600 "${RUN[@]}" telemetry-bronze
@@ -222,7 +234,8 @@ service() {
 
   need check "the service started" timed service-up "${COMPOSE[@]}" up -d --no-deps telemetry-bronze
   id="$(service_container)"
-  need check "its queries report progress" until_true 240 docker exec "${id}" sh -c 'ls /opt/odp/checkpoints/bronze/progress/*.json > /dev/null 2>&1'
+  need check "its queries report progress" until_true 240 docker exec "${id}" sh -c \
+    'find /opt/odp/checkpoints/bronze/progress -name "*.json" -newer /etc/hostname 2> /dev/null | grep -q .'
   need check "its Spark process is killed" docker exec "${id}" sh -c \
     'for p in /proc/[0-9]*; do tr "\0" " " < "$p/cmdline" 2> /dev/null | grep -q "org[.]apache[.]spark[.]deploy[.]SparkSubmit" && kill -9 "${p#/proc/}" && exit 0; done; exit 1'
   need check "Docker started it again" until_true 60 eval '[[ "$(docker inspect -f "{{.RestartCount}} {{.State.Running}}" '"${id}"')" == "1 true" ]]'
@@ -236,7 +249,7 @@ service() {
 }
 
 values() {
-  same "lines collected" 9 "$(grep -c '^event=step_failed' "${OUT}/lines.txt")"
+  same "lines collected" 10 "$(grep -c '^event=step_failed' "${OUT}/lines.txt")"
   # Reads the values from the environment and prints names and counts only.
   VALUE_A="${WRONG_KEY}" timed values uv run python -c '
 import os, sys
@@ -252,7 +265,7 @@ sys.exit(bool(found) or len(wanted) < 2)
   log "    $(tail -n 1 "${OUT}/values.out")"
 }
 
-(( $# )) || { sed -n '2,21p' "$0"; exit 2; }
+(( $# )) || { sed -n '2,24p' "$0"; exit 2; }
 for step in "$@"; do
   SCENARIO="${step}"
   log "== ${step}"

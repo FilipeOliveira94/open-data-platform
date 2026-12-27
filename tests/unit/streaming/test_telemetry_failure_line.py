@@ -226,17 +226,30 @@ def test_the_job_leaves_its_cause(tmp_path: Path, monkeypatch, text, kind) -> No
     assert not any(value in cause["message"] for value in (CPF, EMAIL, PASSWORD))
 
 
-def test_an_unknown_error_of_the_job_leaves_no_text(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        (VALUES, "unexpected"),
+        # As Py4JJavaError prints it, on stdout only (seen live).
+        (
+            f"An error occurred while calling o54.sql.\n{REFUSED} {VALUES}",
+            "postgres_login",
+        ),
+    ],
+)
+def test_an_unknown_error_of_the_job_leaves_no_text(
+    tmp_path, monkeypatch, text, kind
+) -> None:
     monkeypatch.setenv(tb.CAUSE_FILE, str(tmp_path / "cause"))
 
     def stream(_args: object) -> int:
-        raise ValueError(VALUES)
+        raise ValueError(text)
 
     monkeypatch.setattr(job, "_stream", stream)
     with pytest.raises(ValueError, match="ana"):  # Python prints it, as before
         job.main(["run"])
     cause = json.loads((tmp_path / "cause").read_text())
-    assert cause["error_type"] == "unexpected"
+    assert cause["error_type"] == kind
     assert not any(value in cause["message"] for value in (CPF, EMAIL, PASSWORD))
 
 

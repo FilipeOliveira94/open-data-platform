@@ -142,3 +142,20 @@ Spark's error stream is copied through unchanged while it is searched for the li
 | A task time limit of 40 seconds | Airflow | `terminated` |
 
 The run with the failing dbt test had one run id in Airflow, the line, `step_runs`, `dataset_runs` and `run.json`.
+
+`scripts/odp_219_failure_line_check.sh` does the same for landing, the telemetry steps, the service and the wrapper. On 2026-12-27, on fresh volumes with BioGuardia drops at scale 0.1, each failure gave one line, and no line held a secret:
+
+| Failure | Started by | `step` | `error_type` |
+| --- | --- | --- | --- |
+| A drop file shorter than its manifest says | Hand | `land-drop` | `input_rejected` |
+| Wrong MinIO password | Hand | `land-drop` | `s3_access_denied` |
+| Wrong PostgreSQL password | Hand | `land-drop` | `postgres_login` |
+| Wrong PostgreSQL password | Hand | `telemetry-silver` | `postgres_login` |
+| Wrong PostgreSQL password | Docker | `telemetry-bronze` | `postgres_login` |
+| Kafka stopped | Docker | `telemetry-bronze` | `kafka_unavailable` |
+| Spark process of the stream killed | Docker | `telemetry-bronze` | `spark_error` |
+| No drop by the deadline | Airflow | `wait-for-drop` | `drop_overdue` |
+| No progress of the stream | Airflow | `landing-report` | `stream_stale` |
+| Process of the `bronze` step killed | Airflow | `bronze` | `unexpected`, written by the wrapper |
+
+A landing that rejected a corrected version of an earlier day, and `docker stop` of the service, wrote no line.
