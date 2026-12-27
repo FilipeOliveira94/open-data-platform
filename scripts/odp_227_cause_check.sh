@@ -116,8 +116,8 @@ stop_once() {  # stop_once <name>: Trino stops during dbt-build
   local step status
   build "$1" dbt-build &
   step=$!
-  until_true 120 eval "model_runs || ! kill -0 ${step} 2> /dev/null"
-  need check "$1: a model runs in Trino" kill -0 "${step}"
+  need check "$1: a model runs in Trino" eval \
+    "until_true 120 eval 'model_runs || ! kill -0 ${step} 2> /dev/null' && kill -0 ${step}"
   "${COMPOSE[@]}" --profile lakehouse stop -t 2 trino 2> /dev/null
   same "$1: running Trino containers" 0 "$("${COMPOSE[@]}" --profile lakehouse ps --status running --services | grep -c '^trino$')"
   wait "${step}"; status=$?
