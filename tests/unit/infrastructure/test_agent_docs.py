@@ -41,9 +41,7 @@ def _missing(text: str, folder: Path) -> list[str]:
     """What `text`, a Markdown file in `folder`, names and the repository lacks."""
     missing = []
     for span in CODE.findall(text):
-        missing += [
-            f"make {t}" for t in MAKE.findall(span) if t not in _targets()
-        ]
+        missing += [f"make {t}" for t in MAKE.findall(span) if t not in _targets()]
         if PATH.fullmatch(span) and not (ROOT / span).exists():
             missing.append(span)
     for link in LINK.findall(text):

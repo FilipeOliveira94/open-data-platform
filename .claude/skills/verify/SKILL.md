@@ -24,21 +24,21 @@ One thread uses the stack at a time ("One lane" and "Shared resources" in [AGENT
 
 ## Real rows
 
-Use the entry point that ships (the DAG, the make target, the command) and the smallest data that reaches the changed branch. For a pipeline step, the plan's answers to the [design checklist](../../../docs/pipeline-design-checklist.md) are the list of paths to run. First show that your input reaches the change: count the rows it touches.
+Use the entry point that ships (the DAG, the make target, the command) and the smallest data that reaches the changed branch. For a pipeline step, the plan's answers to the [design checklist](../../../docs/pipeline-design-checklist.md) are the list of paths to run. Load every source that the checks you run will read. First show that your input reaches the change: count the rows it touches. An input that was ignored looks just like one that was handled well.
 
 ## Try to break it
 
 Pick every class that can apply, and say why the others cannot.
 
-- **Again.** The same run, the same window, a replay after a crash. Counts and content stay the same.
-- **Halfway.** Kill it between a write and the record of that write. The next run redoes the work, and a reader never sees half of it.
+- **Again.** The same run, the same window, a replay after a crash. Compare counts and content; the word `ran` or `skipped` proves neither.
+- **Halfway.** Kill it between a write and the record of that write. Then stop a service it depends on in the middle of a step. The next run redoes the work, a reader never sees half of it, and the error names the real cause.
 - **Bad input.** It is refused before any state is written, and the next good run works.
 - **Awkward rows.** Late, repeated, out of order, deleted and restored. A corrected version that arrives clean. One snapshot delivered on two dates.
 - **Nothing there.** A missing file, an empty file, an empty topic, a first run on an empty catalog. "Nothing new" has to be true, not the result of a failed read.
 - **Rebuild against incremental.** Compare both ways, row by row: exact for decimals, to a stated precision for floats.
 - **Neighbours.** Every reader, writer and direct caller of what you changed, not only the shared helper.
 - **Private values.** Plant one, then look for it in logs, SQL text, errors and Gold.
-- **Your own check.** Break the thing on purpose and watch the check fail. No rows, no tests selected, all skipped or an empty answer is a failure.
+- **Your own check.** Break the thing on purpose and watch the check fail. No rows, no tests selected, all skipped or an empty answer is a failure. Look out for helpers that hide an error and return nothing, above all just after a service restarts.
 
 ## What to report
 

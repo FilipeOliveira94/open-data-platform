@@ -54,6 +54,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191) | Telemetry Silver accepts a clock 2 hours ahead during a gateway replay | bioguardia-ingest | fix | - | Med/- | Sm/- | Planned |
 | [ODP-193](https://github.com/FilipeOliveira94/open-data-platform/issues/193) | Live metric check times out on naive occupancy | metrics-access | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-214](https://github.com/FilipeOliveira94/open-data-platform/issues/214) | Gold: telemetry marts build over more than 100 days | bioguardia-gold | fix | - | Hi/- | Sm/- | Planned |
+| [ODP-227](https://github.com/FilipeOliveira94/open-data-platform/issues/227) | Failure line names the wrong cause when Trino stops during dbt | observability | fix | - | Med/- | Sm/- | Planned |
 
 ### Planned Features
 
@@ -96,6 +97,8 @@ Unscheduled work, no milestone, by type.
 | [ODP-75](https://github.com/FilipeOliveira94/open-data-platform/issues/75) | Superset in local Compose | exploration-bi | infrastructure | - | Med/- | Md/- | Planned |
 | [ODP-127](https://github.com/FilipeOliveira94/open-data-platform/issues/127) | Separate PostgreSQL server for OLTP sources | security-privacy | infrastructure | - | Hi/- | Md/- | Planned |
 | [ODP-168](https://github.com/FilipeOliveira94/open-data-platform/issues/168) | Per-worktree Compose stack: container names and host ports | ci-testing | infrastructure | - | Med/- | Md/- | Planned |
+| [ODP-225](https://github.com/FilipeOliveira94/open-data-platform/issues/225) | Verify skill and product principles for agents | ci-testing | infrastructure | - | Hi/- | Sm/- | Planned |
+| [ODP-226](https://github.com/FilipeOliveira94/open-data-platform/issues/226) | Split an Lg plan only when a part stands on its own | ci-testing | infrastructure | - | Hi/- | Sm/- | Planned |
 
 ### Security
 
