@@ -325,6 +325,7 @@ def test_a_step_that_ends_well_cancels_nothing(tasks, status) -> None:
 def test_a_step_that_fails_by_itself_is_cancelled(tasks) -> None:
     outcome, out = _end(tasks.start(seconds=0, status=1), timeout=40)
     assert outcome == "outcome up_for_retry RuntimeError", out
+    assert out.count("event=step_failed") == 1  # the wrapper's (ODP-219)
     _assert_cancelled(tasks, tasks.step())
 
 
@@ -389,6 +390,7 @@ def test_a_task_ended_while_it_cancels_for_the_one_before(tasks, by) -> None:
     outcome, out = _end(process, timeout=8)
     error = "RuntimeError" if stop else "AirflowTaskTimeout"
     assert outcome == f"outcome up_for_retry {error}", out
+    assert out.count("error_type=terminated") == 1, out
     [call] = tasks.calls()
     assert not _alive(call["pid"])
     assert tasks.tokens() == [OLDER]
