@@ -13,7 +13,6 @@ A stop of the container (``docker stop``) is not a failure and writes no line.
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 import tempfile
@@ -23,9 +22,10 @@ from pathlib import Path
 
 from open_data_platform.lakehouse.child_failure import (
     SparkScan,
+    job_cause,
+    left_cause,
     run_process,
     silence_children,
-    spark_cause,
 )
 from open_data_platform.step_failure import Failure, report, write_line
 from open_data_platform.streaming.telemetry_bronze import CAUSE_FILE, SOURCE_ID
@@ -34,18 +34,10 @@ STEP = "telemetry-bronze"
 LAYER = "bronze"
 # The service runs for days: an error Spark logged longer ago did not end it.
 MEMORY_SECONDS = 120.0
-_VAGUE = {"", "spark_error", "unexpected"}
 
 
 def failure_of(status: int, left: dict[str, str], run_id: str) -> Failure:
-    """The line's fields: what the job ``left``, else Spark's error stream."""
-    error_type, message = left.get("error_type", ""), left.get("message", "")
-    if error_type in _VAGUE:
-        found, detail = spark_cause(status)
-        if not error_type or found != "spark_error":
-            error_type = found
-        text = message or f"the Spark job ended with status {int(status)}"
-        message = ": ".join(filter(None, (text, detail)))
+    error_type, message = job_cause(status, left)
     return Failure(
         error_type=error_type,
         message=message,
@@ -69,7 +61,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 {**os.environ, CAUSE_FILE: str(cause)},
                 SparkScan(memory=MEMORY_SECONDS),
             )
-            left = json.loads(cause.read_text("utf-8")) if cause.is_file() else {}
+            left = left_cause(cause)
     except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001
         silence_children()
         report(exc, step=STEP, layer=LAYER, source_id=SOURCE_ID, run_id=run_id)

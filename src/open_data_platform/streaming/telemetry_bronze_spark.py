@@ -34,7 +34,6 @@ and offsets, never a row value.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import sys
@@ -43,7 +42,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from open_data_platform.step_failure import describe, working_on
+from open_data_platform.lakehouse.child_failure import leave_cause
+from open_data_platform.step_failure import working_on
 from open_data_platform.streaming.telemetry_bronze import (
     CAUSE_FILE,
     CHECKPOINT_ROOT,
@@ -282,17 +282,10 @@ def _raise_failure(query, dataset: str, topics: dict[str, str]) -> None:
 
 
 def _leave_cause(exc: BaseException) -> None:
-    """For :mod:`telemetry_bronze_service`, which writes the line: Spark still
-    logs after this code has ended."""
+    """For :mod:`telemetry_bronze_service`, which writes the line."""
     path = os.environ.get(CAUSE_FILE)
     if path:
-        failure = describe(exc, os.environ)
-        cause = {
-            "error_type": failure.error_type,
-            "message": failure.message,
-            "dataset": failure.dataset,
-        }
-        Path(path).write_text(json.dumps(cause), encoding="utf-8")
+        leave_cause(Path(path), exc)
 
 
 def _status(args: argparse.Namespace) -> int:

@@ -16,13 +16,19 @@ from pathlib import Path
 import pytest
 
 from open_data_platform import step_failure
-from open_data_platform.lakehouse.child_failure import ExitStatus, SparkScan
+from open_data_platform.lakehouse.child_failure import (
+    ExitStatus,
+    SparkScan,
+    job_cause,
+    left_cause,
+)
 from open_data_platform.step_failure import ERROR_TYPES, describe
 from open_data_platform.streaming import telemetry_bronze as tb
 from open_data_platform.streaming import telemetry_bronze_service as service
 from open_data_platform.streaming import telemetry_bronze_spark as job
 from open_data_platform.streaming import telemetry_landing as tl
 from open_data_platform.streaming import telemetry_silver as ts
+from open_data_platform.streaming import telemetry_silver_spark as silver_job
 
 SRC = Path(step_failure.__file__).parent
 RUN_ID = "scheduled__2026-12-26T03:00:00+00:00"
@@ -88,6 +94,15 @@ def test_an_error_the_service_survived_is_forgotten(monkeypatch) -> None:
     clock[0] += 61
     scan.feed(KAFKA_DOWN)  # ranks below a refused login
     assert scan.cause(1)[0] == "kafka_unavailable"
+    clock[0] += 119
+    scan.feed(KAFKA_DOWN)  # again: it still counts
+    clock[0] += 119
+    assert scan.cause(1)[0] == "kafka_unavailable"
+    scan.feed(REFUSED)
+    clock[0] += 119
+    scan.feed("[CAST_INVALID_INPUT] x")  # does not renew the refused login
+    clock[0] += 2
+    assert scan.cause(1)[0] == "spark_bad_value"
     clock[0] += 121
     assert scan.cause(1)[0] == "spark_error"
 
@@ -154,6 +169,12 @@ STOPPED = {
         (_left(**STOPPED) + "exit 1", "spark_error", "query health stopped"),
         ("kill -9 $$", "spark_error", "killed by signal 9"),
         ("exit 137", "spark_error", "killed by signal 9"),
+        (  # the Python part outlived the JVM
+            _left(error_type="unexpected", message="Py4JNetworkError at x.py:1")
+            + "exit 137",
+            "spark_error",
+            "the Spark job ended with status 137: killed by signal 9",
+        ),
         ("echo 'ModuleNotFoundError: x' >&2; exit 1", "spark_error", "status 1"),
         (
             "echo 'run.sh: line 25: POSTGRES_USER: POSTGRES_USER is required' >&2\n"
@@ -268,12 +289,33 @@ def test_a_stale_stream_keeps_its_exit_status(monkeypatch, capfd) -> None:
     assert line["run_id"].startswith("make-")
 
 
-def test_a_refused_login_of_the_silver_job_is_named() -> None:
-    scan = SparkScan()
-    scan.feed(REFUSED)
+@pytest.mark.parametrize(
+    ("exc", "logged", "kind", "words"),
+    [
+        (ts.TelemetrySilverError("no schema"), "", "configuration", "no schema"),
+        (ValueError(VALUES), "", "unexpected", "ValueError"),
+        (ValueError(VALUES), REFUSED, "postgres_login", "PostgreSQL refused the login"),
+    ],
+)
+def test_the_silver_job_leaves_its_cause(
+    tmp_path, monkeypatch, capfd, exc, logged, kind, words
+) -> None:
+    def fail(*_args: object) -> None:
+        raise exc
+
+    monkeypatch.setattr(silver_job.JobPlan, "from_json", fail)
+    (tmp_path / "plan").write_text("{}")
+    result = tmp_path / "result.json"
+    argv = ["--plan", str(tmp_path / "plan"), "--result", str(result)]
+    assert silver_job.main(argv) == 1
     status = ExitStatus(1)
-    status.scan = scan
-    assert ts.spark_cause(status) == ("postgres_login", "PostgreSQL refused the login")
+    status.scan = SparkScan()
+    status.scan.feed(logged)
+    left = left_cause(result.with_suffix(silver_job.CAUSE_SUFFIX))
+    error_type, message = job_cause(status, left)
+    assert error_type == kind and words in message
+    text = message + capfd.readouterr().out
+    assert not any(value in text for value in (CPF, EMAIL, PASSWORD))
 
 
 def test_every_error_class_of_these_steps_has_a_type() -> None:

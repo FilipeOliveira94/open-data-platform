@@ -34,9 +34,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from open_data_platform.lakehouse.child_failure import (
+    job_cause,
+    left_cause,
     run_process,
     silence_children,
-    spark_cause,
 )
 from open_data_platform.lakehouse.promotion_registry import SCHEMA, state_transaction
 from open_data_platform.step_failure import StepError, report
@@ -45,6 +46,7 @@ from open_data_platform.streaming.telemetry_silver_rules import (
     AUDIT_NAMESPACE,
     BEHIND_LIMIT,
     BRONZE_NAMESPACE,
+    CAUSE_SUFFIX,
     DEVICES_CHECK,
     DEVICES_SOURCE,
     DEVICES_TABLE,
@@ -353,7 +355,9 @@ def _locked_run(
     work.mkdir(parents=True, exist_ok=True)
     plan_path, result_path = work / "plan.json", work / "result.json"
     plan_path.write_text(plan.to_json() + "\n", encoding="utf-8")
-    result_path.unlink(missing_ok=True)
+    cause_path = result_path.with_suffix(CAUSE_SUFFIX)
+    for path in (result_path, cause_path):
+        path.unlink(missing_ok=True)
     kinds = ([REBUILD] if full_rebuild else []) + ([BACKFILL] if backfill else [])
     with state_transaction(env, "telemetry silver") as conn:
         conn.execute(
@@ -387,12 +391,8 @@ def _locked_run(
         env,
     )
     if status != 0:
-        error_type, detail = spark_cause(status)
-        raise TelemetrySilverError(
-            f"Spark job exited with status {status}",
-            failure_type=error_type,
-            failure_detail=detail,
-        )
+        error_type, message = job_cause(status, left_cause(cause_path))
+        raise TelemetrySilverError(message, failure_type=error_type)
     result = json.loads(result_path.read_text(encoding="utf-8"))
     watermark = result.get("watermark")
     with state_transaction(env, "telemetry silver") as conn:

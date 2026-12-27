@@ -33,6 +33,8 @@ BRONZE_NAMESPACE = "bronze"
 SILVER_NAMESPACE = "silver"
 AUDIT_NAMESPACE = "silver_audit"
 SCRATCH_PREFIX = "telemetry_scratch_"
+# The file beside the result where a failed Spark job leaves why (ODP-219).
+CAUSE_SUFFIX = ".cause"
 DEVICES_TABLE = "silver.bioguardia_ops__devices_scd2"
 DEVICES_SOURCE = "bioguardia_ops"
 DEVICES_CHECK = "devices_scd2"
