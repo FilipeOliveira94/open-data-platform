@@ -88,10 +88,9 @@ LINE_FILE = "ODP_FAILURE_LINE_FILE"
 _BARE_VALUE = re.compile(r"[A-Za-z0-9._-]+")
 _CPF = re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)")
 # Tried only where a word begins: from every character of a long word it would
-# take seconds.
-_EMAIL = re.compile(
-    r"(?<![^\s@'\"<>()=,;:])[^\s@'\"<>()=,;:]+@[^\s@'\"<>()=,;:]+\.[A-Za-z]{2,}"
-)
+# take seconds. One word can hold several: ``a@x.com/b@y.com``.
+_WORD = r"[^\s@'\"<>()=,;:]"
+_EMAIL = re.compile(rf"(?<!{_WORD})(?:{_WORD}+@{_WORD}+\.[A-Za-z]{{2,}})+")
 # ``password=x``, ``"secret_key": "x"``. Kafka prints ``null`` for one not set.
 _NAMED = re.compile(
     r"((?:passw(?:or)?d|secret|token|access[._-]?key)[\w.-]{0,40}[\\\"']{0,3}"

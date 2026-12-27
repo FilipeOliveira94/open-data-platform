@@ -28,6 +28,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import IO, Any
 
@@ -191,10 +192,13 @@ class ServiceLog:
             self._closed = True
 
     def files(self) -> list[tuple[Path, int, bool]]:
-        """Oldest first: path, size, and whether nothing more is added to it."""
+        """Oldest first: path, size, and whether nothing more is added to it.
+
+        A later hour than the last write's: its first write failed and comes again.
+        """
         with self._lock:
             return [
-                (path, path.stat().st_size, self._closed or path.stem != self._hour)
+                (path, path.stat().st_size, self._closed or path.stem < self._hour)
                 for path in sorted(self.folder.glob("*.log"))
             ]
 
@@ -319,7 +323,8 @@ def keep_days_rule(days: int = KEEP_DAYS) -> dict[str, Any]:
     rule = {
         "ID": f"delete-after-{days}-days",
         "Status": "Enabled",
-        "Filter": {"Prefix": ""},
+        # Only the log, also when the setting names a bucket with other data.
+        "Filter": {"Prefix": f"{SERVICE}/"},
         "Expiration": {"Days": days},
     }
     return {"Rules": [rule]}
@@ -388,7 +393,9 @@ class Uploader(threading.Thread):
             self._send(client, path, size, final)
         for folder in sorted(self._log.folder.parent.iterdir()):
             if folder.is_dir() and folder != self._log.folder:
-                self._send_left(client, folder)
+                # One that fails does not hold the others back.
+                send = partial(self._send_left, client, folder)
+                self._try(f"upload of the start {folder.name}", send)
 
     def _set_rule(self, client: Any) -> None:
         client.put_bucket_lifecycle_configuration(
@@ -484,6 +491,8 @@ def supervise(
         kill()  # what the service left behind
         for reader in readers:
             reader.join(PIPE_WAIT)
+        if any(reader.is_alive() for reader in readers):
+            log.note("the output did not end with the service: its rest is not kept")
         if stopped.is_set():
             status = -signal.SIGTERM
         status = 128 - status if status < 0 else status

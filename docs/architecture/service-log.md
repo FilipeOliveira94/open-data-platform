@@ -41,6 +41,7 @@ telemetry-bronze/2026-12-27T12:00:00Z/2026-12-27T13Z.log
 | `service_log: N lines not kept from <time> to <time>` | There was no room ("When something goes wrong" below) |
 | `… [cut: N bytes]` | The end of a line longer than 64 KB |
 | `service_log: upload does not work: …`, `… works again` | The time of a problem with the bucket. Each is written once, not for every try |
+| `service_log: the output did not end with the service: its rest is not kept` | A process the service left behind still had its output open. No count is possible |
 
 Three cases leave no count: SIGKILL, a power loss, and a service that ends while the volume still refuses every write. In the last one only `docker logs` says so.
 
@@ -74,7 +75,7 @@ A file on the volume is deleted after its last upload. The logs of the last star
 
 ## The 30 days
 
-The service sets a lifecycle rule on the bucket at every start. MinIO deletes an object after the first midnight UTC that comes 30 days after its last upload.
+The service sets a lifecycle rule on the bucket at every start, for the keys under `telemetry-bronze/`. It replaces any other lifecycle rule of the bucket. MinIO deletes an object after the first midnight UTC that comes 30 days after its last upload.
 
 The days count from the upload. A file that waited on the volume for more than 30 days is deleted at the next start and not uploaded, and that start's log says so. So a text can exist for up to about 60 days when its upload was late, and a file stays on the volume as long as the service never starts.
 

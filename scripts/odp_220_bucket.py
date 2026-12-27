@@ -79,8 +79,8 @@ def rule() -> bool:
 def expire(bucket: str) -> bool:
     """The rule of the service with a past date in place of the days."""
     ensure_bucket(client, bucket)
-    client.put_object(Bucket=bucket, Key="old.log", Body=b"x")
-    there = keys(bucket) == ["old.log"]
+    client.put_object(Bucket=bucket, Key="telemetry-bronze/old.log", Body=b"x")
+    there = keys(bucket) == ["telemetry-bronze/old.log"]
     config = keep_days_rule()
     config["Rules"][0]["Expiration"] = {"Date": datetime(2026, 1, 1, tzinfo=UTC)}
     client.put_bucket_lifecycle_configuration(

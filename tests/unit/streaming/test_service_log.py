@@ -158,6 +158,8 @@ def test_planted_values_are_in_docker_logs_and_nowhere_else(
         ("\tssl.key.password = null", "\tssl.key.password = null"),
         ("password authentication failed", "password authentication failed"),
         ("a@b@c.example.com;x", "a@[email];x"),
+        ("a@x.com/b@y.com|c@z.org d", "[email] d"),
+        (r"a@x.com\nb@y.com", "[email]"),
     ],
 )
 def test_a_value_after_the_name_of_a_secret(text: str, masked: str) -> None:
@@ -169,7 +171,9 @@ def test_a_secret_that_begins_with_another_is_masked_whole() -> None:
     assert mask("x abcdefgh-ijkl abcdefgh") == "x [B_PASSWORD] [A_PASSWORD]"
 
 
-@pytest.mark.parametrize("word", ["a", "secret", "1", "a.", "password="])
+@pytest.mark.parametrize(
+    "word", ["a", "secret", "1", "a.", "password=", "a@a.", "a@b.co"]
+)
 def test_a_long_word_does_not_hold_the_reader(word: str) -> None:
     began = time.monotonic()
     Mask(ENV)((word * sl.LINE_LIMIT)[: sl.LINE_LIMIT])
@@ -317,6 +321,54 @@ def test_a_later_hour_waits_for_an_earlier_one(root, bucket) -> None:
     assert [key[-8:] for key in bucket.objects] == ["T12Z.log", "T13Z.log"]
 
 
+def test_a_file_whose_first_write_failed_is_not_final(
+    root, bucket, monkeypatch
+) -> None:
+    clock = Clock()
+    log = make_log(root, clock)
+    add(log, "one")
+    clock.now = NOON + timedelta(hours=1)
+    with monkeypatch.context() as broken:
+        broken.setattr(sl, "_write_all", lambda *_: os.write(-1, b""))
+        add(log, "lost")
+    assert (log.folder / "2026-12-27T13Z.log").stat().st_size == 0
+
+    def write_meanwhile(action: str, key: str) -> None:
+        if action == "put" and key.endswith(HOUR):
+            add(log, FAILURE)
+
+    bucket.refuse = write_meanwhile
+    sl.Uploader(log, ENV, lambda _env: bucket)._round()
+    log.close("ended with status 1")
+    upload(log, bucket)
+    assert FAILURE in bucket.text() and "1 lines not kept" in bucket.text()
+
+
+def test_a_start_that_cannot_be_uploaded_holds_back_no_other(root, bucket) -> None:
+    for day in (1, 2):
+        folder = root / f"2026-12-{day:02d}T00:00:00Z"
+        folder.mkdir(parents=True)
+        (folder / HOUR).write_text(f"day {day}\n")
+
+    def refuse(_action: str, key: str) -> None:
+        if "2026-12-01" in key:
+            down()
+
+    bucket.refuse = refuse
+    log = make_log(root)
+    upload(log, bucket)
+    upload(log, bucket)
+    assert "day 2" in bucket.text() and "day 1" not in bucket.text()
+    assert (root / "2026-12-01T00:00:00Z" / HOUR).exists()
+    assert "upload of the start 2026-12-01T00:00:00Z does not work" in bucket.text()
+
+
+def test_an_output_that_stays_open_is_said(root, bucket, monkeypatch) -> None:
+    monkeypatch.setattr(sl, "PIPE_WAIT", 0.2)
+    status, _ = run("setsid sleep 3 & echo x", root, bucket)
+    assert status == 0 and "its rest is not kept" in bucket.text()
+
+
 def test_an_upload_that_hangs_holds_neither_the_service_nor_its_end(
     root, bucket, monkeypatch, capfd
 ) -> None:
@@ -352,7 +404,7 @@ def test_the_rule_deletes_after_30_days_and_does_not_hold_the_upload(
     uploader._try("upload", uploader._round)
     [rule] = bucket.rules[0]["Rules"]
     assert len(bucket.rules) == 1
-    assert (rule["Status"], rule["Filter"]) == ("Enabled", {"Prefix": ""})
+    assert (rule["Status"], rule["Filter"]) == ("Enabled", {"Prefix": f"{sl.SERVICE}/"})
     assert rule["Expiration"] == {"Days": 30}
     notes = re.findall(r"service_log: the 30-day rule .*", bucket.text())
     assert "s3_access_denied" in notes[0] and "works again" in notes[1]
