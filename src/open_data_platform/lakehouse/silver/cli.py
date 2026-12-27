@@ -31,6 +31,7 @@ from open_data_platform.lakehouse.silver.common import (
     require_bucket_name,
 )
 from open_data_platform.lakehouse.silver.drops import DELETES_DATASET
+from open_data_platform.step_failure import describe
 
 if TYPE_CHECKING:
     from open_data_platform.contracts.model import DataContract
@@ -216,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                 "written by medallion_build silver"
             )
     except KeyError as exc:
-        print(f"missing environment variable: {exc}", file=sys.stderr)
+        print(describe(exc, os.environ).message, file=sys.stderr)
         return 1
     except (SilverError, ReconciliationError) as exc:
         print(str(exc), file=sys.stderr)

@@ -88,7 +88,7 @@ Kaggle credentials are the container variables `KAGGLE_API_TOKEN`, `KAGGLE_USERN
 
 Each ingestion task runs `python` with an argument vector and `cwd=/opt/odp/repo`. There is no shell. Retries are 2, the delay is 2 minutes, and the execution timeout is 30 minutes. `schedule` is `None` and `catchup` is false; `ingest_olist_synth_cdc_daily` (P3-04) is the one scheduled ingestion DAG, and it catches up missed days. `airflow/dags/ingest_common.py` holds the task defaults and is listed in `.airflowignore`.
 
-Since P3-04 `run_python_args` starts the child with `start_new_session=True`, so the child and everything it starts (`spark-sql`, Java, dbt) share one process group. When the wait ends, normally or through an exception, the group gets `SIGTERM`; whatever is left after 10 seconds gets `SIGKILL`. The Airflow task timeout (`AirflowTaskTimeout`) and the Airflow kill (`AirflowTaskTerminated`) both derive from `BaseException` in Airflow 3.4 and arrive while the task waits, so they take the same path. `tests/unit/infrastructure/test_run_python_args.py` checks that no child or grandchild survives a timeout, a grandchild that ignores `SIGTERM`, another exception, a non-zero exit, and a zero exit that leaves a grandchild behind.
+Since P3-04 `run_python_args` starts the child with `start_new_session=True`, so the child and everything it starts (`spark-sql`, Java, dbt) share one process group. When the wait ends, normally or through an exception, the group gets `SIGTERM`; whatever is left after 10 seconds gets `SIGKILL`. The Airflow task timeout (`AirflowTaskTimeout`) derives from `BaseException` in Airflow 3.4 and arrives while the task waits, so it takes this path. Marking a running task failed does not: Airflow sends SIGTERM to the task process only, where nothing passes it on, and kills that process after 60 seconds. The step then runs on by itself ([ODP-221](https://github.com/FilipeOliveira94/open-data-platform/issues/221)). `tests/unit/infrastructure/test_run_python_args.py` checks that no child or grandchild survives a timeout, a grandchild that ignores `SIGTERM`, another exception, a non-zero exit, and a zero exit that leaves a grandchild behind.
 
 `execution_id` defaults to the Airflow `run_id`. A new run keeps the previous raw object. Passing `execution_id` in the trigger conf overwrites the keys of that id. The storefront `seed`, `count`, and `event_time_start` stay the documented generator inputs. The PostgreSQL window bounds stay required and are not calculated here.
 
@@ -568,11 +568,13 @@ To refresh now, trigger it: `airflow dags trigger watershed_gold_hourly`. To sto
 
 ## Execution metadata (P3-08)
 
-Every `medallion_build` step, from Make or from `transform_lakehouse`, records its run in `lakehouse_state` in the catalog database ([ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md)). `run_label` is the Airflow run id, or `make-<UTC time>` for Make.
+Every `medallion_build` step, from Make or from `transform_lakehouse`, records its run in `lakehouse_state` in the catalog database ([ADR-0026](../decisions/0026-bronze-partitions-and-run-metadata.md)). `run_label` is the Airflow run id unchanged, or `make-<UTC time>` for Make. Rows written before ODP-54 have `_` in place of `:` and `+`.
+
+A failed step also ends its log with one line, `event=step_failed …`, that holds the same run id, error type and message ([failure line](failure-log.md), ODP-54).
 
 | Table | Grain | Columns |
 | --- | --- | --- |
-| `step_runs` | One attempt of one step | `started_at`, `finished_at`, `seconds`, `status` (`ran`, `skipped`, `failed`), `full_rebuild`, `error_type`, `error_message` (one line, no values) |
+| `step_runs` | One attempt of one step | `started_at`, `finished_at`, `seconds`, `status` (`ran`, `skipped`, `failed`), `full_rebuild`, `error_type`, `error_message` (the failure line's type and message; one line, no values) |
 | `dataset_runs` | Run, layer (`bronze`, `silver`, `gold`), dataset | `status`, `mode`, `objects_read`, `rows_read`, `rows_written`, `table_rows`, `seconds`. Gold rows are dbt models: `source_id` is the model schema |
 | `table_io` | Run, layer, dataset, Iceberg table | `scanned_files`, `skipped_files`, `scanned_bytes`, `rows_scanned`; `added_files`, `removed_files`, `added_rows`, `removed_rows`, `total_rows` |
 

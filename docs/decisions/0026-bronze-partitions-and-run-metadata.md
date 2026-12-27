@@ -29,11 +29,11 @@ Tables created before P3-08 keep their unpartitioned spec. Before an incremental
 
 | Table | Grain | Content |
 | --- | --- | --- |
-| `step_runs` | One attempt of one step (`run_label`, `step`, `started_at`) | Start, end, seconds, `ran` / `skipped` / `failed`, `full_rebuild`, exception type, one-line message |
+| `step_runs` | One attempt of one step (`run_label`, `step`, `started_at`) | Start, end, seconds, `ran` / `skipped` / `failed`, `full_rebuild`, error type, one-line message. Since ODP-54 the type names the underlying error instead of the exception class ([failure line](../architecture/failure-log.md)) |
 | `dataset_runs` | Run, layer, dataset | Status, write mode, raw objects read, rows read, rows written, table total, seconds. Gold rows are dbt models from `run_results.json` |
 | `table_io` | Run, layer, dataset, Iceberg table | Scans, scanned and skipped data files, scanned bytes, rows scanned; commits, added and removed files and rows, table total |
 
-`run_label` is the Airflow run id (or `make-<UTC time>`). A retry of the same run adds a `step_runs` row and replaces its `dataset_runs` and `table_io` rows. `bronze_refreshes` (ADR-0024) stays: it records the promotion decision (objects listed, incomplete, promoted).
+`run_label` is the Airflow run id (or `make-<UTC time>`), stored unchanged since ODP-54; earlier rows have `_` in place of `:` and `+`. A retry of the same run adds a `step_runs` row and replaces its `dataset_runs` and `table_io` rows. `bronze_refreshes` (ADR-0024) stays: it records the promotion decision (objects listed, incomplete, promoted).
 
 **Measurement.** The Spark counts are measured, not derived from metadata tables. Each medallion Spark script runs with a mode-700 capture directory under the run work dir:
 

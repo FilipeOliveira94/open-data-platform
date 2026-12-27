@@ -51,6 +51,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol
 
+from open_data_platform.step_failure import StepError
+
 if TYPE_CHECKING:
     import psycopg
 
@@ -142,7 +144,7 @@ DDL = (
 )
 
 
-class RegistryError(RuntimeError):
+class RegistryError(StepError):
     """The registry cannot be read or written. Names the step, not values."""
 
 
@@ -328,7 +330,7 @@ def state_transaction(
     for name in ("POSTGRES_USER", "POSTGRES_PASSWORD"):
         if name not in env:
             msg = f"{label} needs {name}"
-            raise RegistryError(msg)
+            raise RegistryError(msg, failure_type="configuration")
     try:
         conn = psycopg.connect(
             host=env.get("POSTGRES_HOST", "postgres"),
@@ -369,7 +371,7 @@ class PostgresPromotionRegistry:
         ]
         if missing:
             msg = f"promotion registry needs {', '.join(missing)}"
-            raise RegistryError(msg)
+            raise RegistryError(msg, failure_type="configuration")
         self._env = dict(env)
         catalog_db(env)
         with self._connect() as conn:

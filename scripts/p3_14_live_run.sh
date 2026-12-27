@@ -344,14 +344,13 @@ step_catchup() {
 step_report() {
   [[ -s "${OUT}/refreshes.txt" ]] || { log "no refreshes recorded"; return; }
   log "  run | bronze objects read / raw objects promoted so far | bronze rows read / raw rows so far | silver rows read / bronze rows | seconds"
-  local run label
+  local run
   sort -u "${OUT}/refreshes.txt" | while read -r run; do
-    label="${run//[^A-Za-z0-9._-]/_}"
     pgq "${CATALOG_DB}" "WITH r AS (
-         SELECT max(finished_at) AS finished, sum(seconds) AS seconds FROM lakehouse_state.step_runs WHERE run_label='${label}'),
+         SELECT max(finished_at) AS finished, sum(seconds) AS seconds FROM lakehouse_state.step_runs WHERE run_label='${run}'),
        b AS (SELECT coalesce(sum(objects_read), 0) o, coalesce(sum(rows_read), 0) n, sum(table_rows) t
-             FROM lakehouse_state.dataset_runs WHERE run_label='${label}' AND layer='bronze'),
-       s AS (SELECT coalesce(sum(rows_read), 0) n FROM lakehouse_state.dataset_runs WHERE run_label='${label}' AND layer='silver'),
+             FROM lakehouse_state.dataset_runs WHERE run_label='${run}' AND layer='bronze'),
+       s AS (SELECT coalesce(sum(rows_read), 0) n FROM lakehouse_state.dataset_runs WHERE run_label='${run}' AND layer='silver'),
        h AS (SELECT count(*) o, coalesce(sum(row_count), 0) n FROM lakehouse_state.bronze_promotions, r WHERE promoted_at <= r.finished)
        SELECT b.o || '/' || h.o, b.n || '/' || h.n, s.n || '/' || coalesce(b.t::text, '-'), round(r.seconds::numeric, 1)
        FROM b, s, h, r" | while read -r o n s sec; do log "    ${run} | ${o} | ${n} | ${s} | ${sec}"; done

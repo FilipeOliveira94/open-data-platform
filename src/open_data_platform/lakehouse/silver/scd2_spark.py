@@ -405,7 +405,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         plan = JobPlan.from_json(Path(args.plan).read_text(encoding="utf-8"))
         run_plan(_session(), plan, lambda line: print(line, flush=True))
-    except (Scd2Error, SilverError, OSError) as exc:
+    except (Scd2Error, SilverError) as exc:
         print(f"silver-scd2 failed: {exc}", file=sys.stderr, flush=True)
+        return 1
+    except OSError as exc:
+        print(f"silver-scd2 failed: {type(exc).__name__}", file=sys.stderr, flush=True)
         return 1
     return 0

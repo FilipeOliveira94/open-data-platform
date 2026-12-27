@@ -756,7 +756,7 @@ def _volume_guard(
 
 def _literal(value: str) -> str:
     if "'" in value or "\\" in value:
-        msg = f"value cannot be a SQL literal: {value!r}"
+        msg = "a value with a quote or a backslash cannot be a SQL literal"
         raise SilverError(msg)
     return f"'{value}'"
 

@@ -30,10 +30,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+
+from open_data_platform.secret_env import secret_values
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -48,18 +49,6 @@ ARTIFACTS = (MANIFEST, SEMANTIC_MANIFEST)
 RUNS_PREFIX = "runs/"
 LATEST_PREFIX = "latest/"
 DEFAULT_KEEP_RUNS = 30
-# Shorter values ("odp") occur in ordinary model text; scanning for them
-# would fail every publish. docs/architecture/dbt-artifacts.md states the limit.
-MIN_SECRET_LENGTH = 8
-
-_SECRET_NAME = re.compile(
-    r"PASSWORD|SECRET|TOKEN|CREDENTIAL|FERNET|ACCESS_?KEY|(^|_)KEY($|_)|_CONN$",
-    re.IGNORECASE,
-)
-# Names that hold a secret without saying so: the MinIO access key, and the
-# variables dbt copies into ``metadata.env`` or treats as secret.
-_SECRET_NAMES = frozenset({"MINIO_ROOT_USER"})
-_SECRET_PREFIXES = ("DBT_ENV_CUSTOM_ENV_", "DBT_ENV_SECRET_")
 
 
 class ArtifactPublishError(RuntimeError):
@@ -117,21 +106,6 @@ def _is_unit_test(key: str, entry: object) -> bool:
     if key.startswith("unit_test."):
         return True
     return isinstance(entry, dict) and entry.get("resource_type") == "unit_test"
-
-
-def secret_values(env: Mapping[str, str]) -> dict[str, str]:
-    """Secret-named variables with a value long enough to scan for."""
-    found: dict[str, str] = {}
-    for name, value in env.items():
-        if not value or len(value) < MIN_SECRET_LENGTH:
-            continue
-        if (
-            name in _SECRET_NAMES
-            or name.startswith(_SECRET_PREFIXES)
-            or _SECRET_NAME.search(name)
-        ):
-            found[name] = value
-    return found
 
 
 def assert_clean(name: str, body: bytes, secrets: Mapping[str, str]) -> None:
@@ -197,8 +171,14 @@ def publish(
     run_label: str,
     env: Mapping[str, str],
     now: datetime | None = None,
+    *,
+    run_id: str | None = None,
 ) -> PublishResult:
     """Publish both artifacts of a successful build; ``latest/run.json`` last.
+
+    ``run_label`` is the path segment of the per-run copy. ``run_id`` is the
+    Airflow run id as Airflow spells it, stored in ``run.json`` as
+    ``run_label`` like in ``lakehouse_state.step_runs`` (ODP-54).
 
     Nothing is written until both files are read, sanitized and checked. The
     per-run copy is written before ``latest/``; a failure part-way leaves
@@ -211,7 +191,7 @@ def publish(
     bodies = build_bodies(target, env)
     manifest_meta = json.loads(bodies[MANIFEST]).get("metadata") or {}
     run_doc = {
-        "run_label": run_label,
+        "run_label": run_id or run_label,
         "run_prefix": prefix,
         "published_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
         "dbt_version": manifest_meta.get("dbt_version"),

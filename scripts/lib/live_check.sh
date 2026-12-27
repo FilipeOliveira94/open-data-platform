@@ -158,10 +158,8 @@ wait_transform_idle() {
 
 events_consumed() { afq "SELECT count(*) FROM dagrun_asset_event e JOIN dag_run r ON r.id = e.dag_run_id WHERE r.dag_id='${TRANSFORM}' AND r.run_id='$1'"; }
 
-step_runs() {  # step results recorded by medallion_build for one run label
-  # medallion_build replaces characters outside [A-Za-z0-9._-] in the label.
-  local label="${1//[^A-Za-z0-9._-]/_}"
-  pgq "${CATALOG_DB}" "SELECT step, status, round(seconds::numeric, 1) FROM lakehouse_state.step_runs WHERE run_label='${label}' ORDER BY started_at" \
+step_runs() {  # step results recorded by medallion_build for one Airflow run id
+  pgq "${CATALOG_DB}" "SELECT step, status, round(seconds::numeric, 1) FROM lakehouse_state.step_runs WHERE run_label='$1' ORDER BY started_at" \
     | while read -r line; do log "    step_runs ${line}"; done
 }
 
