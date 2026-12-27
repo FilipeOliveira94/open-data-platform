@@ -100,7 +100,7 @@ def _products(client: object, bucket: str, step: str) -> None:
             max_attempts=1,
         )
     except Exception as exc:  # noqa: BLE001 - scripted failure, any type
-        print(f"{step}: ingestion failed as scripted: {type(exc).__name__}")
+        print(f"{step}: ingestion failed: {type(exc).__name__}")
         return
     print(f"{step}: {len(results)} page objects, execution {execution_id}")
 

@@ -196,7 +196,7 @@ scenario_reconcile() {
   wait_run "${RECONCILE}" "${run}"
   check "reconcile succeeds on try 2" test "$(ti_state "${RECONCILE}" "${run}" dbt_reconcile)" == "success 2"
 
-  run="p309-reconcile-fail-${TAG}"
+  run="p309-reconcile-tries-${TAG}"
   trino_stop
   trigger "${RECONCILE}" "${run}"
   wait_run "${RECONCILE}" "${run}"

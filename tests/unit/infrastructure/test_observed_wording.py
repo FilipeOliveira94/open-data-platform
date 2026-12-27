@@ -20,16 +20,19 @@ SIMULATOR = ROOT / "src" / "open_data_platform" / "simulators" / "bioguardia"
 WORDS = re.compile(
     r"\b(plant(ed)?|inject(ed|ion|s)?|faults?|faulty|defects?|defective|sabotaged?|"
     r"tampered|deliberate(ly)?|on purpose|broken(?! links?\b)|"
-    r"forced (\w+ )?(failure|write|error)|"
+    r"forced (\w+ )?(failure|write|error)|as scripted|planned gaps?|failing test|"
     r"drill(?! (PASS|FAIL)\b))\b"
+    # A label such as ``fail-orders``; ``fail|fail-test`` in a usage text is not one.
+    r"|(?<!\|)\bfail-"
     # A counter that is printed by its name, such as ``planted_days``.
     # The Gold columns of planted seedlings are not one.
     r"|(?-i:\bplanted_(?!compare|month)|not_planted\b)",
     re.IGNORECASE,
 )
-# Quoted text, the label of ``timed`` and the words after ``echo`` and ``log``.
+# Quoted text, a label (of ``timed``, ``build_with``) and what ``echo`` and ``log`` say.
 QUOTED = re.compile(
-    r'"[^"]*"|\'[^\']*\'|\btimed\s+[^\s"]+|\b(?:echo|log|printf)\s+[^\s"\'][^|>]*'
+    r'"[^"]*"|\'[^\']*\'|\b(?:timed|build_with)\s+[^\s"]+'
+    r'|\b(?:echo|log|printf)\s+[^\s"\'][^|>]*'
 )
 # A file, a variable, or a call such as ``"$(plant batch)"``, is a name.
 NAMES = re.compile(r"\S*(/|\.(json|py|sh|sql|out|log)\b)\S*|\$[({]\w+")
@@ -102,6 +105,13 @@ def test_no_log_text_says_a_defect_was_planted() -> None:
         ("a.sh", "echo '### planted failure on orders'"),
         ("a.sh", "echo planted 3 rows"),
         ("a.sh", 'echo "== 1. forced Silver failure"'),
+        ("a.py", 'print(f"{step}: ingestion failed as scripted: {name}")'),
+        ("a.py", 'print(f"{n} planned gaps")'),
+        ("a.sh", 'tm_build "${T_TAG}-fail-${mart#*.}"'),
+        ("a.sh", 'build_with "fail-${model}" "${OUT}/x"'),
+        ("a.sh", 'build_with fail-test "${OUT}/x"'),
+        ("a.sh", 'check "failing test on planting survival" run'),
+        ("a.sh", 'run="p309-reconcile-fail-${TAG}"'),
     ],
 )
 def test_such_a_text_is_found(name: str, text: str) -> None:
@@ -116,5 +126,6 @@ def test_names_and_comments_are_not_log_text() -> None:
         'read "${OUT}/planted.json"',
         'same "one check is open" 1 "$(plant "${kind}" failed)"',
         'check "planting survival" run',
+        'echo "usage: $0 seed|fail|fail-test|good" >&2',
     )
     assert not _found(Path("a.sh"), "\n".join(shell))

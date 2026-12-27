@@ -188,8 +188,8 @@ fail() {
   for model in $(metric_models); do
     n=$((n + 1))
     project_failing_at "${model}"
-    build_with "fail-${model}" "${OUT}/broken"
-    check "${model}: the build failed in it" grep -q "in model ${model} " "${OUT}/fail-${model}-dbt-build.out"
+    build_with "model-${model}" "${OUT}/broken"
+    check "${model}: the build failed in it" grep -q "in model ${model} " "${OUT}/model-${model}-dbt-build.out"
     still_old "${model}" "${before}"
   done
   check "fail: every model behind a metric was tried (${n})" test "${n}" -ge 12
@@ -200,9 +200,9 @@ fail_test() {
   rm -rf "${OUT}/broken"; cp -r dbt "${OUT}/broken"
   echo "select 1 as found from (select count(*) as n from {{ ref('mart_bioguardia_planting_survival') }}) as t" \
     > "${OUT}/broken/tests/odp_201_row_limit.sql"
-  build_with fail-test "${OUT}/broken"
-  check "failing test on planting survival: the test failed" grep -q "FAIL 1 odp_201_row_limit" "${OUT}/fail-test-dbt-build.out"
-  still_old "failing test on planting survival" "${before}"
+  build_with row-limit "${OUT}/broken"
+  check "row limit on planting survival: the test failed" grep -q "FAIL 1 odp_201_row_limit" "${OUT}/row-limit-dbt-build.out"
+  still_old "row limit on planting survival" "${before}"
 }
 
 good() {

@@ -848,7 +848,7 @@ def load(history: History) -> None:
     # After the start: a load that another stack blocked has fixed nothing.
     state.fix_end(utc_now())
     end = state.end
-    print(f"range {FIRST} to {end}, {len(rejected_to(end))} planned gaps", flush=True)
+    print(f"range {FIRST} to {end}, {len(rejected_to(end))} listed gaps", flush=True)
     client = history.client()
     from open_data_platform.object_storage import ensure_bucket
 
