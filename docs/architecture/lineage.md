@@ -45,7 +45,7 @@ Each step writes a lifecycle rule for the keys under `runs/`, so MinIO deletes a
 | `dataset` | Empty on the step's own run |
 | `status` | `ran` or `failed`; empty on `START` |
 
-OpenLineage's own `runId` must be a UUID. It is derived from the DAG, the run id, the step, the dataset and the start of the attempt. An event has no error message: that is in the failure line.
+OpenLineage's own `runId` must be a UUID. It is derived from the DAG, the run id, the step, the dataset and the start of the attempt and of the drop, so each `runId` has one `START` and at most one end, also when a landing takes the drops of two days. An event has no error message: that is in the failure line.
 
 **Datasets**
 
@@ -86,7 +86,7 @@ Airflow's own OpenLineage provider is in the image. `AIRFLOW__OPENLINEAGE__DISAB
 
 ## When an event is missing
 
-Lineage never fails a step. A separate thread uploads the events and stops after the first upload that fails. The step waits for it only at its end, for at most 5 seconds. The task log then has one line, before the failure line if there is one:
+Lineage never fails a step. A separate thread uploads the events and stops after the first upload that fails. The step waits for it only at its end, for at most 5 seconds, and ignores SIGTERM meanwhile: what it did is done, and a stop must not change how it ends. The task log then has one line, before the failure line if there is one:
 
 ```text
 lineage: 12 of 40 events not written: s3_unavailable

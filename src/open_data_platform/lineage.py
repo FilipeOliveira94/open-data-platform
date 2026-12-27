@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import queue
 import re
+import signal
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
@@ -61,6 +62,8 @@ class _Job:
 
     source_id: str = ""
     dataset: str = ""
+    # One step can land a dataset twice, from the drops of two days.
+    began: str = ""
 
 
 class _RefusedError(Exception):
@@ -139,7 +142,7 @@ class StepLineage:
         error_type: str = "",
     ) -> None:
         """Both events of one dataset of the step, once it has ended."""
-        job = _Job(source_id, dataset)
+        job = _Job(source_id, dataset, str(began))
         self._emit("START", job, began)
         self._emit(_kind(error_type), job, utc_now(), error_type, inputs, outputs)
 
@@ -161,7 +164,10 @@ class StepLineage:
         )
         if self._thread is not None:
             self._waiting.put(None)
+            # The step has ended: a stop during the wait must not change how.
+            previous = signal.signal(signal.SIGTERM, signal.SIG_IGN)
             self._thread.join(WAIT_SECONDS)
+            signal.signal(signal.SIGTERM, previous or signal.SIG_DFL)
         if self._no_rule:
             say(f"the 30-day rule is not set: {self._no_rule}")
         if missing := self._made - self._sent:
@@ -214,8 +220,8 @@ class StepLineage:
         return text
 
     def _uuid(self, job: _Job) -> str:
-        parts = (self._dag_id, self._run_id, _stamp(self._began), self._name(job))
-        return str(uuid5(NAMESPACE_URL, "|".join(parts)))
+        step = (self._dag_id, self._run_id, _stamp(self._began))
+        return str(uuid5(NAMESPACE_URL, "|".join((*step, self._name(job), job.began))))
 
     def _event(
         self,

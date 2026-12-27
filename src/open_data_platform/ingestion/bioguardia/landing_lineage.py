@@ -17,7 +17,13 @@ from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from open_data_platform.ingestion import bioguardia
-from open_data_platform.lineage import Dataset, StepLineage, never_raises, utc_now
+from open_data_platform.lineage import (
+    Dataset,
+    StepLineage,
+    never_raises,
+    say,
+    utc_now,
+)
 from open_data_platform.step_failure import describe
 
 if TYPE_CHECKING:
@@ -119,7 +125,7 @@ class LandingLineage:
 
     @never_raises
     def _stopped(self) -> None:
-        inputs, outputs = self._all() if self._in_work else ((), ())
+        inputs, outputs = self._names()
         self._step.end(inputs=inputs, outputs=outputs, error_type="terminated")
 
     # -- names ----------------------------------------------------------------
@@ -143,12 +149,17 @@ class LandingLineage:
     def _error_type(self, exc: BaseException) -> str:
         return describe(exc, self._env).error_type
 
-    def _names(self, exc: BaseException) -> Names:
-        if table := getattr(exc, "dataset", ""):
-            return [self._file(table)], [self._output(table)]
-        if getattr(exc, "about_the_drop", False):
-            return [self._file(bioguardia.DROP_DATASET)], self._all()[1]
-        return self._all() if self._in_work else ((), ())
+    def _names(self, exc: BaseException | None = None) -> Names:
+        """What a ``FAIL`` names. An error here must not cost the event itself."""
+        try:
+            if table := getattr(exc, "dataset", ""):
+                return [self._file(table)], [self._output(table)]
+            if getattr(exc, "about_the_drop", False):
+                return [self._file(bioguardia.DROP_DATASET)], self._all()[1]
+            return self._all() if self._in_work else ((), ())
+        except Exception as error:  # noqa: BLE001
+            say(f"the FAIL event has no names: {type(error).__name__}")
+            return (), ()
 
     def _all(self) -> Names:
         tables = (*self._tables, bioguardia.DROP_DATASET)

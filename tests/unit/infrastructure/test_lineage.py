@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import sys
 import threading
 import time
@@ -266,6 +268,9 @@ def test_a_bucket_that_hangs_holds_the_step_only_for_the_wait(
 
     class Hangs(FakeS3):
         def put_object(self, **kwargs: object) -> None:
+            while signal.getsignal(signal.SIGTERM) != signal.SIG_IGN:
+                time.sleep(0.01)
+            os.kill(os.getpid(), signal.SIGTERM)  # during the wait: no effect
             called.set()
             release.wait(10)
 

@@ -79,7 +79,7 @@ setup() {
 }
 
 landed() {
-  local folder before raw
+  local folder before raw files="/${OPS}/.*(?<!_COMPLETE)\$"  # a marker holds the time
   land 0 ops "${OPS}" 2026-11-28
   events odp235-ops land-drop 1 - "${OPS}" 2026-11-28 drop
   land 0 finance bioguardia_finance 2026-11-28
@@ -87,13 +87,13 @@ landed() {
 
   folder="$(s3 folder odp235-ops land-drop 1)"
   before="$(s3 digest "${ODP_LINEAGE_BUCKET}" "^${folder}/")"
-  raw="$(s3 digest "${ODP_RAW_BUCKET}" "/${OPS}/")"
+  raw="$(s3 digest "${ODP_RAW_BUCKET}" "${files}")"
   RUN_NAME=ops land 0 again "${OPS}" 2026-11-28
   events odp235-ops land-drop 2 - "${OPS}" 2026-11-28 drop
   same "the first attempt's events are as they were" "${before}" "$(s3 digest "${ODP_LINEAGE_BUCKET}" "^${folder}/")"
   ODP_LINEAGE_BUCKET=Not_A_Bucket land 0 refused "${OPS}" 2026-11-28
   lost refused s3_
-  same "raw after three landings" "${raw}" "$(s3 digest "${ODP_RAW_BUCKET}" "/${OPS}/")"
+  same "raw after three landings" "${raw}" "$(s3 digest "${ODP_RAW_BUCKET}" "${files}")"
 }
 
 failed() {

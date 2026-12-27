@@ -74,6 +74,10 @@ def _events(s3: FakeS3) -> list[dict]:
 
 def _ends(s3: FakeS3) -> list[tuple[str, str, Names, Names]]:
     """(dataset, type, inputs, outputs) of each event that ends a run."""
+    kinds: dict[str, list[str]] = {}
+    for event in _events(s3):
+        kinds.setdefault(event["run"]["runId"], []).append(event["eventType"])
+    assert all(k[0] == "START" and len(k) == 2 for k in kinds.values()), "one end each"
     return [
         (
             event["run"]["facets"]["odp_run"]["dataset"],
@@ -133,9 +137,6 @@ def test_a_landing_names_the_files_it_read_and_every_dataset_it_wrote(
     assert any(folder.startswith("quarantine/") for folder in folders)
     events = _events(released)
     assert {e["run"]["facets"]["odp_run"]["run_id"] for e in events} == {RUN_ID}
-    starts = [e["run"]["runId"] for e in events if e["eventType"] == "START"]
-    ends = [e["run"]["runId"] for e in events if e["eventType"] != "START"]
-    assert sorted(starts) == sorted(ends) and len(set(starts)) == len(datasets) + 1
 
 
 def test_a_run_with_two_drops_names_both(
@@ -193,6 +194,12 @@ def test_a_rejected_manifest_is_named_with_every_dataset(cli, released: FakeS3) 
     assert read == [_file("_manifest.json")]
     assert sorted(written) == sorted(_whole_drop(released)[1])
     assert failed["export_manifest"] == failed[""]
+
+
+def test_the_sensor_names_a_rejected_manifest(cli, released: FakeS3) -> None:
+    _put_manifest(released, {**_manifest(released), "table_count": 1})
+    assert cli(released, "status", DAY)[0] == landing.REJECTED_EXIT_CODE
+    assert _failed(released) == {"": ([_file("_manifest.json")], [])}
 
 
 def test_a_day_without_a_drop_names_the_manifest_it_wanted(cli, released) -> None:
@@ -338,6 +345,11 @@ def test_an_error_in_the_names_changes_nothing(cli, released, monkeypatch) -> No
     status, err, _ = cli(released, "land", DAY, *NO_LEDGER["land"])
     assert status == 0 and _data(released)
     assert err == "lineage: events missing after drop_landed: KeyError\n"
+    del released.objects[
+        (LANDING, f"{OPS}/export_date={DAY}/export_version=1/_SUCCESS")
+    ]
+    assert cli(released, "land", DAY, *ONE_DAY)[0] == landing.WAIT_EXIT_CODE
+    assert _ends(released)[-1] == ("", "FAIL", [], [])
 
 
 # --- Planted values ------------------------------------------------------------------
