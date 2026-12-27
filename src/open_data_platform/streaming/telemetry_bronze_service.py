@@ -1,9 +1,10 @@
-"""Entry point of the ``telemetry-bronze`` container (ODP-219).
+"""Runs the stream of the ``telemetry-bronze`` container (ODP-219).
 
-Runs the Spark job (``run_spark_kafka.sh telemetry_bronze.py``) with the given
-mode, and ends a failure with one ``event=step_failed`` line
-(``docs/architecture/failure-log.md``). The job cannot write it: it may have
-been killed, or not have started, and Spark logs after the job's own code ends.
+Started by ``service_log.py``, which keeps its log (ODP-220). Runs the Spark job
+(``run_spark_kafka.sh telemetry_bronze.py``) with the given mode, and ends a
+failure with one ``event=step_failed`` line (``docs/architecture/failure-log.md``).
+The job cannot write it: it may have been killed, or not have started, and Spark
+logs after the job's own code ends.
 
 The cause is what the job left in its cause file. When that is missing or says
 only that Spark failed, it is a listed word in Spark's error stream.
@@ -28,7 +29,11 @@ from open_data_platform.lakehouse.child_failure import (
     silence_children,
 )
 from open_data_platform.step_failure import Failure, report, write_line
-from open_data_platform.streaming.telemetry_bronze import CAUSE_FILE, SOURCE_ID
+from open_data_platform.streaming.telemetry_bronze import (
+    CAUSE_FILE,
+    SERVICE_START,
+    SOURCE_ID,
+)
 
 STEP = "telemetry-bronze"
 LAYER = "bronze"
@@ -51,7 +56,7 @@ def failure_of(status: int, left: dict[str, str], run_id: str) -> Failure:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    run_id = f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}"
+    run_id = os.environ.get(SERVICE_START) or f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}"
     job = Path(os.environ.get("ODP_SPARK_DIR", "/opt/odp/spark")) / "run_spark_kafka.sh"
     try:
         with tempfile.TemporaryDirectory(prefix="odp-telemetry-bronze-") as folder:

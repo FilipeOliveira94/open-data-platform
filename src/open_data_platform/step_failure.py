@@ -27,6 +27,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import PurePath
+from urllib.parse import quote, quote_plus
 
 from open_data_platform.secret_env import secret_values
 
@@ -86,7 +87,17 @@ LINE_FILE = "ODP_FAILURE_LINE_FILE"
 
 _BARE_VALUE = re.compile(r"[A-Za-z0-9._-]+")
 _CPF = re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)")
-_EMAIL = re.compile(r"[^\s@'\"<>()=,;:]+@[^\s@'\"<>()=,;:]+\.[A-Za-z]{2,}")
+# Tried only where a word begins: from every character of a long word it would
+# take seconds.
+_EMAIL = re.compile(
+    r"(?<![^\s@'\"<>()=,;:])[^\s@'\"<>()=,;:]+@[^\s@'\"<>()=,;:]+\.[A-Za-z]{2,}"
+)
+# ``password=x``, ``"secret_key": "x"``. Kafka prints ``null`` for one not set.
+_NAMED = re.compile(
+    r"((?:passw(?:or)?d|secret|token|access[._-]?key)[\w.-]{0,40}[\\\"']{0,3}"
+    r"\s{0,8}[=:]\s{0,8}[\\\"']{0,3})(?!null(?:[\s,;]|$))[^\s\\\"',;&]+",
+    re.IGNORECASE,
+)
 # A ``KeyError`` prints its key, which is a row value when the failing lookup
 # was not of a setting. Only a platform variable name is repeated.
 _SETTING = re.compile(
@@ -295,11 +306,38 @@ def describe(
     )
 
 
+class Mask:
+    """Replaces the secrets of ``env``, CPFs and e-mails in a text.
+
+    A secret is found as it is, JSON-escaped and URL-encoded, and any value
+    after a name like ``password=``. ``longest`` is the longest of these forms.
+    """
+
+    def __init__(self, env: Mapping[str, str]) -> None:
+        self._names: dict[str, str] = {}
+        for name, value in secret_values(env).items():
+            for form in (
+                value,
+                json.dumps(value)[1:-1],
+                quote(value),
+                quote(value, safe=""),
+                quote_plus(value),
+            ):
+                self._names.setdefault(form, name)
+        # The longest first: one secret can be the beginning of another.
+        forms = sorted(self._names, key=len, reverse=True)
+        self.longest = len(forms[0]) if forms else 0
+        self._forms = re.compile("|".join(map(re.escape, forms)) or r"(?!)")
+
+    def __call__(self, text: str) -> str:
+        text = self._forms.sub(lambda found: f"[{self._names[found[0]]}]", text)
+        text = _NAMED.sub(r"\1[secret]", text)
+        return _EMAIL.sub("[email]", _CPF.sub("[cpf]", text))
+
+
 def safe_text(text: str, env: Mapping[str, str]) -> str:
     """First non-empty line of the platform's own ``text``, filtered."""
-    for name, value in secret_values(env).items():
-        text = text.replace(value, f"[{name}]")
-    text = _EMAIL.sub("[email]", _CPF.sub("[cpf]", text))
+    text = Mask(env)(text)
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 

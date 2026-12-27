@@ -37,6 +37,9 @@ PROGRESS_DIR = "progress"
 PARTITION_COLUMN = "event_day"
 # The variable that names the file where the job leaves why it failed (ODP-219).
 CAUSE_FILE = "ODP_STREAM_CAUSE_FILE"
+# The start time that service_log.py gives the service, so that the failure line
+# and the log's key have the same one (ODP-220).
+SERVICE_START = "ODP_SERVICE_START"
 
 # Dataset (table suffix) -> topic. ADR-0028 and create-topics.sh own the topics.
 TOPICS: dict[str, str] = {
