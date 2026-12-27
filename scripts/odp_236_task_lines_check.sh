@@ -65,6 +65,7 @@ setup() {
 
 run() {
   local id start
+  need "no container of an earlier run" quiet "${COMPOSE[@]}" rm -sf telemetry-bronze
   need "the producer" quiet "${COMPOSE[@]}" up -d --no-deps bioguardia-telemetry
   need "the service" quiet "${COMPOSE[@]}" up -d --no-deps telemetry-bronze
   id="$(container)"

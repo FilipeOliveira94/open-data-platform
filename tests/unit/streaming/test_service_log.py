@@ -532,8 +532,11 @@ def test_a_failed_task_is_kept_and_the_info_lines_about_tasks_are_not(root) -> N
     """
     lines = (FIXTURES / "service_log" / "failed_tasks.txt").read_text().splitlines()
     lines += [lines[0], *lines[6:9]]  # a trace right after a line that is left out
-    log = make_log(root)
+    clock = Clock()
+    log = make_log(root, clock)
     add(log, *lines, SEEKS[0])
+    clock.now += timedelta(minutes=1)
+    add(log, lines[0])  # counted since the first one
     log.close("stopped")
     [(path, *_)] = log.files()
     kept = [line[25:] for line in path.read_text().splitlines()]
@@ -544,7 +547,7 @@ def test_a_failed_task_is_kept_and_the_info_lines_about_tasks_are_not(root) -> N
     }
     # The warnings, the errors, their traces and the other INFO lines, in order.
     assert kept == [line for line in lines if line not in left_out] + [
-        f"service_log: {len(left_out)} Spark task messages left out since"
+        f"service_log: {len(left_out) + 1} Spark task messages left out since"
         " 2026-12-27T12:00:05.678Z",
         "service_log: 1 Kafka seek messages left out since 2026-12-27T12:00:05.678Z",
         "service_log: stopped",

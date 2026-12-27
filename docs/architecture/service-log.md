@@ -38,7 +38,7 @@ telemetry-bronze/2026-12-27T12:00:00Z/2026-12-27T13Z.log
 | Line | Meaning |
 | --- | --- |
 | `service_log: N Kafka seek messages left out since <time>` | Always left out: `INFO SubscriptionState` and `INFO KafkaConsumer` lines that say `Seeking to …` or `Resetting offset for partition …`. Kafka logs several per 500 rows, 95% of the log of a large catch-up. The count comes in the next hour's file and at the end |
-| `service_log: N Spark task messages left out since <time>` | Always left out: every `INFO` line of `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask`, 95% of the log of a trigger ([ODP-236](https://github.com/FilipeOliveira94/open-data-platform/issues/236)). So the log does not say when a task started or ended. The count comes at the same times |
+| `service_log: N Spark task messages left out since <time>` | Always left out: every `INFO` line of `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask`, 95% of the log of a trigger ([ODP-236](https://github.com/FilipeOliveira94/open-data-platform/issues/236)). So the log does not say when a task started or ended, nor the Java version and the jars that `Executor` lists at the start. Only the first line of such a message goes: the rest of one with several lines stays. The count comes at the same times |
 | `service_log: N lines not kept from <time> to <time>` | There was no room ("When something goes wrong" below) |
 | `… [cut: N bytes]` | The end of a line longer than 64 KB |
 | `service_log: upload does not work: …`, `… works again` | The time of a problem with the bucket. Each is written once, not for every try |
@@ -84,14 +84,15 @@ The days count from the upload. A file that waited on the volume for more than 3
 
 ## Size
 
-Measured on 2026-12-27 on the local stack, with the telemetry simulator at scale 1, before and after Spark's messages about tasks were left out (ODP-236):
+With the telemetry simulator at scale 1, before and after Spark's messages about tasks were left out (ODP-236). "Before" was measured on the local stack on 2026-12-27. "After" is computed: the new filter on that same log.
 
 | Log of | Before | After |
 | --- | --- | --- |
 | A start without new data | about 630 lines, 80 KB | about 575 lines, 70 KB |
-| One trigger (every 2 minutes) with about 34,000 new rows | about 5,900 lines, 870 KB | about 300 lines, 40 KB |
+| The first trigger with data | about 6,900 lines, 940 KB | about 1,240 lines, 120 KB |
+| Each later trigger (every 2 minutes), about 34,000 new rows | about 5,900 lines, 870 KB | about 300 lines, 40 KB |
 
-Estimated from such triggers: 1.2 MB an hour, and up to about 0.9 GB in the bucket after 30 days without a break. Before, it was 26 MB an hour and 19 GB.
+Estimated from the later triggers: 1.2 MB an hour, and up to about 0.9 GB in the bucket after 30 days without a break. Before, it was 26 MB an hour and 19 GB.
 
 New lines are no longer kept when 200 MB wait. That takes, also estimated:
 
