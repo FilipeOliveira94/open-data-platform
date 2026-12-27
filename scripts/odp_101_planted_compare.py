@@ -346,7 +346,7 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
         if reason == "unmatched_payment":
             notice, case = cases.get(key, (None, None))
             if case == "unmatched":
-                explained["unmatched_payment: planted"] += 1
+                explained["unmatched_payment: listed"] += 1
             elif notice is not None and notice not in notices:
                 explained["unmatched_payment: its notice is not in Silver"] += 1
             else:
@@ -358,7 +358,7 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
         status, _, day = notices[key]
         here = by_notice.get(key, Counter())
         if defect_on_current_row(key):
-            explained[f"{reason}: planted notice defect"] += 1
+            explained[f"{reason}: its notice is listed"] += 1
         elif reason == "in_transit" and status == "paid" and day not in landed:
             explained["in_transit: status day not landed"] += 1
         elif reason == "partial" and (here["partial"] or here["installment"]):
@@ -377,7 +377,7 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
         elif reason == "partial" and here["paid_then_cancelled"] and here["refund"]:
             explained["partial: refunded before the cancellation landed"] += 1
         elif reason == "overpaid" and (here["overpaid"] or here["duplicate"]):
-            explained["overpaid: planted"] += 1
+            explained["overpaid: listed"] += 1
         elif reason == "overpaid" and any(
             silver_payments[p] == key and c == "unmatched"
             for p, (_, c) in cases.items()
@@ -385,7 +385,7 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
         ):
             explained["overpaid: an unmatched reference collides with it"] += 1
         elif reason == "paid_after_cancellation" and here["paid_then_cancelled"]:
-            explained["paid_after_cancellation: planted"] += 1
+            explained["paid_after_cancellation: listed"] += 1
         elif (
             reason == "refund_without_payment"
             and here["refund"]
@@ -399,14 +399,14 @@ def r3_planted(documents: dict[tuple[str, str], dict]) -> bool:
         else:
             unexplained[reason] += 1
     print(
-        f"R3 planted payment cases read: {len(cases)}; "
+        f"R3 listed payment cases read: {len(cases)}; "
         f"in Silver: {sum(p in silver_payments for p in cases)}"
     )
     for label, count in sorted(tally.items()):
-        print(f"R3 planted {label}: {count}")
+        print(f"R3 listed {label}: {count}")
     for label, count in sorted(explained.items()):
         print(f"R3 finding {label}: {count}")
-    print(f"R3 planted defects not found: {dict(missed) or 'none'}")
+    print(f"R3 listed cases not found: {dict(missed) or 'none'}")
     print(f"R3 findings not explained: {dict(unexplained) or 'none'}")
     return not missed and not unexplained and bool(cases)
 
@@ -442,7 +442,7 @@ def main() -> int:
     for source, execution in executions:
         document = planted(client, bucket, source, execution)
         if document is None:
-            print(f"no planted list for one execution of {source}")
+            print(f"no evaluation list for one execution of {source}")
             return 1
         documents[(source, execution)] = document
         lists += 1
@@ -486,18 +486,18 @@ def main() -> int:
                 file_defects += 1
                 repaired += (source, day) in landed
                 gap_missing += is_missing_gap(source, day, landed, gaps)
-    print(f"executions reconciled: {len(executions)}; planted lists read: {lists}")
+    print(f"executions reconciled: {len(executions)}; evaluation lists read: {lists}")
     print(
-        f"planted duplicate keys: {len(wanted)}; duplicate findings: {len(found)}; "
-        f"missing: {missing}; not planted: {extra}"
+        f"listed duplicate keys: {len(wanted)}; duplicate findings: {len(found)}; "
+        f"missing: {missing}; not listed: {extra}"
     )
-    print(f"planted NULL keys (in force): {null_keys}; lineage: {lineage_null}")
+    print(f"listed NULL keys (in force): {null_keys}; lineage: {lineage_null}")
     print(
-        f"planted file defects on landed days: {file_defects}; "
+        f"listed bad files on landed days: {file_defects}; "
         f"repaired by version 2: {repaired}; not a gap: {gap_missing}"
     )
     print(
-        "planted version-2 corrections (counted under superseded_by_version): "
+        "listed version-2 corrections (counted under superseded_by_version): "
         f"{corrections}"
     )
     ok = (
@@ -507,16 +507,15 @@ def main() -> int:
         and gap_missing == 0
         and lists > 0
     )
-    print("planted R1 defects: " + ("all found, none extra" if ok else "MISMATCH"))
+    print("listed R1 cases: " + ("all found, none extra" if ok else "MISMATCH"))
     reference_ok = r3_reference_matches()
     if env.get("ODP_101_R3_PLANTED", "1") == "0":
-        print("planted R3 defects: skipped (drops of two scales share ids)")
+        print("listed R3 cases: skipped (drops of two scales share ids)")
         return 0 if ok and reference_ok else 1
     planted_ok = r3_planted(documents)
     print("R3 reference: " + ("equal" if reference_ok else "MISMATCH"))
     print(
-        "planted R3 defects: "
-        + ("all found, all explained" if planted_ok else "MISMATCH")
+        "listed R3 cases: " + ("all found, all explained" if planted_ok else "MISMATCH")
     )
     return 0 if ok and reference_ok and planted_ok else 1
 

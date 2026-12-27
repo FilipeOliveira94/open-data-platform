@@ -151,7 +151,7 @@ compare() {
   check "Bronze and Silver equal the simulator" timed compare-model \
     uv run python scripts/odp_199_backfill_compare.py --start "${FROM}" --end "${TO}"
   while IFS= read -r line; do log "    ${line}"; done <"${OUT}/compare-model.out"
-  check "the ODP-99 reference and the planted skews" timed compare-reference \
+  check "the ODP-99 reference and the listed skews" timed compare-reference \
     uv run python scripts/odp_99_telemetry_reference.py
   tail -12 "${OUT}/compare-reference.out" | while IFS= read -r line; do log "    ${line}"; done
 }
@@ -179,10 +179,10 @@ r2() {
 # planted <day> <classes the day does not hold>: a backfill sends no gateway
 # stop, and 30 October has no chattering device. Any other failure counts.
 planted() {
-  local out="r2-planted-$1"
+  local out="r2-compare-$1"
   timed "${out}" uv run python scripts/odp_142_planted_compare.py --day "$1"
   while IFS= read -r line; do log "    ${line}"; done <"${OUT}/${out}.out"
-  check "$1 equals the planted lists, the simulator and Bronze" \
+  check "$1 equals the evaluation lists, the simulator and Bronze" \
     test "$(grep -E '^(FAIL|Traceback)' "${OUT}/${out}.out")" = "FAIL the day holds every class: $2"
 }
 week() {
