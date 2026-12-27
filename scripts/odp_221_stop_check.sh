@@ -243,6 +243,7 @@ silver() {
   need check "dbt runs" until_true 60 "${COMPOSE[@]}" exec -T airflow-scheduler sh -c 'grep -slaE "dbt-venv/bin/[d]bt" /proc/[0-9]*/cmdline > /dev/null'
   need check "the reconciliation is marked failed" mark_failed "${RECONCILE}" "${next}" dbt_reconcile
   stopped reconcile "${next}" dbt_reconcile dbt-reconcile
+  same "processes of the reconciliation, dbt included" 0 "$(watch_steps dbt-reconcile "${next}" 1 | sed -E 's/processes=([0-9]+).*/\1/')"
   lock_was_used "${OUT}/reconcile.log.txt"
 }
 
