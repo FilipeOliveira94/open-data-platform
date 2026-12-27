@@ -27,6 +27,7 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
   1. Decision 7 above covers this log too, with the same end: it holds only while the data is synthetic or public.
   2. Kafka's `INFO` seek messages are left out and counted. Warnings and errors stay, and `docker logs` keeps everything.
   3. When 200 MB of logs wait for MinIO, the oldest are kept and new ordinary lines are dropped and counted. The failure line, the counts and the end line are still written.
+- 2026-12-27 (Filipe, follow-up of ODP-220): the `INFO` lines of Spark's `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask` are left out of that log and counted too. The cost is that it no longer shows when a task started and ended. A task that failed is still there ([ODP-236](../architecture/service-log.md#what-a-reader-can-rely-on)).
 
 ## Reports
 
@@ -44,7 +45,7 @@ None recorded yet.
 
 - Stream-specific metrics wait for `cdc-streaming`.
 - The 30 days of the stream service log count from its upload, so a log that waited on the checkpoint volume can exist for up to about 60 days, and stays there while the service never starts ([ODP-220](../architecture/service-log.md#the-30-days)). Nothing alerts on a failed upload.
-- With the telemetry simulator running, that log grows by about 26 MB an hour, up to about 19 GB in 30 days (estimated from three triggers). 90% of it is four kinds of Spark `INFO` lines about single tasks ([ODP-220](../architecture/service-log.md#size)).
+- With the telemetry simulator running, that log grows by about 1.2 MB an hour, up to about 0.9 GB in 30 days (estimated from the size of a trigger, [ODP-236](../architecture/service-log.md#size)).
 
 ## Risks
 
