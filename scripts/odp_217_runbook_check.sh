@@ -3,13 +3,14 @@
 # during the failure they are for.
 #
 #   COMPOSE_PROJECT_NAME=odp-217 scripts/odp_217_runbook_check.sh \
-#     setup landing trino dbt disk keys stream summary
+#     setup landing month trino dbt disk keys stream summary
 #   COMPOSE_PROJECT_NAME=odp-217 docker compose --profile '*' stop
 #
 #   setup    New volumes, services, Airflow, two days of ops drops and one of
 #            finance (scale 0.1). One ops file is 10 bytes short.
 #   landing  The first two ops days land or fail through Airflow, and the third
 #            has no drop. Both days are repaired and landed as the runbooks say.
+#   month    The days up to the first of a month, when the last table arrives.
 #   trino    A refresh while Trino is stopped, then a sound one.
 #   dbt      A refresh with a dbt test that finds a row, then a sound one.
 #   disk     The commands about memory and disk.
@@ -116,6 +117,10 @@ drops() {  # drops <ops|finance> <first day> <last day>
   ODP_BIOGUARDIA_SCALE=0.1 "${ALL[@]}" run --rm -T bioguardia-ops-export \
     export generate --source "$1" --start "$2" --end "$3" --workers 4
 }
+land_ops() {  # land_ops <day>: without Airflow
+  "${ALL[@]}" run --rm -T --no-deps -e ODP_LANDING_BUCKET spark \
+    python -m open_data_platform.ingestion.bioguardia.landing land --source bioguardia_ops --export-date "$1"
+}
 day_run() { afq "SELECT run_id FROM dag_run WHERE dag_id = '${OPS_DAG}' AND logical_date = '$1T03:00:00+00:00'"; }
 day_task() {  # day_task <day> <task> <state>
   [[ "$(ti_state "${OPS_DAG}" "$(day_run "$1")" "$2")" == "$3 "* ]]
@@ -187,10 +192,16 @@ landing() {
   airflow dags pause "${OPS_DAG}" > /dev/null
 }
 
+month() {
+  local day
+  need "three more ops drops" quiet drops ops 2026-11-29 2026-12-01
+  for day in 2026-11-29 2026-11-30 2026-12-01; do need "${day} lands" quiet land_ops "${day}"; done
+}
+
 trino_down() {
   quiet "${ALL[@]}" stop trino
   airflow dags unpause "${TRANSFORM}" > /dev/null
-  until_true 60 eval '[[ -n "$(last_run "${TRANSFORM}")" ]]' || trigger "${TRANSFORM}" "odp217-trino-down"
+  trigger "${TRANSFORM}" "odp217-trino-down-$(date +%s)"
   refreshed "the refresh without Trino" failed
   RUN_ID="$(last_run "${TRANSFORM}")"
   run README "Find the failure" 1 0 'trino_unavailable'
@@ -200,7 +211,7 @@ trino_down() {
   run service-unavailable Confirm 3 fails
   run blocked-by-check Confirm 1 0 'bronze .*failed'
   run blocked-by-check Confirm 2 0 'bronze-checks'
-  run blocked-by-check Confirm 3 0 'make-|scheduled__|manual__|asset_'
+  run blocked-by-check Confirm 3 0 'odp217-trino-down'
   run service-unavailable "Next step" 1 0
   run service-unavailable "Next step" 2 0
   run service-unavailable Confirm 3 0 'RUNNING'
@@ -220,10 +231,9 @@ trino_down() {
 
 dbt_test() {
   airflow dags pause "${TRANSFORM}" > /dev/null
-  EXPORT_DATE=2026-11-29
-  need "a fourth day" quiet drops ops "${EXPORT_DATE}" "${EXPORT_DATE}"
-  need "it lands" quiet "${ALL[@]}" run --rm -T --no-deps -e ODP_LANDING_BUCKET spark \
-    python -m open_data_platform.ingestion.bioguardia.landing land --source bioguardia_ops --export-date "${EXPORT_DATE}"
+  EXPORT_DATE=2026-12-02
+  need "one more day" quiet drops ops "${EXPORT_DATE}" "${EXPORT_DATE}"
+  need "it lands" quiet land_ops "${EXPORT_DATE}"
   echo "select count(*) as found from {{ ref('fct_bioguardia_operations_quality_findings') }}" > "${FAILING_TEST}"
   run blocked-by-check "Next step" 2 fails 'error_type=dbt_test_failed'
   RUN_ID="$(pgq "${CATALOG_DB}" "SELECT run_label FROM lakehouse_state.step_runs WHERE step = 'dbt-build' ORDER BY started_at DESC LIMIT 1")"
@@ -316,7 +326,7 @@ stream() {
 summary() {
   local missing
   # README: the variables are set by this script.
-  missing="$(comm -23 <(commands | grep -v '^README|Names in the commands' | sort -u) <(sort -u "${OUT}/ran.txt"))"
+  missing="$(commands | grep -v '^README|Names in the commands' | grep -vxFf "${OUT}/ran.txt")"
   check "every command of the runbooks ran: $(commands | wc -l) commands" test -z "${missing}"
   [[ -z "${missing}" ]] || log "    not run: ${missing}"
 }
@@ -326,7 +336,7 @@ for step in "$@"; do
   SCENARIO="${step}"
   log "== ${step}"
   case "${step}" in
-    setup | landing | disk | keys | stream | summary) "${step}" ;;
+    setup | landing | month | disk | keys | stream | summary) "${step}" ;;
     trino) trino_down ;;
     dbt) dbt_test ;;
     *) echo "unknown step: ${step}" >&2; exit 2 ;;
