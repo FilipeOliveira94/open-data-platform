@@ -65,7 +65,7 @@ The manifest of a drop is the dataset `export_manifest`.
 | `land-drop`, on the manifest, or with no complete drop | The manifest's key | Every raw dataset of the drop |
 | `land-drop`, while it checks or writes a drop: S3, the coverage, SIGTERM | Every file of the drop | Every raw dataset of the drop |
 | `wait-for-drop`, on a rejected manifest. In Airflow, `land-drop` then never runs | The manifest's key | Every raw dataset of the drop |
-| `wait-for-drop`, on an overdue drop | The manifest's key | None: there is no drop |
+| `wait-for-drop`, on an overdue drop | The manifest's key | None: there is no released drop |
 | Before a drop is chosen: login, S3, a setting | None | None |
 
 When no version of a drop is complete, the manifest's key is that of version 1. In `land-drop`, a rejected file or manifest also has a run of its own that fails, with the same names.
