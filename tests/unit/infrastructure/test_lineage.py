@@ -283,6 +283,30 @@ def test_a_bucket_that_hangs_holds_the_step_only_for_the_wait(
     assert "lineage: 4 of 4 events not written: not uploaded" in capfd.readouterr().err
 
 
+def test_a_stop_while_the_step_ends_leaves_no_event_uncounted(monkeypatch) -> None:
+    """Also before the wait, while the last event is built."""
+    stops: list[int] = []
+    s3 = FakeS3()
+    one, emit = step(s3), StepLineage._emit
+
+    def stopped(self: StepLineage, kind: str, *args: object) -> None:
+        if kind == "COMPLETE":
+            os.kill(os.getpid(), signal.SIGTERM)
+        emit(self, kind, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(StepLineage, "_emit", stopped)
+    previous = signal.signal(signal.SIGTERM, lambda *_: stops.append(1))
+    try:
+        one.start()
+        one.end(skipped=True)
+        assert signal.getsignal(signal.SIGTERM) != signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert stops == []
+    _, last = events(s3).values()
+    assert last["run"]["facets"]["odp_run"]["status"] == "skipped"
+
+
 def test_a_refused_rule_does_not_hold_the_events_back(capfd) -> None:
     s3 = Broken(put_bucket_lifecycle_configuration=denied("PutLifecycle"))
     run(step(s3))

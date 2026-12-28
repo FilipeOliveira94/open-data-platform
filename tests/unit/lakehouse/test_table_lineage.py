@@ -71,7 +71,8 @@ class Spark:
         if path.stem in self.dead:
             return 1
         target = f"{command[1].split('run_')[1].removesuffix('.sh')}.{path.stem}"
-        named = re.findall(r"\b(bronze|silver)\.`?(\w+)", path.read_text("utf-8"))
+        tables = r"\b(bronze|silver|silver_audit)\.`?(\w+)"
+        named = re.findall(tables, path.read_text("utf-8"))
         start = "org.apache.spark.sql.execution.ui.SparkListenerSQLExecutionStart"
         nodes = [
             _scan_node(f"local.{schema}.{table}", 10 * n)
@@ -82,8 +83,10 @@ class Spark:
         event["description"] = f"SELECT '{CPF} {EMAIL}'"
         text = "{" if self.garbled else json.dumps(event)
         Path(env["ODP_SPARK_EVENT_DIR"], "local-1").write_text(f"{text}\n")
-        commit = COMMIT_LINE.replace(TABLE, target)
-        Path(env["ODP_SPARK_METRICS_FILE"]).write_text(f"{commit}\n")
+        audit = {f"{s}.{t}" for s, t in named if s == "silver_audit"}
+        assert bool(audit) == target.startswith("silver.")
+        commits = [COMMIT_LINE.replace(TABLE, table) for table in (target, *audit)]
+        Path(env["ODP_SPARK_METRICS_FILE"]).write_text("\n".join(commits))
         return self.after.get(path.stem, lambda: 0)()
 
 

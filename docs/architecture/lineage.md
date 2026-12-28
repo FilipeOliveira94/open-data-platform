@@ -10,7 +10,7 @@ A step writes [OpenLineage](https://openlineage.io) events that say which files 
 | --- | --- |
 | `land-drop` (BioGuardia ops and finance) | The step, and one run per table file it landed or rejected |
 | `wait-for-drop` | Only when it gives up: nothing while it waits, and nothing when the drop is there |
-| `bronze`, `silver` | The step, and one run per table it wrote |
+| `bronze`, `silver` | The step, and one run per table it wrote. A Bronze run without an output read deliveries that hold no rows |
 | `bronze-checks`, `silver-checks`, `ensure-catalog`, `prune-work`, `storage` | The step only: they write no Bronze or Silver table |
 | `silver-scd2`, `stage-quarantine`, `gold-watershed` and the dbt steps (`dbt-parse`, `dbt-build`, `dbt-reconcile`, `dbt-unit`) | None yet: [ODP-57](https://github.com/FilipeOliveira94/open-data-platform/issues/57) |
 | The landings of Olist, DummyJSON, IBGE, storefront and `olist_synth_cdc`; `landing-report`, `telemetry-silver` and its checks | None: [ODP-237](https://github.com/FilipeOliveira94/open-data-platform/issues/237) |
@@ -63,7 +63,7 @@ OpenLineage's own `runId` must be a UUID. It is derived from the DAG, the run id
 
 The manifest of a drop is the dataset `export_manifest`. Bronze reads a raw dataset under the name and with the deliveries that the landing wrote. The `subset` lists every delivery that was read, however many: a full rebuild lists them all.
 
-The inputs of a Bronze table come from its plan, and those of a Silver table are its Bronze table and every other Iceberg table that Spark measured in the script (`table_io`), such as `deleted_records`.
+The inputs of a Bronze table come from its plan, and those of a Silver table are its Bronze table and every other Bronze or Silver table that Spark measured in the script (`table_io`), such as `deleted_records`. When the measurements cannot be read, only the Bronze table is named and the task log has `spark metrics unreadable`. The audit tables that each Silver script also writes (`silver_audit.*`) are in no event; `table_io` has them.
 
 **What a `FAIL` names**
 

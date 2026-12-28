@@ -157,6 +157,9 @@ class StepLineage:
         """The last event of the step, then the wait for the uploads."""
         if self._ended:
             return
+        # The step has ended: from here a stop must not change how, or leave
+        # events lost and not counted.
+        previous = signal.signal(signal.SIGTERM, signal.SIG_IGN)
         self._ended, self._skipped = True, skipped
         if not self._started:
             self.start()
@@ -165,10 +168,7 @@ class StepLineage:
         )
         if self._thread is not None:
             self._waiting.put(None)
-            # The step has ended: a stop during the wait must not change how.
-            previous = signal.signal(signal.SIGTERM, signal.SIG_IGN)
             self._thread.join(WAIT_SECONDS)
-            signal.signal(signal.SIGTERM, previous or signal.SIG_DFL)
         if self._no_rule:
             say(f"the 30-day rule is not set: {self._no_rule}")
         if missing := self._made - self._sent:
@@ -179,6 +179,7 @@ class StepLineage:
                 f"{missing} of {self._made} events not written: "
                 f"{'; '.join(dict.fromkeys(reasons))}"
             )
+        signal.signal(signal.SIGTERM, previous or signal.SIG_DFL)
 
     # -- one event ------------------------------------------------------------
 

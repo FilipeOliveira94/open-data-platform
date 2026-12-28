@@ -45,7 +45,6 @@ class _Work:
     began: datetime
     inputs: tuple[Dataset, ...]
     target: str = ""
-    committed: tuple[str, ...] = ()
 
 
 class TableLineage:
@@ -96,32 +95,28 @@ class TableLineage:
 
     @never_raises
     def measured(self, metrics: SparkMetrics) -> None:
-        """Add what the Spark script scanned and committed."""
+        """Add the other Bronze and Silver tables that the Spark script scanned.
+
+        Not the audit tables, which every Silver script reads and writes.
+        """
         if self._work is None:
             return
-        known = {item.name for item in self._work.inputs}
-        committed = tuple(t for t, io in metrics.tables.items() if io.commits)
-        scanned = (
+        scanned = [
             self._table(table)
-            for table, io in metrics.tables.items()
-            if io.scans and table not in {self._work.target, *committed}
-        )
-        self._work = replace(
-            self._work,
-            inputs=(
-                *self._work.inputs,
-                *(item for item in scanned if item.name not in known),
-            ),
-            committed=committed,
-        )
+            for table, io in sorted(metrics.tables.items())
+            if io.scans
+            and table != self._work.target
+            and table.startswith(("bronze.", "silver."))
+        ]
+        inputs = dict.fromkeys((*self._work.inputs, *scanned))
+        self._work = replace(self._work, inputs=tuple(inputs))
 
     @never_raises
     def recorded(self) -> None:
         """The table is written and registered: only now is it ``COMPLETE``."""
         work, self._work = self._work, None
         if work is not None:
-            tables = sorted({*filter(None, (work.target,)), *work.committed})
-            self._dataset(work, tuple(map(self._table, tables)))
+            self._dataset(work)
 
     @never_raises
     def reads(self, layer: str, datasets: Iterable[tuple[str, str]]) -> None:
@@ -154,9 +149,8 @@ class TableLineage:
             self._staging(source_id, dataset)
         inputs, outputs = self._reads, ()
         if (work := self._work) is not None:
-            inputs = work.inputs
-            outputs = (self._table(work.target),) if work.target else ()
-            self._dataset(work, outputs, error_type)
+            inputs, outputs = work.inputs, self._outputs(work)
+            self._dataset(work, error_type)
         self._step.end(inputs=inputs, outputs=outputs, error_type=error_type)
 
     @never_raises
@@ -170,17 +164,18 @@ class TableLineage:
             f"bronze.{bronze_table_name(source_id, dataset)}",
         )
 
-    def _dataset(
-        self, work: _Work, outputs: tuple[Dataset, ...], error_type: str = ""
-    ) -> None:
+    def _dataset(self, work: _Work, error_type: str = "") -> None:
         self._step.dataset(
             work.source_id,
             work.dataset,
             began=work.began,
             inputs=work.inputs,
-            outputs=outputs,
+            outputs=self._outputs(work),
             error_type=error_type,
         )
+
+    def _outputs(self, work: _Work) -> tuple[Dataset, ...]:
+        return (self._table(work.target),) if work.target else ()
 
     def _table(self, table: str) -> Dataset:
         """The name in Trino, which the dbt integration writes too."""

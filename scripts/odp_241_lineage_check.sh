@@ -83,7 +83,7 @@ nothing() {
     # Its write step was skipped, so Airflow never starts the check.
     check "nothing: ${step}-checks has no event" events none nothing "${step}-checks"
   done
-  check "nothing: prune-work" events step nothing prune-work 1 ran
+  check "nothing: prune-work finds no old folder" events step nothing prune-work 1 skipped
 }
 
 restart() {  # restart <run id> <task>: clears a running task, as the button in Airflow does

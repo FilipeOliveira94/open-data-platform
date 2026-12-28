@@ -77,7 +77,7 @@ def step(run: str, name: str, nth: str, status: str) -> bool:
         (last["eventType"], facet(last)["status"]) == ("COMPLETE", status)
         and not last["inputs"] + last["outputs"]
         and bool(tables) == writes
-        and all(len(e["outputs"]) == 1 and e["inputs"] for e in tables)
+        and all(len(e["outputs"]) <= 1 and e["inputs"] for e in tables)
         and "FAIL" not in {e["eventType"] for e in before}
     )
 
