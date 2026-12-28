@@ -13,7 +13,7 @@ A step needs PostgreSQL (the Iceberg catalog and the state of the runs) and MinI
 | `postgres_unavailable`, `spark_catalog` | PostgreSQL |
 | `s3_unavailable`, `spark_storage` | MinIO |
 | `trino_unavailable` | Trino, or it is starting or stopping |
-| `trino_external` | Trino answered. PostgreSQL or MinIO behind it did not |
+| `trino_external` | Trino answered. PostgreSQL or MinIO behind it did not. When both are up, Trino may hold an old password: [credential-rejected](credential-rejected.md) |
 | `trino_timeout` | Trino answered, and the query took longer than `ODP_TRINO_QUERY_TIMEOUT` (600 seconds) |
 | `kafka_unavailable` | Kafka. The service `telemetry-bronze` then restarts and writes one line per start |
 

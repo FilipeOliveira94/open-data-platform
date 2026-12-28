@@ -194,6 +194,7 @@ trino_down() {
   refreshed "the refresh without Trino" failed
   RUN_ID="$(last_run "${TRANSFORM}")"
   run README "Find the failure" 1 0 'trino_unavailable'
+  run README "Find the failure" 2 0 'error_type=trino_unavailable'
   run service-unavailable Confirm 1 0 'trino .*Exited'
   run service-unavailable Confirm 2 0 'trino trino_unavailable'
   run service-unavailable Confirm 3 fails
@@ -292,6 +293,7 @@ stream() {
 
   run stream-stopped-or-behind "Next step" 1 0
   run stream-stopped-or-behind "Next step" 2 0
+  sleep 35  # older than any report from before the restart
   need "the stream reports after the restart" until_true 600 progress 30
   quiet "${ALL[@]}" stop telemetry-bronze
 

@@ -4,7 +4,7 @@ Id: `stream-stopped-or-behind`
 
 Error types: `stream_stale`, `kafka_data_loss`, `kafka_error`
 
-The service `telemetry-bronze` reads the telemetry topics from Kafka and writes Bronze, day and night, outside Airflow. It keeps its place in a checkpoint. Kafka deletes messages after 72 hours (`ODP_KAFKA_RETENTION_HOURS`), or earlier when a partition grows past its limit in bytes. A stream that is down for less than that loses nothing.
+The service `telemetry-bronze` reads the telemetry topics from Kafka and writes Bronze, day and night, outside Airflow. It keeps its place in a checkpoint. Kafka deletes messages after 72 hours (`ODP_KAFKA_RETENTION_HOURS`), or earlier when a partition reaches its limit in bytes. A shorter stop loses nothing, as long as no partition reached that limit. The offsets under `Confirm` show it.
 
 ## Symptoms
 

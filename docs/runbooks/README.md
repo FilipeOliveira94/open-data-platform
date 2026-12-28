@@ -51,7 +51,7 @@ For any task of Airflow, with `RUN_ID` set, from its log in MinIO:
 ```bash
 docker compose exec -T minio sh -c 'MC_HOST_odp="http://$MINIO_ROOT_USER:$MINIO_ROOT_PASSWORD@localhost:9000" \
   mc find odp/odp-airflow-logs/task-logs --path "*run_id=$1/*" --exec "mc cat {}"' sh "$RUN_ID" \
-  | grep -o 'event=step_failed.*'
+  | grep -oE 'event=step_failed .*message=[^"]*"[^"]*'
 ```
 
 A task is tried up to three times. Look at the last try, and at whether a later run has already succeeded.
@@ -65,7 +65,7 @@ Run the commands from the repository root. They use these variables; set the one
 | `RUN_ID` | The run | `run_id` of the failure line |
 | `SOURCE` | The source, such as `bioguardia_ops` | `source_id` |
 | `DATASET` | The dataset | `dataset` |
-| `EXPORT_DATE` | The day of the drop, `YYYY-MM-DD` | The `message`, after the source |
+| `EXPORT_DATE` | The day of the drop, `YYYY-MM-DD` | The `message`, after the source. The date in the `run_id` of a landing is one day later |
 
 ```bash
 export RUN_ID='…' SOURCE='…' DATASET='…' EXPORT_DATE='…'

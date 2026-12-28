@@ -66,7 +66,7 @@ The passwords of PostgreSQL and MinIO come from `.env` when a container is **cre
 
 ## Next step
 
-- **PostgreSQL:** put the earlier password back in `.env`. Changing the password for good is a planned step of the owner of the platform.
+- **PostgreSQL:** put the earlier password back in `.env`, then run the command of the next point: Trino may have been created with the wrong one. Changing the password for good is a planned step of the owner of the platform.
 - **MinIO:** decide which value is right, put it in `.env`, and create MinIO and Trino again. Compose does it for each one whose value changed, and the data stays:
 
   ```bash
