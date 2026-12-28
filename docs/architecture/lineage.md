@@ -80,7 +80,7 @@ The inputs of a Bronze table come from its plan, and those of a Silver table are
 | `bronze-checks`, `silver-checks`, on a check that failed | Every table whose check failed | None |
 | `bronze-checks`, `silver-checks`, otherwise | Every table with an open check | None |
 | `silver`, blocked by a Bronze check. Only by hand: in Airflow the failed check stops the run | The Bronze tables whose check is open | None |
-| Before a drop or a table is chosen: login, S3, a setting | None | None |
+| Before a drop or a table is chosen: login, S3, a setting, or while `silver` plans its tables | None | None |
 
 When no version of a drop is complete, the manifest's key is that of version 1. In `land-drop`, a rejected file or manifest also has a run of its own that fails, with the same names. So has the table on which `bronze` or `silver` fails.
 
