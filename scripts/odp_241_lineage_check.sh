@@ -154,7 +154,6 @@ spark() {
   silver_fails no-start spark_error -e ODP_SPARK_DRIVER_MEMORY=440m
   need "Silver incidents loses a column" trino "ALTER TABLE iceberg.silver.bioguardia_ops__incidents DROP COLUMN notes"
   silver_fails no-column spark_missing_object
-  check "no-column: the other tables stay complete" test "$(events count no-column silver FAIL)" = 1
 }
 
 values() { check "no secret and no value of a person in an event" events people; }

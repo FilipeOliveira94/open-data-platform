@@ -60,7 +60,7 @@ None recorded yet.
 - The 30 days of the stream service log count from its upload, so a log that waited on the checkpoint volume can exist for up to about 60 days, and stays there while the service never starts ([ODP-220](../architecture/service-log.md#the-30-days)). Nothing alerts on a failed upload.
 - With the telemetry simulator running, that log grows by about 1.2 to 2 MB an hour, up to about 1.4 GB in 30 days (estimated from the size of a trigger, [ODP-236](../architecture/service-log.md#size)).
 - Lineage covers only the BioGuardia landing (ODP-235), Bronze and Silver (ODP-241) until ODP-57 and ODP-237. A missing event is not written later, and nothing alerts on one: the count is only in the task log ([when an event is missing](../architecture/lineage.md#when-an-event-is-missing)).
-- 2026-12-28 (accepted limit, ODP-241): a stopped step waits up to 5 s for its lineage events. When MinIO hangs, its process ended up to 5.009 s after SIGTERM, a few milliseconds over the 5 seconds of the decision above. Airflow's wrapper kills the step after 10 s.
+- 2026-12-28 (limit accepted by the coordinator of ODP-241 because it costs only time; Filipe has not confirmed it yet): a stopped step waits up to 5 s for its lineage events. When MinIO hangs, its process ended up to 5.009 s after SIGTERM, a few milliseconds over the 5 seconds of the decision above. Airflow's wrapper kills the step after 10 s.
 
 ## Risks
 
