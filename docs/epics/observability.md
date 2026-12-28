@@ -33,6 +33,7 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
   3. An event that cannot be written while the step runs is lost, and the task log has the count. Lineage never fails a step.
   4. The telemetry steps and the other sources' landings are left out, for ODP-237.
   5. Two PRs: ODP-235 has the writer and the BioGuardia landing, ODP-57 has Bronze to Gold.
+
 ## Reports
 
 - The P3-08 refresh records (run duration and rows read per layer) are the first data for the pipeline dashboards; figure 11 of the site comes from the dashboard.

@@ -185,21 +185,21 @@ def test_a_rejected_file_is_named_with_its_dataset(cli, released: FakeS3) -> Non
     assert all(facet[name] == line[name] for name in ("error_type", "run_id"))
 
 
-def test_a_rejected_manifest_is_named_with_every_dataset(cli, released: FakeS3) -> None:
+@pytest.mark.parametrize(
+    ("command", "runs"), [("status", {""}), ("land", {"export_manifest", ""})]
+)
+def test_a_rejected_manifest_is_named_with_every_dataset(
+    cli, released: FakeS3, command: str, runs: set[str]
+) -> None:
+    """In Airflow the sensor rejects it, and ``land-drop`` never runs."""
     _put_manifest(released, {**_manifest(released), "table_count": 1})
-    assert cli(released, "land", DAY, *ONE_DAY)[0] == landing.REJECTED_EXIT_CODE
+    status = cli(released, command, DAY, *NO_LEDGER[command])[0]
+    assert status == landing.REJECTED_EXIT_CODE
     failed = _failed(released)
-    assert set(failed) == {"export_manifest", ""}
-    read, written = failed[""]
-    assert read == [_file("_manifest.json")]
-    assert sorted(written) == sorted(_whole_drop(released)[1])
-    assert failed["export_manifest"] == failed[""]
-
-
-def test_the_sensor_names_a_rejected_manifest(cli, released: FakeS3) -> None:
-    _put_manifest(released, {**_manifest(released), "table_count": 1})
-    assert cli(released, "status", DAY)[0] == landing.REJECTED_EXIT_CODE
-    assert _failed(released) == {"": ([_file("_manifest.json")], [])}
+    assert set(failed) == runs
+    for read, written in failed.values():
+        assert read == [_file("_manifest.json")]
+        assert sorted(written) == sorted(_whole_drop(released)[1])
 
 
 def test_a_day_without_a_drop_names_the_manifest_it_wanted(cli, released) -> None:

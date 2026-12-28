@@ -113,8 +113,10 @@ class LandingLineage:
 
     @never_raises
     def gave_up(self, exc: BaseException) -> None:
-        """The end of ``wait-for-drop``, which writes no dataset."""
-        self._step.end(inputs=self._names(exc)[0], error_type=self._error_type(exc))
+        """The end of ``wait-for-drop``. ``land-drop`` never sees a drop it rejects."""
+        inputs, outputs = self._names(exc)
+        outputs = outputs if hasattr(exc, "dataset") else ()
+        self._step.end(inputs=inputs, outputs=outputs, error_type=self._error_type(exc))
 
     def _stop(self, _signum: int, _frame: object) -> None:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
