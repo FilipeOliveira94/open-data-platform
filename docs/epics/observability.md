@@ -39,6 +39,9 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
   3. When a step is stopped, its events go before its failure line, which can come up to 5 seconds later when MinIO hangs.
   4. Bronze and Silver report each table when it is registered, so a killed step loses fewer events.
   5. A step blocked by an open check is tested by hand: in Airflow the check task fails first.
+- 2026-12-28 (Filipe, review of ODP-241, PR #242), two accepted limits of the lineage events:
+  1. The audit tables that the Silver scripts write (`silver_audit.quality_counts`, `silver_audit.changed_days`) stay out of the events. They are bookkeeping, and `lakehouse_state.table_io` has them.
+  2. A stopped step may end up to 9 ms after the 5 seconds of item 3 above when MinIO hangs: its process ended up to 5.009 s after SIGTERM. The 5 s wait stays. Airflow's wrapper kills the step after 10 s.
 - 2026-12-27 (Filipe, follow-up of ODP-220): the `INFO` lines of Spark's `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask` are left out of that log and counted too. The cost is that it no longer shows when a task started and ended. A task that failed is still there ([ODP-236](../architecture/service-log.md#what-a-reader-can-rely-on)).
 
 ## Reports
@@ -60,7 +63,6 @@ None recorded yet.
 - The 30 days of the stream service log count from its upload, so a log that waited on the checkpoint volume can exist for up to about 60 days, and stays there while the service never starts ([ODP-220](../architecture/service-log.md#the-30-days)). Nothing alerts on a failed upload.
 - With the telemetry simulator running, that log grows by about 1.2 to 2 MB an hour, up to about 1.4 GB in 30 days (estimated from the size of a trigger, [ODP-236](../architecture/service-log.md#size)).
 - Lineage covers only the BioGuardia landing (ODP-235), Bronze and Silver (ODP-241) until ODP-57 and ODP-237. A missing event is not written later, and nothing alerts on one: the count is only in the task log ([when an event is missing](../architecture/lineage.md#when-an-event-is-missing)).
-- 2026-12-28 (limit accepted by the coordinator of ODP-241 because it costs only time; Filipe has not confirmed it yet): a stopped step waits up to 5 s for its lineage events. When MinIO hangs, its process ended up to 5.009 s after SIGTERM, a few milliseconds over the 5 seconds of the decision above. Airflow's wrapper kills the step after 10 s.
 
 ## Risks
 

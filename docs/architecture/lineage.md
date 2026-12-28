@@ -63,7 +63,7 @@ OpenLineage's own `runId` must be a UUID. It is derived from the DAG, the run id
 
 The manifest of a drop is the dataset `export_manifest`. Bronze reads a raw dataset under the name and with the deliveries that the landing wrote. The `subset` lists every delivery that was read, however many: a full rebuild lists them all.
 
-The inputs of a Bronze table come from its plan, and those of a Silver table are its Bronze table and every other Bronze or Silver table that Spark measured in the script (`table_io`), such as `deleted_records`. When the measurements cannot be read, only the Bronze table is named and the task log has `spark metrics unreadable`. The audit tables that each Silver script also writes (`silver_audit.*`) are in no event; `table_io` has them.
+The inputs of a Bronze table come from its plan, and those of a Silver table are its Bronze table and every other Bronze or Silver table that Spark measured in the script (`table_io`), such as `deleted_records`. When the measurements cannot be read, only the Bronze table is named and the task log has `spark metrics unreadable`. The audit tables that each Silver script also writes (`silver_audit.quality_counts` and `silver_audit.changed_days`) are in no event, as Filipe decided on 2026-12-28; `table_io` has them.
 
 **What a `FAIL` names**
 
@@ -154,6 +154,6 @@ The last case is not in the script; it was run by hand, beside another day that 
 | Silver `incidents` without one of its columns | Hand | `FAIL` with `spark_missing_object`. The inputs are the Bronze table and `deleted_records`, which Spark had read |
 | Silver stopped while MinIO is paused | Hand | It ended after 5.4 s: 3 of 4 events lost and counted, then the failure line, and the `step_runs` row |
 
-In each failure by hand but the last, a script compared the failure line with the events: the same ids and type, and the same table where the line names one. The line of a step blocked by checks names none. The last case is not in the script. Its 5.4 s run from `docker kill` to the end of `docker run`, removal of the container included. Without containers, the process of a stopped step ended 5.01 s after SIGTERM when MinIO hangs (four runs), against 0.003 s when no upload can start: the 5 s wait and a few milliseconds of work.
+In each failure by hand but the last, a script compared the failure line with the events: the same ids and type, and the same table where the line names one. The line of a step blocked by checks names none. The last case is not in the script. Its 5.4 s run from `docker kill` to the end of `docker run`, removal of the container included. Without containers, the process of a stopped step ended 5.01 s after SIGTERM when MinIO hangs (four runs), against 0.003 s when no upload can start: the 5 s wait and a few milliseconds of work. Filipe accepted those milliseconds on 2026-12-28.
 
 Silver out of memory was not reproduced: with 480 MB it wrote every table of this small drop. `test_step_failure.py` covers how that error is recognised in Spark's output, and `test_table_lineage.py` what the events name when Spark fails before its first statement or after its commit. The 307 events held no secret and none of the 48,432 names, CPFs, e-mails and phones in the drops.
