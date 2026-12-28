@@ -59,7 +59,7 @@ The safe spelling replaces each character outside `A-Z a-z 0-9 . _ -` with `_`, 
 
 ## Error types
 
-The type names the underlying error, not the wrapper that caught it. A test compares this list with the code.
+The type names the underlying error, not the wrapper that caught it. A test compares this list with the code. What to do about each one is in the [runbooks](../runbooks/README.md) (ODP-217).
 
 | Value | Meaning |
 | --- | --- |
