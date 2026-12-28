@@ -118,5 +118,6 @@ Lost events are not written later. Both cases were accepted by Filipe on 2026-12
 | SIGTERM with the files already in raw | Hand | `FAIL` with `terminated`, 22 files and 22 raw datasets |
 | A day that lands | Airflow | The events have Airflow's run id. The sensor that found the drop wrote none |
 | A day without a drop | Airflow | `FAIL` of `wait-for-drop` with `drop_overdue` and the manifest's key |
+| A manifest that names a wrong number of tables | Airflow | `FAIL` of `wait-for-drop` with `input_rejected`, the manifest's key and the 22 raw datasets. `land-drop` does not run, and raw is unchanged |
 
-The 153 events held no secret of the environment and none of the made-up values. The 30-day rule was read back from MinIO with the expiry date of a real event; no event has reached that age yet.
+The last case is not in the script; it was run by hand, beside another day that lands. The 201 events held no secret of the environment and none of the made-up values. The 30-day rule was read back from MinIO with the expiry date of a real event; no event has reached that age yet.
