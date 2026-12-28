@@ -333,6 +333,11 @@ def promote_drop_dataset(
     if full_rebuild and not items:
         msg = f"no complete drop for {name}; a rebuild would empty the table"
         raise BronzeError(msg)
+    sidecars = tuple(
+        quarantine_key_for(item.key)
+        for item in items
+        if isinstance(item, _Execution) and item.reasons_key
+    )
     script: tuple[str, str] | None = None
     if items:
         script = (
@@ -358,6 +363,7 @@ def promote_drop_dataset(
         script=None if script is None else script[0],
         staging_key=None,
         staging_keys=staging,
+        sidecars=sidecars,
     )
     return entry, script
 

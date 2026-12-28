@@ -74,6 +74,7 @@ if TYPE_CHECKING:
     from open_data_platform.contracts.model import DataContract
     from open_data_platform.lakehouse.iceberg_catalog import TableShape
     from open_data_platform.lakehouse.silver.incremental import SilverWrite
+    from open_data_platform.lakehouse.table_lineage import TableLineage
 
 # Run one Spark SQL file and return what it measured; raise when Spark fails.
 # A runner that measures nothing may return ``None``.
@@ -119,6 +120,7 @@ def refresh_bronze(
     run_id: str = "",
     partition_columns: PartitionReader | None = None,
     table_shape: ShapeReader | None = None,
+    lineage: TableLineage | None = None,
 ) -> BronzeRefresh:
     """Promote new raw objects, write the changed tables, and register them.
 
@@ -156,6 +158,8 @@ def refresh_bronze(
             total: int | None = None
             metrics = SparkMetrics()
             spark_started = time.monotonic()
+            if lineage and entry.objects:
+                lineage.promoting(entry)
             if entry.script is not None:
                 try:
                     with working_on(entry.source_id, entry.dataset):
@@ -163,6 +167,8 @@ def refresh_bronze(
                             _require_bronze_partition(entry, partition_columns)
                         print(f"spark bronze: {entry.script}", flush=True)
                         metrics = run_spark(sql_dir / entry.script) or SparkMetrics()
+                        if lineage:
+                            lineage.measured(metrics)
                 except Exception as exc:
                     records.append(_record(entry, None, failed=True))
                     runs.append(
@@ -176,13 +182,16 @@ def refresh_bronze(
                     )
                     raise
             if entry.objects:
-                total = registry.record_promotion(
-                    entry.source_id,
-                    entry.dataset,
-                    entry.objects,
-                    run_label=run_label,
-                    replace_dataset=entry.mode is WriteMode.FULL_OVERWRITE,
-                )
+                with working_on(entry.source_id, entry.dataset):
+                    total = registry.record_promotion(
+                        entry.source_id,
+                        entry.dataset,
+                        entry.objects,
+                        run_label=run_label,
+                        replace_dataset=entry.mode is WriteMode.FULL_OVERWRITE,
+                    )
+                if lineage:
+                    lineage.recorded()
                 if entry.script is not None:
                     table_rows[entry.name] = total
             for key in (
@@ -234,6 +243,7 @@ def refresh_silver(
     allow_volume_drop: frozenset[tuple[str, str]] = frozenset(),
     run_log: RunLog | None = None,
     run_id: str = "",
+    lineage: TableLineage | None = None,
 ) -> tuple[tuple[str, str], ...]:
     """Write the Silver tables pending for Silver. Return the datasets written.
 
@@ -285,12 +295,15 @@ def refresh_silver(
             or entry[1].drop is not None
         )
     unchecked = registry.open_checks(BRONZE)
-    held = sorted(
-        f"{contract.source_id}.{contract.dataset} ({unchecked[identity].status})"
+    blocking = [
+        identity
         for contract, _policy in entries
         if (identity := (contract.source_id, contract.dataset)) in unchecked
-    )
+    ]
+    held = sorted(f"{s}.{d} ({unchecked[s, d].status})" for s, d in blocking)
     if held:
+        if lineage:
+            lineage.reads(BRONZE, blocking)
         msg = f"silver blocked: bronze check not passed for {', '.join(held)}"
         raise RefreshError(msg, failure_type="blocked_by_check")
     sql_dir = work / "silver-sql"
@@ -373,9 +386,13 @@ def refresh_silver(
             print(f"silver volume guard skipped: {name}", flush=True)
         print(f"spark silver: {name}", flush=True)
         started = time.monotonic()
+        if lineage:
+            lineage.building(*identity)
         try:
             with working_on(*identity):
                 metrics = run_spark(sql_dir / name) or SparkMetrics()
+                if lineage:
+                    lineage.measured(metrics)
         except Exception as exc:
             if run_log is not None:
                 run_log.record_datasets(
@@ -391,14 +408,17 @@ def refresh_silver(
                     ],
                 )
             raise
-        registry.complete(
-            SILVER,
-            identity,
-            pending.get(identity),
-            run_label=run_label,
-            mark_next=GOLD,
-            silver_apply=write.apply,
-        )
+        with working_on(*identity):
+            registry.complete(
+                SILVER,
+                identity,
+                pending.get(identity),
+                run_label=run_label,
+                mark_next=GOLD,
+                silver_apply=write.apply,
+            )
+        if lineage:
+            lineage.recorded()
         if run_log is not None:
             run_log.record_datasets(
                 run_id or run_label,

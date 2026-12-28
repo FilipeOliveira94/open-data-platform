@@ -33,6 +33,12 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
   3. An event that cannot be written while the step runs is lost, and the task log has the count. Lineage never fails a step.
   4. The telemetry steps and the other sources' landings are left out, for ODP-237.
   5. Two PRs: ODP-235 has the writer and the BioGuardia landing, ODP-57 has Bronze to Gold.
+- 2026-12-28 (Filipe, new estimate of ODP-57): this replaces item 5 above with three PRs. ODP-241 has Bronze and Silver, and ODP-57 keeps the Type 2 tables, quarantine and Gold. With it, for the lineage events:
+  1. Bronze also names the quarantine sidecars it reads, and an event lists every delivery, without a limit.
+  2. The failure line names the dataset when a delivery cannot be prepared for Bronze or a written table cannot be registered.
+  3. When a step is stopped, its events go before its failure line, which can come up to 5 seconds later when MinIO hangs.
+  4. Bronze and Silver report each table when it is registered, so a killed step loses fewer events.
+  5. A step blocked by an open check is tested by hand: in Airflow the check task fails first.
 - 2026-12-27 (Filipe, follow-up of ODP-220): the `INFO` lines of Spark's `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask` are left out of that log and counted too. The cost is that it no longer shows when a task started and ended. A task that failed is still there ([ODP-236](../architecture/service-log.md#what-a-reader-can-rely-on)).
 
 ## Reports
@@ -53,7 +59,7 @@ None recorded yet.
 - Stream-specific metrics wait for `cdc-streaming`.
 - The 30 days of the stream service log count from its upload, so a log that waited on the checkpoint volume can exist for up to about 60 days, and stays there while the service never starts ([ODP-220](../architecture/service-log.md#the-30-days)). Nothing alerts on a failed upload.
 - With the telemetry simulator running, that log grows by about 1.2 to 2 MB an hour, up to about 1.4 GB in 30 days (estimated from the size of a trigger, [ODP-236](../architecture/service-log.md#size)).
-- Lineage covers only the BioGuardia landing (ODP-235) until ODP-57 and ODP-237. A missing event is not written later, and nothing alerts on one: the count is only in the task log ([when an event is missing](../architecture/lineage.md#when-an-event-is-missing)).
+- Lineage covers only the BioGuardia landing (ODP-235), Bronze and Silver (ODP-241) until ODP-57 and ODP-237. A missing event is not written later, and nothing alerts on one: the count is only in the task log ([when an event is missing](../architecture/lineage.md#when-an-event-is-missing)).
 
 ## Risks
 

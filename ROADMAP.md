@@ -39,6 +39,7 @@ Value: a failed run can be traced from its structured logs and lineage to its ca
 | [ODP-223](https://github.com/FilipeOliveira94/open-data-platform/issues/223) | A stopped dbt step leaves its statement running in Trino | lakehouse | fix | v0.5.0 Traceable pipeline failures | Hi/- | Md/- | Planned |
 | [ODP-235](https://github.com/FilipeOliveira94/open-data-platform/issues/235) | OpenLineage events: the writer and BioGuardia landing | observability | infrastructure | v0.5.0 Traceable pipeline failures | Hi/- | Lg/- | Planned |
 | [ODP-236](https://github.com/FilipeOliveira94/open-data-platform/issues/236) | Per-task Spark lines out of the kept service log | observability | optimization | v0.5.0 Traceable pipeline failures | Med/- | Sm/- | Planned |
+| [ODP-241](https://github.com/FilipeOliveira94/open-data-platform/issues/241) | OpenLineage events for Bronze and Silver | observability | infrastructure | v0.5.0 Traceable pipeline failures | Hi/- | Lg/- | Planned |
 
 ## Later
 

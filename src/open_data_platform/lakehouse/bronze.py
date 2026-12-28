@@ -61,7 +61,7 @@ from open_data_platform.lakehouse.write_mode import (
     require_mode,
 )
 from open_data_platform.object_storage import client_from_env, ensure_bucket
-from open_data_platform.step_failure import describe
+from open_data_platform.step_failure import describe, working_on
 
 if TYPE_CHECKING:
     from botocore.client import BaseClient
@@ -177,6 +177,8 @@ class DatasetPromotion:
     # Further staging objects of the run (a drop dataset's per-execution
     # sidecar reasons or manifest rows, ODP-95), deleted after registration.
     staging_keys: tuple[str, ...] = ()
+    # Quarantine sidecars with findings of ``objects``, for the lineage.
+    sidecars: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -489,41 +491,44 @@ def promote_bronze(
                         contract.source_id, bronze_drops.DROP_DATASET
                     )
                 )
-                index = bronze_drops.drop_index(
-                    client,
-                    raw_bucket=raw_name,
-                    source_id=contract.source_id,
-                    registered_manifests=manifests,
-                    full_rebuild=full_rebuild,
-                )
+                with working_on(contract.source_id, bronze_drops.DROP_DATASET):
+                    index = bronze_drops.drop_index(
+                        client,
+                        raw_bucket=raw_name,
+                        source_id=contract.source_id,
+                        registered_manifests=manifests,
+                        full_rebuild=full_rebuild,
+                    )
                 indexes[contract.source_id] = index
-            entry, script = bronze_drops.promote_drop_dataset(
-                client,
-                contract,
-                index,
-                registered=registered,
-                warehouse_bucket=warehouse_name,
-                run_label=label,
-                full_rebuild=full_rebuild,
-                staging_dir=staging_dir,
-                upload=state.upload,
-                table_shape=table_shape,
-            )
+            with working_on(contract.source_id, contract.dataset):
+                entry, script = bronze_drops.promote_drop_dataset(
+                    client,
+                    contract,
+                    index,
+                    registered=registered,
+                    warehouse_bucket=warehouse_name,
+                    run_label=label,
+                    full_rebuild=full_rebuild,
+                    staging_dir=staging_dir,
+                    upload=state.upload,
+                    table_shape=table_shape,
+                )
             datasets.append(entry)
             if script is not None:
                 scripts.append(script)
             continue
-        entry, script = _promote_dataset(
-            client,
-            contract,
-            raw_bucket=raw_name,
-            warehouse_bucket=warehouse_name,
-            run_label=label,
-            registry=registry,
-            full_rebuild=full_rebuild,
-            staging_dir=staging_dir,
-            uploads=state,
-        )
+        with working_on(contract.source_id, contract.dataset):
+            entry, script = _promote_dataset(
+                client,
+                contract,
+                raw_bucket=raw_name,
+                warehouse_bucket=warehouse_name,
+                run_label=label,
+                registry=registry,
+                full_rebuild=full_rebuild,
+                staging_dir=staging_dir,
+                uploads=state,
+            )
         datasets.append(entry)
         if script is not None:
             scripts.append(script)
@@ -615,6 +620,7 @@ def _promote_dataset(
             sorted(item.key for item in selected if item.key in registered)
         )
     objects: list[PromotedObject] = []
+    sidecars: list[str] = []
     rows_staged = 0
     table = bronze_table_name(contract.source_id, contract.dataset)
     local = staging_dir / f"{table}.jsonl"
@@ -622,7 +628,7 @@ def _promote_dataset(
     with local.open("wb") as out:
         for item in selected:
             count = _stage_object(
-                client, contract, raw_bucket, item, completion, out, columns
+                client, contract, raw_bucket, item, completion, out, columns, sidecars
             )
             objects.append(PromotedObject(item.key, item.etag, count))
             rows_staged += count
@@ -658,6 +664,7 @@ def _promote_dataset(
         rows_staged=rows_staged,
         script=None if script is None else script[0],
         staging_key=staging_key,
+        sidecars=tuple(sidecars),
     )
     return entry, script
 
@@ -670,13 +677,20 @@ def _stage_object(
     completion: Mapping[str, str | None],
     out: io.BufferedWriter,
     columns: Sequence[str],
+    sidecars: list[str],
 ) -> int:
-    """Read one raw object and append its rows to ``out``. Return the count."""
+    """Read one raw object and append its rows to ``out``. Return the count.
+
+    A sidecar with findings of the object is added to ``sidecars``.
+    """
     response = client.get_object(Bucket=raw_bucket, Key=item.key)
     etag = _clean_etag(response.get("ETag"))
     if etag is not None and etag != item.etag:
         msg = f"{item.key}: object changed after it was listed; rerun the refresh"
         raise BronzeError(msg)
+    reasons = read_quarantine_reasons(client, raw_bucket, item.key)
+    if reasons:
+        sidecars.append(quarantine_key_for(item.key))
     rows = rows_from_object(
         contract,
         RawObject(
@@ -685,7 +699,7 @@ def _stage_object(
             metadata=response.get("Metadata") or {},
             execution_completed_ts=completion[execution_prefix(item.key)],
             etag=item.etag,
-            quarantine_reasons=read_quarantine_reasons(client, raw_bucket, item.key),
+            quarantine_reasons=reasons,
         ),
     )
     for row in rows:

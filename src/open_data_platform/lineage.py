@@ -122,7 +122,7 @@ class StepLineage:
         self._waiting: queue.SimpleQueue[tuple[str, bytes] | None] = queue.SimpleQueue()
         self._thread: threading.Thread | None = None
         self._made = self._sent = 0
-        self._started = self._ended = False
+        self._started = self._ended = self._skipped = False
         # Why events are missing; from the thread, why it stopped.
         self._reasons: list[str] = []
         self._stopped = self._no_rule = ""
@@ -152,11 +152,12 @@ class StepLineage:
         inputs: Sequence[Dataset] = (),
         outputs: Sequence[Dataset] = (),
         error_type: str = "",
+        skipped: bool = False,
     ) -> None:
         """The last event of the step, then the wait for the uploads."""
         if self._ended:
             return
-        self._ended = True
+        self._ended, self._skipped = True, skipped
         if not self._started:
             self.start()
         self._emit(
@@ -243,6 +244,7 @@ class StepLineage:
             where = subset.LocationSubsetCondition(parts)
             return kind(*names, {"subset": facet(where)} if parts else {})
 
+        done = "skipped" if self._skipped else "ran"
         fields = {
             "run_id": self._run_id,
             "dag_id": self._dag_id,
@@ -250,7 +252,7 @@ class StepLineage:
             "layer": self._layer,
             "source_id": job.source_id,
             "dataset": job.dataset,
-            "status": {"COMPLETE": "ran", "FAIL": "failed"}.get(kind, ""),
+            "status": {"COMPLETE": done, "FAIL": "failed"}.get(kind, ""),
             "error_type": error_type,
         }
         facets: dict[str, Any] = {
