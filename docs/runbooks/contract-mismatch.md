@@ -8,7 +8,7 @@ Each dataset has a contract in `config/contracts/<source>/<dataset>.yaml`: its f
 
 ## Symptoms
 
-- `land_drop` fails without a retry with `error_type=input_rejected` and one of:
+- `wait_for_drop`, which reads the manifest, fails without a retry with `step=wait-for-drop error_type=input_rejected` and one of the messages below. `land_drop` does not run (`upstream_failed`). Started by hand, it fails with the same message.
 
 | Message | Meaning |
 | --- | --- |

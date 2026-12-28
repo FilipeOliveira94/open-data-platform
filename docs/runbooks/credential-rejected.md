@@ -4,7 +4,7 @@ Id: `credential-rejected`
 
 Error types: `postgres_login`, `s3_access_denied`, `spark_storage`, `trino_login`
 
-The passwords of PostgreSQL and MinIO come from `.env` when a container is **created**. The password of Trino is a file, which the service `trino-auth-init` copies into a volume.
+The passwords of PostgreSQL and MinIO come from `.env` when a container is **created**. Trino and the telemetry stream hold copies of both, to reach the catalog and the data. The password of Trino itself is a file, which the service `trino-auth-init` copies into a volume.
 
 ## Symptoms
 
@@ -61,16 +61,19 @@ The passwords of PostgreSQL and MinIO come from `.env` when a container is **cre
 | All `ok`, and Airflow still fails | Airflow's containers have an old value |
 | `postgres_login` | `.env` differs from the password the database was created with. PostgreSQL reads `.env` only once, when its volume is new |
 | `s3_access_denied` | `.env` changed after MinIO was created |
+| All `ok`, and Trino fails with `trino_external` | Trino's container has an old value. `trino ok` only means that Trino accepts the login |
 | `trino_login` | The copy of the Trino password in the volume is old |
 
 ## Next step
 
 - **PostgreSQL:** put the earlier password back in `.env`. Changing the password for good is a planned step of the owner of the platform.
-- **MinIO:** decide which value is right, put it in `.env`, and create MinIO again. Its data stays:
+- **MinIO:** decide which value is right, put it in `.env`, and create MinIO and Trino again. Compose does it for each one whose value changed, and the data stays:
 
   ```bash
-  docker compose up -d --wait postgres minio
+  docker compose --profile lakehouse up -d --wait postgres minio trino
   ```
+
+  When the telemetry stream is in use, start it again too, as in [stream-stopped-or-behind](stream-stopped-or-behind.md).
 
 - **Trino:** copy the password files again and restart Trino:
 

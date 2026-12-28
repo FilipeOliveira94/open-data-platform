@@ -37,7 +37,7 @@ After each write of Bronze and Silver, a check compares the table with what was 
    SQL
    ```
 
-3. For `volume_drop`, set `SOURCE` and `DATASET` and compare the size of the last deliveries:
+3. For `volume_drop`, set `SOURCE` and `DATASET` (from `silver-scd2` the line has only the source, and the log above it names the dataset) and compare the size of the last deliveries:
 
    ```bash
    docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d iceberg' <<SQL

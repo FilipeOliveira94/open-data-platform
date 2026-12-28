@@ -4,21 +4,22 @@ Id: `source-file-rejected`
 
 Error types: `input_rejected`
 
-A drop is a folder with one file per table, a `_manifest.json` that describes them, and a `_SUCCESS` that closes it. The landing checks every file against the manifest before it writes. One wrong file rejects the whole drop, and nothing of it reaches raw.
+A drop is a folder with one file per table, a `_manifest.json` that describes them, and a `_SUCCESS` that closes it. `wait_for_drop` reads the manifest, and `land_drop` checks every file against it before it writes. One wrong file rejects the whole drop, and nothing of it reaches raw.
 
 ## Symptoms
 
-- The task `land_drop` fails once, without a retry, with `step=land-drop error_type=input_rejected`. The message is `<source> <date> v<version>: ` and one of:
+- One of the two tasks fails once, without a retry, with `error_type=input_rejected`. The message is `<source> <date> v<version>: ` and one of:
 
-| Message | Meaning |
-| --- | --- |
-| `<file> is listed in the manifest but missing` | The file is not in the drop |
-| `<file> has N bytes, the manifest says M` | The file has another size |
-| `<file> does not match its manifest SHA-256` | The size is right and the content is not |
-| `<file> has N records, the manifest says M` | The count of records differs |
-| `<file> is unreadable (…)` | The file cannot be read as gzip, CSV or JSON lines |
-| `_manifest.json does not match the SHA-256 in _SUCCESS`, or a message about a field of the manifest | The manifest itself is wrong |
+| `step` | Message | Meaning |
+| --- | --- | --- |
+| `land-drop` | `<file> is listed in the manifest but missing` | The file is not in the drop |
+| `land-drop` | `<file> has N bytes, the manifest says M` | The file has another size |
+| `land-drop` | `<file> does not match its manifest SHA-256` | The size is right and the content is not |
+| `land-drop` | `<file> has N records, the manifest says M` | The count of records differs |
+| `land-drop` | `<file> is unreadable (…)` | The file cannot be read as gzip, CSV or JSON lines |
+| `wait-for-drop` | `_manifest.json does not match the SHA-256 in _SUCCESS`, or a message about a field of the manifest | The manifest itself is wrong |
 
+- After `wait-for-drop`, `land_drop` does not run (`upstream_failed`).
 - A landing that succeeds can reject a **new version of an earlier day**. It writes no failure line. Its log has the same message and `stage=lookback_rejected`.
 - The step `bronze` fails with `a compressed input file is cut short`: a file that is already in raw is damaged.
 
@@ -72,7 +73,7 @@ When `bronze` says that a file in raw is cut short, stop and take it to the owne
 
 - Do not change a file, the manifest or `_SUCCESS` so that they agree. The check would pass on data that is not complete.
 - Do not copy files into the raw bucket by hand, and do not delete raw or Bronze objects.
-- Do not mark `land_drop` as successful. Airflow would start a refresh without the data, and the day would stay a gap.
+- Do not mark `wait_for_drop` or `land_drop` as successful. Airflow would start a refresh without the data, and the day would stay a gap.
 - Do not write to `ingestion_state` or `lakehouse_state` by hand.
 
 ## Verify the fix

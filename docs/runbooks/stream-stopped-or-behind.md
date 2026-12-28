@@ -4,7 +4,7 @@ Id: `stream-stopped-or-behind`
 
 Error types: `stream_stale`, `kafka_data_loss`, `kafka_error`
 
-The service `telemetry-bronze` reads the telemetry topics from Kafka and writes Bronze, day and night, outside Airflow. It keeps its place in a checkpoint. Kafka deletes messages after 72 hours (`ODP_KAFKA_RETENTION_HOURS`), so a stream that is down for less than that loses nothing.
+The service `telemetry-bronze` reads the telemetry topics from Kafka and writes Bronze, day and night, outside Airflow. It keeps its place in a checkpoint. Kafka deletes messages after 72 hours (`ODP_KAFKA_RETENTION_HOURS`), or earlier when a partition grows past its limit in bytes. A stream that is down for less than that loses nothing.
 
 ## Symptoms
 
@@ -58,6 +58,7 @@ The service `telemetry-bronze` reads the telemetry topics from Kafka and writes 
 | --- | --- |
 | `committed_end` at or above `earliest` for every partition | Nothing is lost. The stream can go on |
 | `committed_end` below `earliest` for one | Kafka deleted what is between them |
+| The service runs, `latest` grows, and `progress_at` is old | The service hangs |
 | The service runs, and `latest` does not grow | The producer sends nothing. The stream is not the problem |
 
 ## Next step
@@ -66,6 +67,14 @@ The service `telemetry-bronze` reads the telemetry topics from Kafka and writes 
 
 ```bash
 make telemetry-bronze-up
+```
+
+This also creates a topic that is missing, which is the usual cause of `kafka_error`. If the error comes back, take its line to the owner of the platform.
+
+**The service hangs.** Restart it. A batch that was cut short is read again:
+
+```bash
+docker compose --profile streaming --profile telemetry restart telemetry-bronze
 ```
 
 **Kafka deleted messages.** They cannot be read again. Accept the gap once, and write down its size:

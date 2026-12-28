@@ -75,7 +75,7 @@ The commands use the default names of the buckets and of the catalog database (`
 
 ## Before you run a command
 
-- `Confirm` commands only read. They print names, states and counts, never a secret or the value of a record. Keep it so when you change a query: do not select `business_key`, `detail` or a column of a source table. The full log of a step can quote a value.
+- `Confirm` commands only read data. The two that are `make` targets, `coverage-report` and `dbt-parse`, also start the services they need. They all print names, states and counts, never a secret or the value of a record. Keep it so when you change a query: do not select `business_key`, `detail` or a column of a source table. The full log of a step can quote a value.
 - **`make` targets and other stacks.** A target marked "(stack names)" first removes the **stopped** containers of any other Compose project that has the names `odp-postgres`, `odp-minio`, `odp-kafka` or `odp-debezium`. Volumes stay. When one of them runs, the target stops and names its project: ask before you stop that stack.
 - Do not run a `make live-*` target while `transform_lakehouse` runs. Both write the same tables.
 

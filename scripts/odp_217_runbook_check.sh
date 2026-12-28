@@ -4,7 +4,7 @@
 #
 #   COMPOSE_PROJECT_NAME=odp-217 scripts/odp_217_runbook_check.sh \
 #     setup landing trino dbt disk keys stream summary
-#   COMPOSE_PROJECT_NAME=odp-217 docker compose stop
+#   COMPOSE_PROJECT_NAME=odp-217 docker compose --profile '*' stop
 #
 #   setup    New volumes, services, Airflow, two days of ops drops and one of
 #            finance (scale 0.1). One ops file is 10 bytes short.
@@ -176,6 +176,10 @@ landing() {
   run drop-not-delivered Confirm 3 fails "${DAY_3}"
   need "the drop of the third day arrives" quiet drops ops "${DAY_3}" "${DAY_3}"
   run drop-not-delivered Confirm 2 0 '_SUCCESS'
+  local manifest="bioguardia_ops/export_date=${DAY_3}/export_version=1/_manifest.json"
+  need "its manifest is short" object cut "${manifest}"
+  run drop-not-delivered Confirm 1 fails 'step=wait-for-drop .*error_type=input_rejected'
+  need "its manifest is whole again" object put "${manifest}"
   run drop-not-delivered "Next step" 1 0
   need "the third day landed" until_true 900 day_task "${DAY_3}" land_drop success
   run drop-not-delivered "Verify the fix" 1 0 "${DAY_3}-v1"
@@ -276,7 +280,7 @@ stream() {
   need "the stream reports" until_true 600 progress 60
   sleep 150  # one more trigger, so that Bronze has a commit
   airflow dags unpause telemetry_bronze_hourly > /dev/null
-  run stream-stopped-or-behind "Next step" 5 0
+  run stream-stopped-or-behind "Next step" 6 0
   wait_run telemetry_bronze_hourly "$(last_run telemetry_bronze_hourly)" 600
   need "the hourly report succeeds" test "$(last_state)" = success
   run stream-stopped-or-behind Confirm 3 0 'readings'
@@ -286,6 +290,11 @@ stream() {
   run stream-stopped-or-behind Confirm 1 0 'telemetry-bronze .*Exited'
   run stream-stopped-or-behind Confirm 2 0 'service_log: stopped'
 
+  run stream-stopped-or-behind "Next step" 1 0
+  run stream-stopped-or-behind "Next step" 2 0
+  need "the stream reports after the restart" until_true 600 progress 30
+  quiet "${ALL[@]}" stop telemetry-bronze
+
   sleep 60  # the producer goes on, so there are messages that nobody read
   quiet "${ALL[@]}" stop bioguardia-telemetry
   need "unread messages are deleted" "${ALL[@]}" exec -T kafka bash -c "
@@ -294,10 +303,10 @@ stream() {
   run stream-stopped-or-behind "Next step" 1 0
   need "the service fails" until_true 300 eval \
     '"${ALL[@]}" logs --no-log-prefix telemetry-bronze 2> /dev/null | grep -q error_type=kafka_data_loss'
-  run stream-stopped-or-behind "Next step" 2 0
-  run stream-stopped-or-behind Confirm 2 0 'error_type=kafka_data_loss'
   run stream-stopped-or-behind "Next step" 3 0
-  run stream-stopped-or-behind "Next step" 4 fails 'missing'
+  run stream-stopped-or-behind Confirm 2 0 'error_type=kafka_data_loss'
+  run stream-stopped-or-behind "Next step" 4 0
+  run stream-stopped-or-behind "Next step" 5 fails 'missing'
   run stream-stopped-or-behind "Next step" 1 0
   need "the stream reports again" until_true 600 progress 60
 }

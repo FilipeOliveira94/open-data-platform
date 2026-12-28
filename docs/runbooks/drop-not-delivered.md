@@ -16,7 +16,7 @@ The landing of a day waits for a complete drop: a folder with `_SUCCESS`, whose 
 
 Set `SOURCE` and `EXPORT_DATE`.
 
-1. Ask the landing what it sees. It prints `status=ready`, `waiting` or `overdue`:
+1. Ask the landing what it sees. It prints `status=ready`, `waiting` or `overdue`. With `input_rejected` the drop is there and its manifest is wrong: [source-file-rejected](source-file-rejected.md) or [contract-mismatch](contract-mismatch.md):
 
    ```bash
    docker compose --profile orchestration exec -T airflow-scheduler \

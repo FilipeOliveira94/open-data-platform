@@ -116,6 +116,7 @@ def test_a_runbook_has_its_id_and_the_five_headings(name: str) -> None:
     text = _text(name)
     assert _headings(text) == HEADINGS
     assert f"\nId: `{name}`\n" in text
+    assert _covers(name)
     assert all(_section(text, heading).strip() for heading in HEADINGS)
 
 
