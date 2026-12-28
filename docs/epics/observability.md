@@ -43,6 +43,7 @@ None recorded yet.
 
 ## Limitations
 
+- The [runbooks](../runbooks/README.md) (ODP-217) are read by `pipeline-oncall-agent`, which is evaluated on finding causes by itself. What they must not mention is in `tests/unit/infrastructure/test_runbooks.py`, and they link to no page outside their folder. They do not cover the CDC consumer, which writes no failure line.
 - Stream-specific metrics wait for `cdc-streaming`.
 - The 30 days of the stream service log count from its upload, so a log that waited on the checkpoint volume can exist for up to about 60 days, and stays there while the service never starts ([ODP-220](../architecture/service-log.md#the-30-days)). Nothing alerts on a failed upload.
 - With the telemetry simulator running, that log grows by about 1.2 to 2 MB an hour, up to about 1.4 GB in 30 days (estimated from the size of a trigger, [ODP-236](../architecture/service-log.md#size)).
