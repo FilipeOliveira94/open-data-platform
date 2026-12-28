@@ -103,3 +103,19 @@ Lost events are not written later. Both cases were accepted by Filipe on 2026-12
 ## Checks
 
 `tests/unit/infrastructure/test_lineage.py` covers the content of an event, the planted values and each way to lose one. `tests/unit/ingestion/test_bioguardia_landing_lineage.py` covers each row of "What a `FAIL` names" through the landing's command line, and that a lineage bucket that refuses, is down or hangs changes neither the result nor the files of a landing.
+
+`scripts/odp_235_lineage_check.sh` does it with real landings, and compares the names in the events with the objects in MinIO. On 2026-12-27 and 28, on fresh volumes with BioGuardia drops at scale 0.1:
+
+| Case | Started by | Result |
+| --- | --- | --- |
+| Ops and finance land | Hand | The files read and the raw folders written are exactly those in MinIO: 22 and 29 for ops, 2 and 2 for finance |
+| The same run again | Hand | A second folder; the 46 events of the first attempt unchanged |
+| Lineage bucket refused | Hand | The landing succeeds with the same raw files, and the log counts 46 of 46 events. It took 116 s, against 120 s and 119 s with events |
+| A file with a wrong row count and made-up personal values | Hand | `FAIL` with that file and its raw dataset |
+| Wrong MinIO password | Hand | No event; the count is in the log before the failure line |
+| MinIO paused before the uploads | Hand | The landing succeeds, 5 s later; 45 of 46 events lost and counted |
+| SIGTERM with the files already in raw | Hand | `FAIL` with `terminated`, 22 files and 22 raw datasets |
+| A day that lands | Airflow | The events have Airflow's run id. The sensor that found the drop wrote none |
+| A day without a drop | Airflow | `FAIL` of `wait-for-drop` with `drop_overdue` and the manifest's key |
+
+The 153 events held no secret of the environment and none of the made-up values. The 30-day rule was read back from MinIO with the expiry date of a real event; no event has reached that age yet.
