@@ -325,6 +325,7 @@ stream() {
 
 summary() {
   local missing
+  need "there is a record of what ran" test -s "${OUT}/ran.txt"
   # README: the variables are set by this script.
   missing="$(commands | grep -v '^README|Names in the commands' | grep -vxFf "${OUT}/ran.txt")"
   check "every command of the runbooks ran: $(commands | wc -l) commands" test -z "${missing}"
