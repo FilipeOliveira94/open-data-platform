@@ -37,6 +37,8 @@ Value: a failed run can be traced from its structured logs and lineage to its ca
 | [ODP-220](https://github.com/FilipeOliveira94/open-data-platform/issues/220) | Stream service log in MinIO | observability | infrastructure | v0.5.0 Traceable pipeline failures | Hi/- | Sm/- | Planned |
 | [ODP-221](https://github.com/FilipeOliveira94/open-data-platform/issues/221) | A task stopped from Airflow leaves its step running | lakehouse | fix | v0.5.0 Traceable pipeline failures | Hi/- | Md/- | Planned |
 | [ODP-223](https://github.com/FilipeOliveira94/open-data-platform/issues/223) | A stopped dbt step leaves its statement running in Trino | lakehouse | fix | v0.5.0 Traceable pipeline failures | Hi/- | Md/- | Planned |
+| [ODP-235](https://github.com/FilipeOliveira94/open-data-platform/issues/235) | OpenLineage events: the writer and BioGuardia landing | observability | infrastructure | v0.5.0 Traceable pipeline failures | Hi/- | Lg/- | Planned |
+| [ODP-236](https://github.com/FilipeOliveira94/open-data-platform/issues/236) | Per-task Spark lines out of the kept service log | observability | optimization | v0.5.0 Traceable pipeline failures | Med/- | Sm/- | Planned |
 
 ## Later
 
@@ -100,6 +102,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-168](https://github.com/FilipeOliveira94/open-data-platform/issues/168) | Per-worktree Compose stack: container names and host ports | ci-testing | infrastructure | - | Med/- | Md/- | Planned |
 | [ODP-225](https://github.com/FilipeOliveira94/open-data-platform/issues/225) | Verify skill and product principles for agents | ci-testing | infrastructure | - | Hi/- | Sm/- | Planned |
 | [ODP-226](https://github.com/FilipeOliveira94/open-data-platform/issues/226) | Split an Lg plan only when a part stands on its own | ci-testing | infrastructure | - | Hi/- | Sm/- | Planned |
+| [ODP-237](https://github.com/FilipeOliveira94/open-data-platform/issues/237) | OpenLineage events for telemetry and the other landings | observability | infrastructure | - | Med/- | Md/- | Planned |
 
 ### Security
 

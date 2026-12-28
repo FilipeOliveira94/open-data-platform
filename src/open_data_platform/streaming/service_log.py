@@ -321,25 +321,9 @@ class Reader(threading.Thread):
 
 
 def s3_client(env: Mapping[str, str]) -> Any:
-    from botocore.config import Config
+    from open_data_platform.object_storage import side_client
 
-    from open_data_platform.object_storage import client_from_env
-
-    config = Config(
-        connect_timeout=3, read_timeout=10, retries={"total_max_attempts": 1}
-    )
-    return client_from_env(env, config)
-
-
-def keep_days_rule(days: int = KEEP_DAYS) -> dict[str, Any]:
-    rule = {
-        "ID": f"delete-after-{days}-days",
-        "Status": "Enabled",
-        # Only the log, also when the setting names a bucket with other data.
-        "Filter": {"Prefix": f"{SERVICE}/"},
-        "Expiration": {"Days": days},
-    }
-    return {"Rules": [rule]}
+    return side_client(env)
 
 
 class Uploader(threading.Thread):
@@ -410,8 +394,11 @@ class Uploader(threading.Thread):
                 self._try(f"upload of the start {folder.name}", send)
 
     def _set_rule(self, client: Any) -> None:
+        from open_data_platform.object_storage import keep_days_rule
+
         client.put_bucket_lifecycle_configuration(
-            Bucket=self._bucket, LifecycleConfiguration=keep_days_rule()
+            Bucket=self._bucket,
+            LifecycleConfiguration=keep_days_rule(f"{SERVICE}/", KEEP_DAYS),
         )
 
     def _send_left(self, client: Any, folder: Path) -> None:

@@ -1,0 +1,123 @@
+# Lineage events
+
+[ODP-235](https://github.com/FilipeOliveira94/open-data-platform/issues/235), epic [`observability`](../epics/observability.md). Code: `src/open_data_platform/lineage.py` and, for the landing, `src/open_data_platform/ingestion/bioguardia/landing_lineage.py`.
+
+A step writes [OpenLineage](https://openlineage.io) events that say which files and tables it read and wrote, and which one failed. They are JSON objects in MinIO, so a reader needs no lineage server. `pipeline-oncall-agent` reads them, with the read-only account of ODP-218.
+
+## Which steps write events
+
+| Step | Events |
+| --- | --- |
+| `land-drop` (BioGuardia ops and finance) | The step, and one run per table file it landed or rejected |
+| `wait-for-drop` | Only when it gives up: nothing while it waits, and nothing when the drop is there |
+| Bronze, Silver and Gold | None yet: [ODP-57](https://github.com/FilipeOliveira94/open-data-platform/issues/57) |
+| The landings of Olist, DummyJSON, IBGE, storefront and `olist_synth_cdc`; `landing-report`, `telemetry-silver` and its checks | None: [ODP-237](https://github.com/FilipeOliveira94/open-data-platform/issues/237) |
+| The CDC consumer and the `telemetry-bronze` stream | None. Out of scope since 2026-12-02 |
+
+## Where
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `ODP_LINEAGE_BUCKET` | `odp-lineage` | The bucket. It holds nothing else. The first step that writes an event creates it |
+
+```text
+runs/<dag_id>/<run id>/<step>/<start of the attempt, UTC>/<number>-<START|COMPLETE|FAIL>-<job>.json
+runs/ingest_bioguardia_ops/scheduled__2026-12-03T03_00_00_00_00/land-drop/2026-12-03T05:00:12.345Z/0003-COMPLETE-land-drop.bioguardia_ops.incidents.json
+```
+
+- `<dag_id>` is `make` for a step started by hand.
+- In the key, characters of the run id other than letters, digits, `.`, `_` and `-` are `_`. The event has the run id unchanged.
+- Every attempt has its own folder. A retry never changes an earlier one.
+
+Each step writes a lifecycle rule for the keys under `runs/`, so MinIO deletes an event about 30 days after it was written. The rule replaces any other lifecycle rule of the bucket.
+
+## What is in an event
+
+**Runs.** The step has one run. Each dataset it lands has another, whose `parent` facet names the step's run. Inputs and outputs are on the dataset runs: on the step itself, a landing of 25 tables would seem to make each table from every file. The step's run has them only on `FAIL`.
+
+**The facet `odp_run`** joins an event to the [failure line](failure-log.md) and to `lakehouse_state.step_runs`:
+
+| Field | Value |
+| --- | --- |
+| `run_id`, `step`, `source_id`, `error_type` | As in the failure line. `error_type` is empty when nothing failed |
+| `layer` | `raw` for the landing, whose failure line has no layer |
+| `dag_id` | The Airflow DAG, or `make` |
+| `dataset` | Empty on the step's own run |
+| `status` | `ran` or `failed`; empty on `START` |
+
+OpenLineage's own `runId` must be a UUID. It is derived from the DAG, the run id, the step, the dataset and the start of the attempt and of the drop, so each `runId` has one `START` and at most one end, also when a landing takes the drops of two days. An event has no error message: that is in the failure line.
+
+**Datasets**
+
+| Dataset | `namespace` | `name` |
+| --- | --- | --- |
+| A file of a drop | `s3://odp-landing` | The object key |
+| A raw dataset | `s3://odp-raw` | `raw/<source>/<table>`. The `subset` facet has the delivery, as `dt=…/execution_id=…` |
+| Its quarantine sidecar, when the file had findings | `s3://odp-raw` | `quarantine/<source>/<table>`, with the same `subset` |
+
+The manifest of a drop is the dataset `export_manifest`.
+
+**What a `FAIL` names**
+
+| The step fails | Inputs | Outputs it was to write |
+| --- | --- | --- |
+| `land-drop`, on a file | That file | Its raw dataset |
+| `land-drop`, on the manifest, or with no complete drop | The manifest's key | Every raw dataset of the drop |
+| `land-drop`, while it checks or writes a drop: S3, the coverage, SIGTERM | Every file of the drop | Every raw dataset of the drop |
+| `wait-for-drop`, on a rejected manifest. In Airflow, `land-drop` then never runs | The manifest's key | Every raw dataset of the drop |
+| `wait-for-drop`, on an overdue drop | The manifest's key | None: there is no released drop |
+| Before a drop is chosen: login, S3, a setting | None | None |
+
+When no version of a drop is complete, the manifest's key is that of version 1. In `land-drop`, a rejected file or manifest also has a run of its own that fails, with the same names.
+
+A landing can succeed and reject a corrected version of an earlier day. The step's run is then `COMPLETE`, and the run of the rejected dataset is `FAIL`.
+
+**When is a dataset `COMPLETE`?** After its whole drop landed and the coverage ledger has it. When a landing stops halfway, no dataset of that drop is `COMPLETE`, although some of its files may be in raw. The retry writes them again.
+
+## What is never in an event
+
+Every event is built from names, times and ids. There is no field for a row, SQL, a setting, an environment variable or an error message. Before an event is written, each text in it is checked:
+
+- A character other than letters, digits and `_ . : / = ~ + -` stops the event.
+- So does a secret of the step's environment (8 characters or more), a CPF or an e-mail. Any number of 11 digits looks like a CPF.
+
+A stopped event is counted in the task log, without the text. Generated UUIDs are not checked, because 11 digits in one would look like a CPF.
+
+Airflow's own OpenLineage provider is in the image. `AIRFLOW__OPENLINEAGE__DISABLED` keeps it off: its events can hold the source code of a task, and for our tasks it does not know the datasets.
+
+## When an event is missing
+
+Lineage never fails a step. A separate thread uploads the events and stops after the first upload that fails. The step waits for it only at its end, for at most 5 seconds, and ignores SIGTERM meanwhile: what it did is done, and a stop must not change how it ends. The task log then has one line, before the failure line if there is one:
+
+```text
+lineage: 12 of 40 events not written: s3_unavailable
+```
+
+| What you see | Meaning |
+| --- | --- |
+| `START` without an end, and the task still runs | It is working |
+| `START` without an end, and the task has ended | The process was killed (SIGKILL, power loss), or the events were lost. Look at the task log |
+| No folder for an attempt | The step has no events (first table), or all were lost. Look at the task log |
+
+Lost events are not written later. Both cases were accepted by Filipe on 2026-12-27.
+
+## Checks
+
+`tests/unit/infrastructure/test_lineage.py` covers the content of an event, the planted values and each way to lose one. `tests/unit/ingestion/test_bioguardia_landing_lineage.py` covers each row of "What a `FAIL` names" through the landing's command line, and that a lineage bucket that refuses, is down or hangs changes neither the result nor the files of a landing.
+
+`scripts/odp_235_lineage_check.sh` does it with real landings, and compares the names in the events with the objects in MinIO. On 2026-12-27 and 28, on fresh volumes with BioGuardia drops at scale 0.1:
+
+| Case | Started by | Result |
+| --- | --- | --- |
+| Ops and finance land | Hand | The files read and the raw folders written are exactly those in MinIO: 22 and 29 for ops, 2 and 2 for finance |
+| The same run again | Hand | A second folder; the 46 events of the first attempt unchanged |
+| Lineage bucket refused | Hand | The landing succeeds with the same raw files, and the log counts 46 of 46 events. It took 116 s, against 120 s and 119 s with events |
+| A file with a wrong row count and made-up personal values | Hand | `FAIL` with that file and its raw dataset |
+| Wrong MinIO password | Hand | No event; the count is in the log before the failure line |
+| MinIO paused before the uploads | Hand | The landing succeeds, 5 s later; 45 of 46 events lost and counted |
+| SIGTERM with the files already in raw | Hand | `FAIL` with `terminated`, 22 files and 22 raw datasets |
+| A day that lands | Airflow | The events have Airflow's run id. The sensor that found the drop wrote none |
+| A day without a drop | Airflow | `FAIL` of `wait-for-drop` with `drop_overdue` and the manifest's key |
+| A manifest that names a wrong number of tables | Airflow | `FAIL` of `wait-for-drop` with `input_rejected`, the manifest's key and the 22 raw datasets. `land-drop` does not run, and raw is unchanged |
+
+The last case is not in the script; it was run by hand, beside another day that lands. The 201 events held no secret of the environment and none of the made-up values. The 30-day rule was read back from MinIO with the expiry date of a real event; no event has reached that age yet.

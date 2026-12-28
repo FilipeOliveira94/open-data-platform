@@ -74,12 +74,13 @@ from open_data_platform.ingestion.writer import (
     write_completion_marker,
     write_raw_object,
 )
-from open_data_platform.step_failure import report
+from open_data_platform.step_failure import current_run_id, report
 
 if TYPE_CHECKING:
     from botocore.client import BaseClient
 
     from open_data_platform.contracts.model import DataContract
+    from open_data_platform.ingestion.bioguardia.landing_lineage import LandingLineage
 
 MANIFEST_NAME = "_manifest.json"
 SUCCESS_NAME = "_SUCCESS"
@@ -98,12 +99,17 @@ _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 class LandingError(ValueError):
     """The landing could not run. Names the step, never a record value."""
 
+    # Its lineage names the manifest of the drop (landing_lineage.py).
+    about_the_drop = False
+
 
 class DropRejected(LandingError):
     """The drop failed a manifest check; nothing of it landed.
 
     ``dataset`` is the table of the file at fault, when there is one.
     """
+
+    about_the_drop = True
 
     def __init__(self, message: str, dataset: str = "") -> None:
         super().__init__(message)
@@ -113,9 +119,13 @@ class DropRejected(LandingError):
 class DropNotReady(LandingError):
     """No complete, released version of the export date exists yet."""
 
+    about_the_drop = True
+
 
 class DropOverdue(LandingError):
     """The release deadline passed with no released drop."""
+
+    about_the_drop = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,16 +316,21 @@ def ready_drop(
     *,
     now: datetime,
     version: int | None = None,
+    lineage: LandingLineage | None = None,
 ) -> Drop | None:
     """The newest complete drop of the date released by ``now``, or None.
 
     A newer version that is not released yet does not hide a released one,
     and is never returned. ``version`` asks for one version only.
     """
+    if lineage:
+        lineage.looking_for(export_date, version or 1, contracts)
     versions = list_versions(client, bucket, source_id, export_date)
     if version is not None:
         versions = tuple(v for v in versions if v == version)
     for candidate in sorted(versions, reverse=True):
+        if lineage:
+            lineage.looking_for(export_date, candidate, contracts)
         drop = read_drop(client, bucket, source_id, export_date, candidate, contracts)
         if drop.released_at <= now:
             return drop
@@ -336,13 +351,16 @@ def drop_status(
     contracts: Mapping[str, DataContract],
     *,
     now: datetime,
+    lineage: LandingLineage | None = None,
 ) -> str:
     """``ready``, ``waiting``, or ``overdue`` (the sensor's three outcomes).
 
     Overdue means no released drop by the expected release time plus
     ``RELEASE_DEADLINE``; in a catchup an old missing date is overdue at once.
     """
-    if ready_drop(client, bucket, source_id, export_date, contracts, now=now):
+    if ready_drop(
+        client, bucket, source_id, export_date, contracts, now=now, lineage=lineage
+    ):
         return "ready"
     _, window_end = bioguardia.export_window(export_date)
     deadline = (
@@ -634,6 +652,7 @@ def land(
     version: int | None = None,
     lookback_days: int = bioguardia.LOOKBACK_DAYS,
     contracts: Sequence[DataContract] | None = None,
+    lineage: LandingLineage | None = None,
 ) -> LandResult:
     """Land the export date's drop, then any newer released version of the
     previous ``lookback_days`` dates (a version 2).
@@ -658,6 +677,7 @@ def land(
         by_table,
         now=now,
         version=version,
+        lineage=lineage,
     )
     if drop is None:
         msg = f"{source_id} {export_date.isoformat()}: no complete, released drop"
@@ -674,6 +694,7 @@ def land(
         coverage=coverage,
         dag_id=dag_id,
         airflow_run_id=airflow_run_id,
+        lineage=lineage,
     )
     skipped: list[str] = []
     rejected: list[str] = []
@@ -684,7 +705,13 @@ def land(
             continue
         try:
             candidate = ready_drop(
-                client, landing_bucket, source_id, earlier, by_table, now=now
+                client,
+                landing_bucket,
+                source_id,
+                earlier,
+                by_table,
+                now=now,
+                lineage=lineage,
             )
             if candidate is None or candidate.version < 2:
                 continue
@@ -703,6 +730,7 @@ def land(
                 coverage=coverage,
                 dag_id=dag_id,
                 airflow_run_id=airflow_run_id,
+                lineage=lineage,
             )
         except DropRejected as exc:
             # The date's own drop has landed; a bad later version of an
@@ -710,6 +738,8 @@ def land(
             # must not fail every run of the next week. A manual run with
             # --export-version lands it after a fix, or fails with exit 77.
             log_failure(exc)
+            if lineage:
+                lineage.drop_rejected(exc)
             rejected.append(execution_id_of(earlier, max(versions)))
             continue
         landed.append(candidate.execution_id)
@@ -786,7 +816,10 @@ def _verify_and_write(
     coverage: CoverageSink | None,
     dag_id: str | None,
     airflow_run_id: str | None,
+    lineage: LandingLineage | None,
 ) -> None:
+    if lineage:
+        lineage.drop_started(drop)
     log_stage(
         "drop_started",
         source_id=drop.source_id,
@@ -806,6 +839,8 @@ def _verify_and_write(
             dag_id=dag_id,
             airflow_run_id=airflow_run_id,
         )
+    if lineage:
+        lineage.drop_landed(verified)
 
 
 # --- Helpers -------------------------------------------------------------------
@@ -1064,6 +1099,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     configure_cli_logging()
     env = os.environ
+    from open_data_platform.ingestion.bioguardia.landing_lineage import LandingLineage
+
+    run_id = current_run_id()
+    lineage = LandingLineage(
+        env, step=STEPS[args.command], source_id=args.source, run_id=run_id
+    )
     try:
         export_date = (
             args.export_date
@@ -1083,6 +1124,7 @@ def main(argv: list[str] | None = None) -> int:
                 export_date,
                 _contracts_for(args.source, None),
                 now=now,
+                lineage=lineage,
             )
             log_stage(
                 "drop_status",
@@ -1103,6 +1145,7 @@ def main(argv: list[str] | None = None) -> int:
 
             coverage = PostgresCoverageLedger(env)
         work_root = env.get("ODP_BIOGUARDIA_LANDING_WORK_DIR") or None
+        lineage.start()
         result = land(
             client,
             landing_bucket=landing_bucket,
@@ -1119,15 +1162,18 @@ def main(argv: list[str] | None = None) -> int:
             airflow_run_id=args.airflow_run_id or None,
             version=args.export_version,
             lookback_days=args.lookback_days,
+            lineage=lineage,
         )
     except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001
         if isinstance(exc, (LandingError, CoverageError)):
             log_failure(exc)
+        (lineage.ended if args.command == "land" else lineage.gave_up)(exc)
         report(
             exc,
             step=STEPS[args.command],
             source_id=args.source,
             dataset=getattr(exc, "dataset", ""),
+            run_id=run_id,
         )
         return next(
             (code for kind, code in _EXIT_CODES.items() if isinstance(exc, kind)), 1
@@ -1140,6 +1186,7 @@ def main(argv: list[str] | None = None) -> int:
         already_landed=",".join(result.skipped) or "-",
         lookback_rejected=",".join(result.rejected) or "-",
     )
+    lineage.ended()
     return 0
 
 

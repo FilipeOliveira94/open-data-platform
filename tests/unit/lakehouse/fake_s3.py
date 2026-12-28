@@ -31,6 +31,9 @@ class FakeS3:
     def create_bucket(self, *, Bucket: str) -> None:
         self.buckets.add(Bucket)
 
+    def put_bucket_lifecycle_configuration(self, **kwargs: object) -> None:
+        self.rules = kwargs
+
     def put_object(self, **kwargs: object) -> None:
         bucket = str(kwargs["Bucket"])
         key = str(kwargs["Key"])

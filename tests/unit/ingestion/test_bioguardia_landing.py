@@ -812,7 +812,8 @@ def cli(monkeypatch: pytest.MonkeyPatch, capfd):
 
     def run(client: object, command: str, day: date, *more: str):
         monkeypatch.setattr(
-            "open_data_platform.object_storage.client_from_env", lambda _env: client
+            "open_data_platform.object_storage.client_from_env",
+            lambda _env, _config=None: client,
         )
         argv = [command, "--source", OPS, "--export-date", day.isoformat(), *more]
         status = landing.main(argv)

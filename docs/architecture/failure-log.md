@@ -22,7 +22,7 @@ It is the last line the step's process writes, on stderr. Airflow stores it in t
 
 - **The wrapper's line.** The wrapper names a file in `ODP_FAILURE_LINE_FILE`, and the step creates it after its line. When a failed step left no file (SIGKILL, a failed import), the wrapper writes the line in the task log: `unexpected` with the signal or exit status, or `terminated` when the step was stopped.
 - **The service.** `telemetry_bronze_service.py` starts the Spark job and writes the line when the job fails or is killed. Docker restarts the service, so a cause that stays gives one line per start. `docker stop` writes none. The service's log, this line included, is [kept in MinIO](service-log.md) (ODP-220).
-- **A rejected correction is not a failure.** A landing that succeeds and rejects a new version of an earlier day writes no line. The reason is in its log as `<source> <date> v2: <what is wrong>`, and nowhere else.
+- **A rejected correction is not a failure.** A landing that succeeds and rejects a new version of an earlier day writes no line. The reason is in its log as `<source> <date> v2: <what is wrong>`, and nowhere else. The [lineage events](lineage.md) name the rejected file, without the reason.
 - **Limit.** The other ingestion DAGs (Olist, DummyJSON, IBGE, storefront, `olist_synth_cdc`) have only the wrapper's line, which gives the exit status and no cause. The CDC consumer has none.
 
 ## Fields
@@ -46,7 +46,7 @@ For `medallion_build`, `lakehouse_state.step_runs` stores the same `error_type` 
 
 `run_id` is the run of the step. An `execution_id` in landing and Bronze names one delivery of data: by default it is built from the run id of the landing, and a later run can read it. The line does not hold it.
 
-Airflow run ids repeat between DAGs: the ops and finance landings of a day have the same one. The key of a failure is the DAG (in the path of the task log), `run_id`, `step` and `source_id`.
+Airflow run ids repeat between DAGs: the ops and finance landings of a day have the same one. The key of a failure is the DAG (in the path of the task log), `run_id`, `step` and `source_id`. The [lineage events](lineage.md) of a step have the same four values, and name the files and tables it read and wrote.
 
 The run id has two spellings:
 
