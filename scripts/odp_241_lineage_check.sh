@@ -2,19 +2,20 @@
 # ODP-241 live evidence: the lineage events of Bronze and Silver.
 #
 #   export ENV_FILE=<main checkout>/.env COMPOSE_PROJECT_NAME=odp-241
-#   scripts/odp_241_lineage_check.sh setup nothing refresh failed values
+#   scripts/odp_241_lineage_check.sh setup nothing refresh failed spark values
 #   docker compose -p odp-241 stop
 #
 #   nothing  Airflow, with an empty raw bucket: which steps are skipped.
 #   refresh  Airflow, with one drop. Bronze is stopped after its first tables and
 #            starts again. The events against the landing's and against Trino.
-#   failed   By hand, with a second drop: Silver before the Bronze checks, the
-#            checks with a lineage bucket that is refused, and Silver with too
-#            little memory.
+#   failed   By hand, with a second drop: Silver before the Bronze checks, and the
+#            checks with a lineage bucket that is refused.
+#   spark    By hand: Silver with too little memory for Spark to start, and with a
+#            column of `incidents` dropped in this project's own table.
 #   values   No secret, and no value of the people in the drops, in an event.
 #
 # An override renames the containers, so no other project's container is
-# touched. Every table is a Spark start: the whole check takes about 40 minutes.
+# touched. Every table is a Spark start: the whole check takes about 25 minutes.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 OUT=".local/odp-241"
@@ -137,21 +138,33 @@ failed() {
   by_hand 0 second bronze-checks -e ODP_LINEAGE_BUCKET=Not_A_Bucket
   check "refused bucket: the log counts the lost events" grep -E '^lineage: 2 of 2 events not written: s3_' "${OUT}/second-bronze-checks.err"
   same "refused bucket: open Bronze checks" 0 "$(open_checks bronze | grep -c .)"
-  by_hand 1 memory silver -e ODP_SPARK_DRIVER_MEMORY=480m
-  check "memory: FAIL of the table in work" events failed memory silver 1 spark_out_of_memory
-  check "memory: the same id, step, type and table as the line" events line memory silver 1 "$(line memory-silver)"
   by_hand 0 second storage
   check "storage" events step second storage 1 ran
 }
 
+silver_fails() {  # silver_fails <run id> <error type> [docker flags...]
+  local run="$1" kind="$2"; shift 2
+  by_hand 1 "${run}" silver "$@"
+  check "${run}: FAIL of the table in work" events failed "${run}" silver 1 "${kind}"
+  check "${run}: the same id, step, type and table as the line" events line "${run}" silver 1 "$(line "${run}-silver")"
+}
+spark() {
+  # 450 MB is the least that Spark starts with.
+  pgq "${CATALOG_DB}" "DELETE FROM lakehouse_state.silver_applied_objects WHERE dataset = 'incidents' AND dt = '2026-11-29'" > /dev/null
+  silver_fails no-start spark_error -e ODP_SPARK_DRIVER_MEMORY=440m
+  need "Silver incidents loses a column" trino "ALTER TABLE iceberg.silver.bioguardia_ops__incidents DROP COLUMN notes"
+  silver_fails no-column spark_missing_object
+  check "no-column: the other tables stay complete" test "$(events count no-column silver FAIL)" = 1
+}
+
 values() { check "no secret and no value of a person in an event" events people; }
 
-(( $# )) || { sed -n '2,17p' "$0"; exit 2; }
+(( $# )) || { sed -n '2,19p' "$0"; exit 2; }
 for step in "$@"; do
   SCENARIO="${step}"
   log "== ${step}"
   case "${step}" in
-    setup | nothing | refresh | failed | values) "${step}" ;;
+    setup | nothing | refresh | failed | spark | values) "${step}" ;;
     *) echo "unknown step: ${step}" >&2; exit 2 ;;
   esac
   log "== ${step}: ${FAILURES} failed checks"

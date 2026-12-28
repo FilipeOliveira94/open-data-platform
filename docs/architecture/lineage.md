@@ -140,3 +140,18 @@ Lost events are not written later. Both cases were accepted by Filipe on 2026-12
 | A manifest that names a wrong number of tables | Airflow | `FAIL` of `wait-for-drop` with `input_rejected`, the manifest's key and the 22 raw datasets. `land-drop` does not run, and raw is unchanged |
 
 The last case is not in the script; it was run by hand, beside another day that lands. The 201 events held no secret of the environment and none of the made-up values. The 30-day rule was read back from MinIO with the expiry date of a real event; no event has reached that age yet.
+
+`scripts/odp_241_lineage_check.sh` does it for Bronze and Silver, and compares the names with the landing's events and with Trino. On 2026-12-28, on fresh volumes with two BioGuardia ops drops at scale 0.1:
+
+| Case | Started by | Result |
+| --- | --- | --- |
+| Nothing in raw | Airflow | `bronze` and `silver` are `skipped`. Airflow never ran their check tasks, and they have no event |
+| Bronze cleared while it runs | Airflow | First try: 3 tables `COMPLETE`, and `FAIL` with `terminated` for the table in work. Second try, in its own folder: the other 19 |
+| The rest of that run, to the Silver checks | Airflow | Bronze read the 29 deliveries that the landing wrote, 7 of them sidecars. It wrote 22 tables and Silver 22, with the names in Trino. The five `*_scd2` tables are in no event |
+| Silver before the Bronze checks | Hand | `FAIL` with `blocked_by_check` and the 22 Bronze tables with an open check |
+| Bronze checks with the lineage bucket refused | Hand | They pass, and the log counts 2 of 2 events |
+| Silver with too little memory for Spark to start | Hand | `FAIL` with `spark_error`, the Bronze table and the Silver table |
+| Silver `incidents` without one of its columns | Hand | `FAIL` with `spark_missing_object`. The inputs are the Bronze table and `deleted_records`, which Spark had read |
+| Silver stopped while MinIO is paused | Hand | It ended after 5.4 s: 3 of 4 events lost and counted, then the failure line, and the `step_runs` row |
+
+In each failure by hand but the last, a script compared the failure line with the events: the same ids, type and table. The last case is not in the script. The 307 events held no secret and none of the 48,432 names, CPFs, e-mails and phones in the drops.
