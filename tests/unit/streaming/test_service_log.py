@@ -33,6 +33,7 @@ FAILURE = "event=step_failed run_id=x step=telemetry-bronze error_type=spark_err
 NOON = datetime(2026, 12, 27, 12, 0, 5, 678_000, tzinfo=UTC)
 STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z"
 HOUR = "2026-12-27T12Z.log"
+FIXTURES = Path(__file__).parents[2] / "fixtures"
 
 
 class Bucket:
@@ -487,7 +488,7 @@ def test_a_folder_that_cannot_be_made_does_not_stop_the_service(
     assert "out\n" in out and "the end of the log was not kept" in out
 
 
-# -- Kafka's seek messages ----------------------------------------------------
+# -- the messages that are left out -------------------------------------------
 
 CONSUMER = "[Consumer clientId=consumer-1, groupId=spark-kafka-source-1] "
 SEEKS = [
@@ -522,6 +523,45 @@ def test_only_kafkas_seek_messages_are_left_out_and_counted(root) -> None:
         "service_log: 1 Kafka seek messages left out since 2026-12-27T13:00:05.678Z",
         "service_log: stopped",
     ]
+
+
+def test_a_failed_task_is_kept_and_the_info_lines_about_tasks_are_not(root) -> None:
+    """Printed by Spark 3.5.8: a failed write to Iceberg and a lost shuffle file.
+
+    Stack traces and the path of the shuffle file are shortened.
+    """
+    lines = (FIXTURES / "service_log" / "failed_tasks.txt").read_text().splitlines()
+    lines += [lines[0], *lines[6:9]]  # a trace right after a line that is left out
+    clock = Clock()
+    log = make_log(root, clock)
+    add(log, *lines, SEEKS[0])
+    clock.now += timedelta(minutes=1)
+    add(log, lines[0])  # counted since the first one
+    log.close("stopped")
+    [(path, *_)] = log.files()
+    kept = [line[25:] for line in path.read_text().splitlines()]
+    classes = "TaskSetManager|ShuffleBlockFetcherIterator|Executor|DataWritingSparkTask"
+    left_out = [line for line in lines if re.search(f" INFO ({classes}): ", line)]
+    assert set(re.findall(f" INFO ({classes}): ", "\n".join(left_out))) == {
+        *classes.split("|")
+    }
+    # The warnings, the errors, their traces and the other INFO lines, in order.
+    assert kept == [line for line in lines if line not in left_out] + [
+        f"service_log: {len(left_out) + 1} Spark task messages left out since"
+        " 2026-12-27T12:00:05.678Z",
+        "service_log: 1 Kafka seek messages left out since 2026-12-27T12:00:05.678Z",
+        "service_log: stopped",
+    ]
+    text = "\n".join(kept)
+    for name in classes.split("|"):
+        assert f" ERROR {name}: " in text
+    assert " WARN TaskSetManager: Lost task 1.0 in stage 0.0 (TID 1)" in text
+    # Spark's INFO line on a repeated failure goes; its error and trace stay.
+    assert any("Lost task 3.0" in line and "[duplicate 2]" in line for line in left_out)
+    assert (
+        "ERROR Executor: Exception in task 3.0 in stage 0.0 (TID 3)\n"
+        "java.lang.RuntimeException: planted failure\n\tat org.apache.spark"
+    ) in text
 
 
 # -- the service itself -------------------------------------------------------

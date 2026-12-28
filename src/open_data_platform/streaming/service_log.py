@@ -57,11 +57,21 @@ PIPE_WAIT = 2.0
 START_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # Lines that are written also when there is no room for others.
 MUST = (b"event=step_failed ", b"service_log: ")
-# Kafka logs several of these per 500 rows: 95% of the log of a catch-up.
-SEEK = re.compile(
-    rb"\d\d/\d\d/\d\d \d\d:\d\d:\d\d INFO (?:SubscriptionState|KafkaConsumer): "
-    rb"\[Consumer [^\]]*\] (?:Seeking to |Resetting offset for partition )"
-)
+# Lines that are left out and counted, by what the count calls them.
+INFO = rb"\d\d/\d\d/\d\d \d\d:\d\d:\d\d INFO "
+LEFT_OUT = {
+    # Kafka logs several of these per 500 rows: 95% of the log of a catch-up.
+    "Kafka seek messages": re.compile(
+        INFO + rb"(?:SubscriptionState|KafkaConsumer): "
+        rb"\[Consumer [^\]]*\] (?:Seeking to |Resetting offset for partition )"
+    ),
+    # Spark logs several per task: 95% of a trigger's log (ODP-236). A task that
+    # fails is also a WARN or an ERROR of these classes, which stays.
+    "Spark task messages": re.compile(
+        INFO + rb"(?:TaskSetManager|ShuffleBlockFetcherIterator|Executor"
+        rb"|DataWritingSparkTask): "
+    ),
+}
 
 
 def utc_now() -> datetime:
@@ -156,7 +166,7 @@ class ServiceLog:
         # Lines that must not be lost and could not be written yet.
         self._owed: list[bytes] = []
         self._lost: list[Any] = [0, "", ""]  # count, first and last time
-        self._seeks: list[Any] = [0, ""]
+        self._left_out: dict[str, tuple[int, str]] = {}  # kind: count, first time
 
     def add(self, lines: Sequence[tuple[bytes, int]]) -> None:
         """Write ``lines``; each has the number of bytes cut from its end."""
@@ -167,8 +177,10 @@ class ServiceLog:
             room = self._room()
             kept = []
             for raw, cut in lines:
-                if SEEK.match(raw):
-                    self._seeks = [self._seeks[0] + 1, self._seeks[1] or now]
+                kind = next((k for k, p in LEFT_OUT.items() if p.match(raw)), None)
+                if kind:
+                    count, since = self._left_out.get(kind, (0, now))
+                    self._left_out[kind] = (count + 1, since)
                 elif room or raw.startswith(MUST):
                     kept.append(self._line(now, raw, cut))
                 else:
@@ -221,11 +233,11 @@ class ServiceLog:
         # Never an earlier hour: its file may be uploaded and gone.
         hour = max(self._hour, f"{now[:13]}Z")
         counts = []
-        seeks_due = self._seeks[0] and (end or (lines and hour != self._hour != ""))
+        left_out_due = end or (lines and hour != self._hour != "")
         lost_due = self._lost[0] and room
-        if seeks_due:
-            text = "{} Kafka seek messages left out since {}".format(*self._seeks)
-            counts.append(_own(now, text))
+        if left_out_due:
+            for kind, (count, since) in self._left_out.items():
+                counts.append(_own(now, f"{count} {kind} left out since {since}"))
         if lost_due:
             text = "{} lines not kept from {} to {}".format(*self._lost)
             counts.append(_own(now, text))
@@ -248,8 +260,8 @@ class ServiceLog:
             return False
         self._hour, self._owed = hour, []
         self._waiting += len(data)
-        if seeks_due:
-            self._seeks = [0, ""]
+        if left_out_due:
+            self._left_out = {}
         if lost_due:
             self._lost = [0, "", ""]
         return True

@@ -33,6 +33,7 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
   3. An event that cannot be written while the step runs is lost, and the task log has the count. Lineage never fails a step.
   4. The telemetry steps and the other sources' landings are left out, for ODP-237.
   5. Two PRs: ODP-235 has the writer and the BioGuardia landing, ODP-57 has Bronze to Gold.
+- 2026-12-27 (Filipe, follow-up of ODP-220): the `INFO` lines of Spark's `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask` are left out of that log and counted too. The cost is that it no longer shows when a task started and ended. A task that failed is still there ([ODP-236](../architecture/service-log.md#what-a-reader-can-rely-on)).
 
 ## Reports
 
@@ -50,7 +51,7 @@ None recorded yet.
 
 - Stream-specific metrics wait for `cdc-streaming`.
 - The 30 days of the stream service log count from its upload, so a log that waited on the checkpoint volume can exist for up to about 60 days, and stays there while the service never starts ([ODP-220](../architecture/service-log.md#the-30-days)). Nothing alerts on a failed upload.
-- With the telemetry simulator running, that log grows by about 26 MB an hour, up to about 19 GB in 30 days (estimated from three triggers). 90% of it is four kinds of Spark `INFO` lines about single tasks ([ODP-220](../architecture/service-log.md#size)).
+- With the telemetry simulator running, that log grows by about 1.2 to 2 MB an hour, up to about 1.4 GB in 30 days (estimated from the size of a trigger, [ODP-236](../architecture/service-log.md#size)).
 - Lineage covers only the BioGuardia landing (ODP-235) until ODP-57 and ODP-237. A missing event is not written later, and nothing alerts on one: the count is only in the task log ([when an event is missing](../architecture/lineage.md#when-an-event-is-missing)).
 
 ## Risks
