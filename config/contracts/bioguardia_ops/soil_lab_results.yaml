@@ -1,9 +1,9 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 3
+contract_version: 4
 source_id: bioguardia_ops
 dataset: soil_lab_results
-description: "Soil analyses for carbon accounting. JSON Lines with nested analytes; values are decimal strings. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
+description: "Soil analyses for carbon accounting. JSON Lines with nested analytes; values are decimal strings. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at). This table has no hard deletes."
 payload_format: jsonl
 compression: gzip
 grain: "One lab result version of a soil sample, delivered on the day the lab sends it: 5 to 30 days after collection; about 3% get a corrected version 10 to 40 days later."
@@ -85,3 +85,5 @@ changelog:
     note: "References on zone_id (in zones): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
   - version: 3
     note: "Valid days (minimum, maximum, inclusive) on collected_on, received_at, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."
+  - version: 4
+    note: "Clarify that the table has no hard deletes (ODP-162)."

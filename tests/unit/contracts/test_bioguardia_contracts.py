@@ -109,6 +109,9 @@ def test_each_contract_change_is_one_version_with_its_note() -> None:
         changes += ["(ODP-188)"] * bool(spec.valid_ranges)
         changes += ["(ODP-189)"] * bool(spec.references)
         changes += ["(ODP-196)"] * bool(spec.day_ranges)
+        if spec.name in {"planting_lots", "soil_lab_results", "infraction_notices"}:
+            changes.append("(ODP-162)")
+            assert contract.description.endswith("This table has no hard deletes.")
         assert contract.contract_version == 1 + len(changes), spec.name
         assert [entry.version for entry in contract.changelog] == list(
             range(1, contract.contract_version + 1)
@@ -116,7 +119,7 @@ def test_each_contract_change_is_one_version_with_its_note() -> None:
         for entry, change in zip(contract.changelog[1:], changes, strict=True):
             assert change in entry.note, spec.name
     versions = Counter(c.contract_version for c in contracts.values())
-    assert versions == {2: 8, 3: 7, 4: 7, 5: 1}
+    assert versions == {2: 8, 3: 5, 4: 8, 5: 2}
     assert contracts["devices"].contract_version == 5
 
 
