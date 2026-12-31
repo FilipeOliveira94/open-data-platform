@@ -92,24 +92,7 @@ A Gold build writes this table last, after every model with a semantic model, so
 - Unit, no stack: `tests/unit/lakehouse/test_bioguardia_semantic_layer.py` (the metric list, boundary and column checks with planted positive controls, time grains, descriptions and grains) and `test_dbt_exec.py`.
 - Parse: `make dbt-parse` writes `semantic_manifest.json` with every semantic model and metric.
 - Live: build the spines once (`docker compose --profile lakehouse run --rm -T spark python -m open_data_platform.lakehouse.dbt_exec build --select bioguardia_time_spine_day bioguardia_time_spine_hour --project-dir /opt/odp/repo/dbt --profiles-dir /opt/odp/repo/dbt --target-path /opt/odp/work/dbt-target --log-path /opt/odp/work/dbt-logs`), then `uv run pytest -m integration -s tests/integration/lakehouse/test_bioguardia_metrics_live.py`. It runs `mf validate-configs`, compares one metric per mart (plus richness, a ratio by zone, slices by reserve and taxon group, and the carbon stocks at the latest measured month, also over a period that ends in an unmeasured one) against hand-written aggregates as the read-only user, runs the carbon stock SQL over planted zone-months, runs one `mf query` end to end, and checks that every mart time column sits on its grain inside the spines. Only counts, totals, one period's dates and the planted values leave Trino.
-
-### Naive occupancy live verification (ODP-193)
-
-Use a local stack with the ODP-175 Gold data or an equivalent mart of about
-381,000 rows. First run the occupancy case by itself, then run the whole metric
-module against the same data.
-
-```sh
-uv run pytest -m integration -s --durations=1 \
-    'tests/integration/lakehouse/test_bioguardia_metrics_live.py::test_metric_matches_a_direct_aggregate_of_the_mart[bioguardia_naive_occupancy]'
-uv run pytest -m integration -s tests/integration/lakehouse/test_bioguardia_metrics_live.py
-```
-
-Record the mart row count, the occupancy query's Trino elapsed time and
-mismatch count, and the full module's pass and skip counts. The comparison
-must finish within its 300-second query limit with zero mismatches. The
-planted-group cases verify mismatch detection separately from the mart-scale
-run.
+- Comparison: both sides are unioned and grouped by the keys, because Trino plans a join on `is not distinct from` as a nested loop (ODP-193). A group differs when either side lacks it, repeats it or has another value. `tests/unit/lakehouse/test_bioguardia_metric_comparison.py` runs the statement on planted groups without a stack.
 
 ## Adding a metric
 

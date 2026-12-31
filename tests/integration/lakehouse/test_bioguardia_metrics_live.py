@@ -25,7 +25,7 @@ import io
 import os
 import re
 import subprocess
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
@@ -537,8 +537,15 @@ def compiled_sql(
     return mapped
 
 
-def _differences(check: Check, sql: str) -> tuple[int, int, str]:
-    """(rows that differ, reference rows, reference total) for one check."""
+def comparison_query(check: Check, sql: str) -> str:
+    """One row, ``differing|reference rows|reference total``, for one check.
+
+    Both sides are tagged, unioned and grouped by the keys: GROUP BY treats
+    NULL keys as equal, and a join on ``is not distinct from`` is a nested loop
+    in Trino. A group differs unless each side has exactly one row for it and
+    the values match. Without keys there is no GROUP BY, so the one group
+    exists even when a side is empty.
+    """
     keys = [f"k{i}" for i in range(len(check.group_by))]
     mf_cols = ", ".join(
         [
@@ -546,61 +553,43 @@ def _differences(check: Check, sql: str) -> tuple[int, int, str]:
             f'"{check.metric}" as v',
         ]
     )
-    ref_cols = ", ".join([*keys, "v"])
-    occupancy = check.metric == "bioguardia_naive_occupancy"
-    mf_value, ref_value = ("mf_v", "ref_v") if occupancy else ("m.v", "r.v")
+    cols = ", ".join([*keys, "v"])
+    group_by = f"group by {', '.join(keys)}" if keys else ""
     if check.exact:
-        same = f"{mf_value} is not distinct from {ref_value}"
+        same = "mf_v is not distinct from ref_v"
     else:
         same = (
-            f"({mf_value} is null and {ref_value} is null) or "
-            f"abs({mf_value} - {ref_value}) <= {DOUBLE_TOLERANCE} * "
-            f"greatest(abs({mf_value}), abs({ref_value}), 1e-12)"
+            "(mf_v is null and ref_v is null) or abs(mf_v - ref_v) <= "
+            f"{DOUBLE_TOLERANCE} * greatest(abs(mf_v), abs(ref_v), 1e-12)"
         )
-    if occupancy:
-        key_cols = ", ".join(keys)
-        # GROUP BY pairs NULL keys without Trino's nested-loop full join.
-        # Count input rows separately from values so NULL still means present.
-        # Each side must supply exactly one row per week, zone and species.
-        pairing = f"""
-          tagged as (
-            select {key_cols}, v, true as from_mf from mf
-            union all
-            select {key_cols}, v, false as from_mf from ref
-          ),
-          paired as (
-            select case when count_if(from_mf) = 1 then 1 end as in_mf,
-                   case when count_if(not from_mf) = 1 then 1 end as in_ref,
-                   max(v) filter (where from_mf) as mf_v,
-                   max(v) filter (where not from_mf) as ref_v
-            from tagged
-            group by {key_cols}
-          ),
-          joined as (
-            select in_mf, in_ref, coalesce({same}, false) as same from paired
-          )
-        """
-    else:
-        on = " and ".join(f"m.{k} is not distinct from r.{k}" for k in keys) or "true"
-        pairing = f"""
-          joined as (
-            select m.present as in_mf, r.present as in_ref,
-                   coalesce({same}, false) as same
-            from mf as m full outer join ref as r on {on}
-          )
-        """
-    # A group on one side only counts as a difference, even with a NULL value.
-    query = f"""
-        with mf as (select {mf_cols}, 1 as present from ({sql})),
-        ref_raw ({ref_cols}) as ({check.reference}),
-        ref as (select *, 1 as present from ref_raw),
-        {pairing}
-        select cast(count_if(in_mf is null or in_ref is null or not same) as varchar)
+    return f"""
+        with mf as (select {mf_cols} from ({sql})),
+        ref ({cols}) as ({check.reference}),
+        tagged as (
+          select {cols}, true as from_mf from mf
+          union all
+          select {cols}, false as from_mf from ref
+        ),
+        paired as (
+          select count(*) filter (where from_mf) as mf_n,
+                 count(*) filter (where not from_mf) as ref_n,
+                 max(v) filter (where from_mf) as mf_v,
+                 max(v) filter (where not from_mf) as ref_v
+          from tagged
+          {group_by}
+        )
+        select cast(count(*) filter (
+                 where mf_n <> 1 or ref_n <> 1 or not coalesce({same}, false)
+               ) as varchar)
                || '|' || cast((select count(v) from ref) as varchar)
                || '|' || coalesce(cast((select sum(v) from ref) as varchar), 'null')
-        from joined
+        from paired
     """
-    differing, rows, total = _mcp(query).split("|")
+
+
+def _differences(check: Check, sql: str) -> tuple[int, int, str]:
+    """(groups that differ, reference rows, reference total) for one check."""
+    differing, rows, total = _mcp(comparison_query(check, sql)).split("|")
     return int(differing), int(rows), total
 
 
@@ -647,47 +636,6 @@ def test_metric_matches_a_direct_aggregate_of_the_mart(check: Check) -> None:
         )
         return
     assert rows > 0, f"{check.mart}: the reference has no value"
-
-
-@pytest.mark.parametrize(
-    ("metric_rows", "reference_rows", "expected"),
-    [
-        ("(1, null, 3, 0.5)", "(1, null, 3, 0.5)", (0, 1, 0.5)),
-        ("(1, null, 3, 0.25)", "(1, null, 3, 0.5)", (1, 1, 0.5)),
-        ("(1, 2, 3, 0.5000000001)", "(1, 2, 3, 0.5)", (0, 1, 0.5)),
-        ("(1, 2, 3, null)", "(1, 2, 3, null)", (0, 0, None)),
-        ("(1, 2, 3, 0.5)", "(1, 2, 3, null)", (1, 0, None)),
-        ("(1, null, 3, null), (1, 2, 3, 0.5)", "(1, 2, 3, 0.5)", (1, 1, 0.5)),
-        ("(1, 2, 3, 0.5)", "(1, 2, 3, 0.5), (1, null, 3, null)", (1, 1, 0.5)),
-        ("(1, 2, 3, 0.5), (1, 2, 3, 0.5)", "(1, 2, 3, 0.5)", (1, 1, 0.5)),
-    ],
-    ids=[
-        "same-null-key",
-        "wrong-value-at-null-key",
-        "within-tolerance",
-        "both-values-null",
-        "one-value-null",
-        "metric-only-null",
-        "reference-only-null",
-        "duplicate-metric-group",
-    ],
-)
-def test_naive_occupancy_comparison_on_planted_groups(
-    metric_rows: str, reference_rows: str, expected: tuple[int, int, float | None]
-) -> None:
-    check = next(c for c in CHECKS if c.metric == "bioguardia_naive_occupancy")
-    metric = (
-        'with planted ("metric_time__week", zone, species, v) '
-        f'as (values {metric_rows}) select "metric_time__week", zone, species, '
-        f"cast(v as double) as {check.metric} from planted"
-    )
-    reference = (
-        "with planted (week_start, zone_id, species_id, v) "
-        f"as (values {reference_rows}) select week_start, zone_id, species_id, "
-        "cast(v as double) from planted"
-    )
-    differing, rows, total = _differences(replace(check, reference=reference), metric)
-    assert (differing, rows, None if total == "null" else float(total)) == expected
 
 
 # --- carbon stock at the latest measured month (ODP-190) -------------------
