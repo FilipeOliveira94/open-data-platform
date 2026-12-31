@@ -36,7 +36,7 @@ It is the last line the step's process writes, on stderr. Airflow stores it in t
 | `step` | The step ("Who writes it" above) |
 | `layer` | `bronze`, `silver` or `gold`. Not set for `ensure-catalog`, `prune-work`, `storage` and in the wrapper's line |
 | `source_id` | The source. For dbt, the schema of the model, as in `dataset_runs` |
-| `dataset` | The dataset. For dbt, the first model that failed or that the failed test belongs to; when Trino was lost, the first one that lost it. When several datasets fail in one check step, the first one; the message names the others. `silver-scd2` writes five tables in one job and names only the source |
+| `dataset` | The dataset. For dbt, the first model that failed or that the failed test belongs to; when Trino was lost, the first one that lost it. When several datasets fail in one check step, the first one; the message names the others. `bronze` and `silver` name the table in work, also when a delivery cannot be prepared or a written table cannot be registered. `silver-scd2` writes five tables in one job and names only the source |
 | `error_type` | One of the values below |
 | `message` | One line, never empty, at most 500 characters |
 
@@ -117,7 +117,7 @@ The raw Spark and dbt output above the line can still quote a row value. Who may
 
 ## Stopped steps
 
-On SIGTERM, which the Airflow wrapper sends when a task times out or is stopped from Airflow (marked failed or cleared, for example), the step writes the line with `terminated`, waits up to 5 seconds for its `step_runs` row, and dies of the signal. It runs no clean-up code of a table write that it did not run before. If PostgreSQL does not answer in time, the line is there and the row is not.
+On SIGTERM, which the Airflow wrapper sends when a task times out or is stopped from Airflow (marked failed or cleared, for example), the step writes the line with `terminated`, waits for its `step_runs` row, and dies of the signal. A step with [lineage events](lineage.md) uploads them first, so the count of lost events comes before the line; when MinIO hangs, the line comes 5 seconds later. The row is written meanwhile, and the step waits for it until 5 seconds after the signal. It runs no clean-up code of a table write that it did not run before. If PostgreSQL does not answer in time, the line is there and the row is not. A step killed while it uploads leaves only the [wrapper's line](#who-writes-it).
 
 The line does not tell the two apart. Airflow's own lines below it do: `Process timed out` for the time limit, `stopped by Airflow` for a stop ([how a task is stopped](airflow-local.md#stopping-a-task-odp-221)).
 

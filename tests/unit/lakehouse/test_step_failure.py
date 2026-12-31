@@ -844,7 +844,10 @@ def test_sigterm_writes_the_line_and_the_row_and_runs_no_clean_up(
     rest = process.stderr.read()
     assert process.wait(timeout=10) == -signal.SIGTERM
     fields = _fields(rest.splitlines()[-1])
-    assert rest.count("\n") == 2  # ends the partial line, then writes its own
+    # Ends the partial line, counts the lineage events (there is no MinIO here),
+    # then writes its own.
+    assert rest.startswith("\nlineage: 2 of 2 events not written: ")
+    assert rest.count("\n") == 3
     assert (fields["error_type"], fields["dataset"]) == ("terminated", "incidents")
     assert re.fullmatch(r"stopped by SIGTERM after \d+ seconds", fields["message"])
     assert (tmp_path / "row").read_text() == f"{RUN_ID} failed terminated"

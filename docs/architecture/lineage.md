@@ -1,6 +1,6 @@
 # Lineage events
 
-[ODP-235](https://github.com/FilipeOliveira94/open-data-platform/issues/235), epic [`observability`](../epics/observability.md). Code: `src/open_data_platform/lineage.py` and, for the landing, `src/open_data_platform/ingestion/bioguardia/landing_lineage.py`.
+[ODP-235](https://github.com/FilipeOliveira94/open-data-platform/issues/235) and [ODP-241](https://github.com/FilipeOliveira94/open-data-platform/issues/241), epic [`observability`](../epics/observability.md). Code: `src/open_data_platform/lineage.py`; for the landing, `src/open_data_platform/ingestion/bioguardia/landing_lineage.py`; for Bronze and Silver, `src/open_data_platform/lakehouse/table_lineage.py`.
 
 A step writes [OpenLineage](https://openlineage.io) events that say which files and tables it read and wrote, and which one failed. They are JSON objects in MinIO, so a reader needs no lineage server. `pipeline-oncall-agent` reads them, with the read-only account of ODP-218.
 
@@ -10,7 +10,9 @@ A step writes [OpenLineage](https://openlineage.io) events that say which files 
 | --- | --- |
 | `land-drop` (BioGuardia ops and finance) | The step, and one run per table file it landed or rejected |
 | `wait-for-drop` | Only when it gives up: nothing while it waits, and nothing when the drop is there |
-| Bronze, Silver and Gold | None yet: [ODP-57](https://github.com/FilipeOliveira94/open-data-platform/issues/57) |
+| `bronze`, `silver` | The step, and one run per table it wrote. A Bronze run without an output read deliveries that hold no rows |
+| `bronze-checks`, `silver-checks`, `ensure-catalog`, `prune-work`, `storage` | The step only: they write no Bronze or Silver table |
+| `silver-scd2`, `stage-quarantine`, `gold-watershed` and the dbt steps (`dbt-parse`, `dbt-build`, `dbt-reconcile`, `dbt-unit`) | None yet: [ODP-57](https://github.com/FilipeOliveira94/open-data-platform/issues/57) |
 | The landings of Olist, DummyJSON, IBGE, storefront and `olist_synth_cdc`; `landing-report`, `telemetry-silver` and its checks | None: [ODP-237](https://github.com/FilipeOliveira94/open-data-platform/issues/237) |
 | The CDC consumer and the `telemetry-bronze` stream | None. Out of scope since 2026-12-02 |
 
@@ -33,17 +35,20 @@ Each step writes a lifecycle rule for the keys under `runs/`, so MinIO deletes a
 
 ## What is in an event
 
-**Runs.** The step has one run. Each dataset it lands has another, whose `parent` facet names the step's run. Inputs and outputs are on the dataset runs: on the step itself, a landing of 25 tables would seem to make each table from every file. The step's run has them only on `FAIL`.
+**Runs.** The step has one run. Each dataset it lands or writes has another, whose `parent` facet names the step's run. Inputs and outputs are on the dataset runs: on the step itself, a landing of 25 tables would seem to make each table from every file. The step's run has them only on `FAIL`. A task that Airflow skips without running it writes no events.
 
 **The facet `odp_run`** joins an event to the [failure line](failure-log.md) and to `lakehouse_state.step_runs`:
 
 | Field | Value |
 | --- | --- |
-| `run_id`, `step`, `source_id`, `error_type` | As in the failure line. `error_type` is empty when nothing failed |
-| `layer` | `raw` for the landing, whose failure line has no layer |
+| `run_id`, `step`, `error_type` | As in the failure line. `error_type` is empty when nothing failed |
+| `source_id` | As in the failure line. On the own run of a Bronze or Silver step it is empty: the step works on every source |
+| `layer` | As in the failure line; `raw` for the landing, whose failure line has no layer |
 | `dag_id` | The Airflow DAG, or `make` |
 | `dataset` | Empty on the step's own run |
-| `status` | `ran` or `failed`; empty on `START` |
+| `status` | `ran`, `skipped` (the step ran, had nothing to do and wrote no table) or `failed`; empty on `START` |
+
+`ran` does not mean that a table was written: `bronze` and `silver` also end so when only a check or a later layer still has work. The tables written are the dataset runs.
 
 OpenLineage's own `runId` must be a UUID. It is derived from the DAG, the run id, the step, the dataset and the start of the attempt and of the drop, so each `runId` has one `START` and at most one end, also when a landing takes the drops of two days. An event has no error message: that is in the failure line.
 
@@ -54,8 +59,11 @@ OpenLineage's own `runId` must be a UUID. It is derived from the DAG, the run id
 | A file of a drop | `s3://odp-landing` | The object key |
 | A raw dataset | `s3://odp-raw` | `raw/<source>/<table>`. The `subset` facet has the delivery, as `dt=…/execution_id=…` |
 | Its quarantine sidecar, when the file had findings | `s3://odp-raw` | `quarantine/<source>/<table>`, with the same `subset` |
+| A Bronze or Silver table | `trino://trino:8443` | `iceberg.<bronze or silver>.<source>__<dataset>`, the name in Trino |
 
-The manifest of a drop is the dataset `export_manifest`.
+The manifest of a drop is the dataset `export_manifest`. Bronze reads a raw dataset under the name and with the deliveries that the landing wrote. The `subset` lists every delivery that was read, however many: a full rebuild lists them all.
+
+The inputs of a Bronze table come from its plan, and those of a Silver table are its Bronze table and every other Bronze or Silver table that Spark measured in the script (`table_io`), such as `deleted_records`. When the measurements cannot be read, only the Bronze table is named and the task log has `spark metrics unreadable`. The audit tables that each Silver script also writes (`silver_audit.quality_counts` and `silver_audit.changed_days`) are in no event, as Filipe decided on 2026-12-28; `table_io` has them.
 
 **What a `FAIL` names**
 
@@ -66,13 +74,24 @@ The manifest of a drop is the dataset `export_manifest`.
 | `land-drop`, while it checks or writes a drop: S3, the coverage, SIGTERM | Every file of the drop | Every raw dataset of the drop |
 | `wait-for-drop`, on a rejected manifest. In Airflow, `land-drop` then never runs | The manifest's key | Every raw dataset of the drop |
 | `wait-for-drop`, on an overdue drop | The manifest's key | None: there is no released drop |
-| Before a drop is chosen: login, S3, a setting | None | None |
+| `bronze`, while it prepares a delivery | The raw dataset, without the delivery: the failure line's message often has it | Its Bronze table |
+| `bronze`, on a table: Spark, the registration, SIGTERM | Its deliveries and their sidecars | Its Bronze table |
+| `silver`, on a table: Spark, the registration, SIGTERM | Its Bronze table, and the other tables that Spark had read before it failed. None of those after SIGTERM, or when Spark left no measurements | Its Silver table |
+| `bronze-checks`, `silver-checks`, on a check that failed | Every table whose check failed | None |
+| `bronze-checks`, `silver-checks`, otherwise | Every table with an open check | None |
+| `silver`, blocked by a Bronze check. Only by hand: in Airflow the failed check stops the run | The Bronze tables whose check is open | None |
+| Before a drop or a table is chosen: login, S3, a setting, or while `silver` plans its tables | None | None |
 
-When no version of a drop is complete, the manifest's key is that of version 1. In `land-drop`, a rejected file or manifest also has a run of its own that fails, with the same names.
+When no version of a drop is complete, the manifest's key is that of version 1. In `land-drop`, a rejected file or manifest also has a run of its own that fails, with the same names. So has the table on which `bronze` or `silver` fails.
 
 A landing can succeed and reject a corrected version of an earlier day. The step's run is then `COMPLETE`, and the run of the rejected dataset is `FAIL`.
 
-**When is a dataset `COMPLETE`?** After its whole drop landed and the coverage ledger has it. When a landing stops halfway, no dataset of that drop is `COMPLETE`, although some of its files may be in raw. The retry writes them again.
+**When is a dataset `COMPLETE`?**
+
+- Landing: after its whole drop landed and the coverage ledger has it. When a landing stops halfway, no dataset of that drop is `COMPLETE`, although some of its files may be in raw. The retry writes them again.
+- Bronze and Silver: when Spark has written the table and the platform has registered it. The tables before a failure stay `COMPLETE`. A table can be written and not registered: its run is `FAIL`, and the retry writes it again.
+
+A `COMPLETE` Bronze or Silver table has not been checked yet: the checks are the next step.
 
 ## What is never in an event
 
@@ -103,7 +122,7 @@ Lost events are not written later. Both cases were accepted by Filipe on 2026-12
 
 ## Checks
 
-`tests/unit/infrastructure/test_lineage.py` covers the content of an event, the planted values and each way to lose one. `tests/unit/ingestion/test_bioguardia_landing_lineage.py` covers each row of "What a `FAIL` names" through the landing's command line, and that a lineage bucket that refuses, is down or hangs changes neither the result nor the files of a landing.
+`tests/unit/infrastructure/test_lineage.py` covers the content of an event, the planted values and each way to lose one. `tests/unit/ingestion/test_bioguardia_landing_lineage.py` covers each row of "What a `FAIL` names" through the landing's command line, and that a lineage bucket that refuses, is down or hangs changes neither the result nor the files of a landing. `tests/unit/lakehouse/test_table_lineage.py` does the same for Bronze and Silver through the step's command line, on raw objects that the real landing wrote.
 
 `scripts/odp_235_lineage_check.sh` does it with real landings, and compares the names in the events with the objects in MinIO. On 2026-12-27 and 28, on fresh volumes with BioGuardia drops at scale 0.1:
 
@@ -121,3 +140,20 @@ Lost events are not written later. Both cases were accepted by Filipe on 2026-12
 | A manifest that names a wrong number of tables | Airflow | `FAIL` of `wait-for-drop` with `input_rejected`, the manifest's key and the 22 raw datasets. `land-drop` does not run, and raw is unchanged |
 
 The last case is not in the script; it was run by hand, beside another day that lands. The 201 events held no secret of the environment and none of the made-up values. The 30-day rule was read back from MinIO with the expiry date of a real event; no event has reached that age yet.
+
+`scripts/odp_241_lineage_check.sh` does it for Bronze and Silver, and compares the names with the landing's events and with Trino. On 2026-12-28, on fresh volumes with two BioGuardia ops drops at scale 0.1:
+
+| Case | Started by | Result |
+| --- | --- | --- |
+| Nothing in raw | Airflow | `bronze` and `silver` are `skipped`. Airflow never ran their check tasks, and they have no event |
+| Bronze cleared while it runs | Airflow | First try: 3 tables `COMPLETE`, and `FAIL` with `terminated` for the table in work. Second try, in its own folder: the other 19 |
+| The rest of that run, to the Silver checks | Airflow | Bronze read the 29 deliveries that the landing wrote, 7 of them sidecars. It wrote 22 tables and Silver 22, with the names in Trino. The five `*_scd2` tables are in no event |
+| Silver before the Bronze checks | Hand | `FAIL` with `blocked_by_check` and the 22 Bronze tables with an open check |
+| Bronze checks with the lineage bucket refused | Hand | They pass, and the log counts 2 of 2 events |
+| Silver with too little memory for Spark to start | Hand | `FAIL` with `spark_error`, the Bronze table and the Silver table |
+| Silver `incidents` without one of its columns | Hand | `FAIL` with `spark_missing_object`. The inputs are the Bronze table and `deleted_records`, which Spark had read |
+| Silver stopped while MinIO is paused | Hand | It ended after 5.4 s: 3 of 4 events lost and counted, then the failure line, and the `step_runs` row |
+
+In each failure by hand but the last, a script compared the failure line with the events: the same ids and type, and the same table where the line names one. The line of a step blocked by checks names none. The last case is not in the script. Its 5.4 s run from `docker kill` to the end of `docker run`, removal of the container included. Without containers, the process of a stopped step ended 5.01 s after SIGTERM when MinIO hangs (four runs), against 0.003 s when no upload can start: the 5 s wait and a few milliseconds of work. Filipe accepted those milliseconds on 2026-12-28.
+
+Silver out of memory was not reproduced: with 480 MB it wrote every table of this small drop. `test_step_failure.py` covers how that error is recognised in Spark's output, and `test_table_lineage.py` what the events name when Spark fails before its first statement or after its commit. The 307 events held no secret and none of the 48,432 names, CPFs, e-mails and phones in the drops.

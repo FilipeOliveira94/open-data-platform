@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     from open_data_platform.lakehouse.silver.scd2_checks import TableState
     from open_data_platform.lakehouse.silver.scd2_spark import TableInput
     from open_data_platform.lakehouse.spark_metrics import SparkMetrics
+    from open_data_platform.lakehouse.table_lineage import TableLineage
 
 DEFAULT_SPARK_DIR = "/opt/odp/spark"
 DEFAULT_DBT_BIN = "/opt/dbt-venv/bin/dbt"
@@ -527,6 +528,7 @@ def run_step(
     artifact_client: object | None = None,
     quarantine_io: StageIO | None = None,
     run_id: str | None = None,
+    lineage: TableLineage | None = None,
 ) -> bool:
     """Run one named step with ``work`` as the scratch directory.
 
@@ -544,6 +546,7 @@ def run_step(
     With a ``run_log``, the step records one ``step_runs`` row for this
     attempt (ran, skipped, or failed with the ``error_type`` and ``message``
     of the failure line), and the write steps record their datasets (P3-08).
+    ``lineage`` gets the names of the tables they read and write (ODP-241).
     """
     from open_data_platform.lakehouse.promotion_registry import RegistryError
     from open_data_platform.lakehouse.refresh import RefreshError
@@ -588,6 +591,7 @@ def run_step(
             artifact_client,
             quarantine_io,
             run_id,
+            lineage,
         )
     except (RefreshError, RegistryError) as exc:
         error = MedallionBuildError(f"{step}: {exc}")
@@ -602,7 +606,10 @@ def run_step(
 
 
 def _bronze_checks(
-    work: Path, env: Mapping[str, str], registry: PromotionRegistry
+    work: Path,
+    env: Mapping[str, str],
+    registry: PromotionRegistry,
+    lineage: TableLineage | None = None,
 ) -> bool:
     """Run every open Bronze check; record each result; fail if any failed.
 
@@ -627,11 +634,16 @@ def _bronze_checks(
             raise MedallionBuildError(msg)
         return bronze_count_checks({f"{dataset[0]}.{dataset[1]}": expected}, contracts)
 
-    return _record_checks(BRONZE, open_checks, checks_for, work.name, env, registry)
+    return _record_checks(
+        BRONZE, open_checks, checks_for, work.name, env, registry, lineage=lineage
+    )
 
 
 def _silver_checks(
-    work: Path, env: Mapping[str, str], registry: PromotionRegistry
+    work: Path,
+    env: Mapping[str, str],
+    registry: PromotionRegistry,
+    lineage: TableLineage | None = None,
 ) -> bool:
     """Run every open Silver check; record each result; fail if any failed.
 
@@ -704,7 +716,7 @@ def _silver_checks(
         return silver_live_checks((entries[dataset],))
 
     return _record_checks(
-        SILVER, open_checks, checks_for, work.name, env, registry, snapshots
+        SILVER, open_checks, checks_for, work.name, env, registry, snapshots, lineage
     )
 
 
@@ -810,9 +822,12 @@ def _record_checks(
     env: Mapping[str, str],
     registry: PromotionRegistry,
     snapshots: Mapping[tuple[str, str], int | None] | None = None,
+    lineage: TableLineage | None = None,
 ) -> bool:
     """Run and record each open check. ``snapshots``: Silver snapshots read."""
-    failed: list[str] = []
+    if lineage:
+        lineage.reads(layer, open_checks)
+    failed: list[tuple[str, str]] = []
     first: MedallionBuildError | None = None
     passed = 0
     for dataset in sorted(open_checks):
@@ -832,7 +847,7 @@ def _record_checks(
                 run_label=run_label,
             )
             print(f"{layer} check failed: {name}", file=sys.stderr, flush=True)
-            failed.append(name)
+            failed.append(dataset)
             continue
         registry.record_check(
             layer,
@@ -845,7 +860,9 @@ def _record_checks(
         passed += count
         print(f"{layer} check passed: {name} ({count} checks)", flush=True)
     if failed:
-        msg = f"{layer} checks failed for {', '.join(failed)}"
+        if lineage:
+            lineage.reads(layer, failed)
+        msg = f"{layer} checks failed for {', '.join(map('.'.join, failed))}"
         raise MedallionBuildError(msg) from first
     print(f"{layer} checks passed: {passed}")
     return True
@@ -998,6 +1015,7 @@ def _run_step(
     artifact_client: object | None = None,
     quarantine_io: StageIO | None = None,
     run_id: str = "",
+    lineage: TableLineage | None = None,
 ) -> bool:
     from open_data_platform.lakehouse import refresh
 
@@ -1025,6 +1043,7 @@ def _run_step(
             run_id=run_id,
             partition_columns=_bronze_partition_reader(client, env),
             table_shape=_bronze_shape_reader(client, env),
+            lineage=lineage,
         )
         if result.wrote:
             return True
@@ -1040,7 +1059,7 @@ def _run_step(
         print("bronze: no new raw objects and nothing pending; no table written")
         return False
     if step == "bronze-checks":
-        return _bronze_checks(work, env, registry or _registry(env))
+        return _bronze_checks(work, env, registry or _registry(env), lineage)
     if step == "silver":
         from open_data_platform.lakehouse.promotion_registry import SILVER
 
@@ -1056,6 +1075,7 @@ def _run_step(
             allow_volume_drop=allow_volume_drop,
             run_log=run_log,
             run_id=run_id,
+            lineage=lineage,
         )
         if done:
             return True
@@ -1067,7 +1087,7 @@ def _run_step(
         print("silver: no dataset pending; no table written")
         return False
     if step == "silver-checks":
-        return _silver_checks(work, env, registry or _registry(env))
+        return _silver_checks(work, env, registry or _registry(env), lineage)
     if step == "silver-scd2":
         return _silver_scd2(
             work,
@@ -1622,14 +1642,21 @@ STOP_RECORD_SECONDS = 5.0
 
 @contextmanager
 def _line_on_sigterm(
-    step: str, run_id: str, started: datetime, full_rebuild: bool, run_log: RunLog
+    step: str,
+    run_id: str,
+    started: datetime,
+    full_rebuild: bool,
+    run_log: RunLog,
+    lineage: TableLineage | None = None,
 ) -> Iterator[None]:
     """Write the failure line when SIGTERM stops the step, then die of it.
 
     The handler raises nothing: an exception would run ``except`` and
     ``finally`` blocks of a table write that SIGTERM never ran before. The
-    line comes first; the ``step_runs`` row waits for PostgreSQL in a thread
-    of its own, because the interrupted code may hold locks there.
+    ``step_runs`` row waits for PostgreSQL in a thread of its own, because the
+    interrupted code may hold locks there. The lineage events are uploaded
+    meanwhile and then the line is written, so a lost event is counted before
+    it. All of it ends within ``STOP_RECORD_SECONDS``, or shortly after.
     """
     from open_data_platform.lakehouse.run_log import STEP_FAILED, StepRun
 
@@ -1648,9 +1675,6 @@ def _line_on_sigterm(
             dataset=dataset,
         )
         silence_children()
-        # Not ``print``: the signal may have interrupted a write to stderr.
-        os.write(2, f"{failure.line()}\n".encode())
-        line_written()
         # "run log: … not recorded" must not follow the line.
         sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
         row = StepRun(
@@ -1664,8 +1688,14 @@ def _line_on_sigterm(
             error_message=failure.message,
         )
         record = threading.Thread(target=run_log.record_step, args=(row,), daemon=True)
+        deadline = time.monotonic() + STOP_RECORD_SECONDS
         record.start()
-        record.join(STOP_RECORD_SECONDS)
+        if lineage:
+            lineage.stopped()
+        # Not ``print``: the signal may have interrupted a write to stderr.
+        os.write(2, f"{failure.line()}\n".encode())
+        line_written()
+        record.join(max(0.0, deadline - time.monotonic()))
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
         os.kill(os.getpid(), signal.SIGTERM)
         os._exit(128 + signal.SIGTERM)  # PID 1 ignores a default SIGTERM
@@ -1677,7 +1707,9 @@ def _line_on_sigterm(
         signal.signal(signal.SIGTERM, previous)
 
 
-def _report(exc: BaseException, step: str, run_id: str) -> None:
+def _report(
+    exc: BaseException, step: str, run_id: str, lineage: TableLineage | None
+) -> None:
     """Say what failed; ``event=step_failed`` is the last line written."""
     sys.stdout.flush()
     if isinstance(exc, StepError):
@@ -1688,6 +1720,8 @@ def _report(exc: BaseException, step: str, run_id: str) -> None:
         exc, os.environ, run_id=run_id, step=step, layer=STEP_LAYERS.get(step, "")
     )
     silence_children()
+    if lineage:
+        lineage.failed(exc)
     write_line(failure)
 
 
@@ -1738,13 +1772,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     from open_data_platform.lakehouse.run_log import BestEffortRunLog
+    from open_data_platform.lakehouse.table_lineage import (
+        STEPS_WITH_EVENTS,
+        TableLineage,
+    )
 
     run_log = BestEffortRunLog(os.environ)
+    lineage = None
+    if args.step in STEPS_WITH_EVENTS:
+        lineage = TableLineage(
+            os.environ,
+            step=args.step,
+            run_id=args.run_label,
+            layer=STEP_LAYERS.get(args.step, ""),
+        )
     try:
         started = time.monotonic()
         with _line_on_sigterm(
-            args.step, args.run_label, datetime.now(UTC), args.full_rebuild, run_log
+            args.step,
+            args.run_label,
+            datetime.now(UTC),
+            args.full_rebuild,
+            run_log,
+            lineage,
         ):
+            if lineage:
+                lineage.start()
             wrote = run_step(
                 args.step,
                 run_dir(args.work_root, args.run_label),
@@ -1753,14 +1806,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 allow_volume_drop=parse_dataset_names(args.allow_volume_drop),
                 run_log=run_log,
                 run_id=args.run_label,
+                lineage=lineage,
             )
+            if lineage:
+                lineage.ended(wrote=wrote)
         print(
             f"step {args.step}: {'ran' if wrote else 'skipped'} "
             f"in {time.monotonic() - started:.1f}s",
             flush=True,
         )
     except (Exception, KeyboardInterrupt, SystemExit) as exc:  # noqa: BLE001
-        _report(exc, args.step, args.run_label)
+        _report(exc, args.step, args.run_label, lineage)
         return 130 if isinstance(exc, KeyboardInterrupt) else 1
     return 0 if wrote else args.skip_exit_code
 
