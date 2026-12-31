@@ -566,7 +566,7 @@ class DbtRun:
             count = f" with {rows} rows" if counted else ""
             error_type, detail = "dbt_test_failed", f"{label} failed{count}"
         else:
-            error_type, reason = _dbt_error(str(first.get("message") or ""))
+            error_type, reason = dbt_error(str(first.get("message") or ""))
             detail = f"{label}: {reason}"
         return DbtFailure(
             error_type,
@@ -580,7 +580,7 @@ class DbtRun:
         text = self._logged_error()
         if not text:
             return DbtFailure("dbt_error", _killed(status))
-        error_type, reason = _dbt_error(text)
+        error_type, reason = dbt_error(text)
         node = _NODE.search("\n".join(text.split("\n", 2)[:2]))
         kind = node and (node[1] or node[3])
         name = node and (node[2] or node[4])
@@ -615,10 +615,10 @@ class DbtRun:
 def _lost_trino(item: Mapping[str, Any]) -> bool:
     if item["status"] == "fail":  # a test that ran
         return False
-    return _dbt_error(str(item.get("message") or ""))[0] == "trino_unavailable"
+    return dbt_error(str(item.get("message") or ""))[0] == "trino_unavailable"
 
 
-def _dbt_error(text: str) -> tuple[str, str]:
+def dbt_error(text: str) -> tuple[str, str]:
     trino = _trino_in(text)
     if trino is not None:
         return trino

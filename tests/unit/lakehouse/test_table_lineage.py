@@ -43,7 +43,7 @@ from open_data_platform.lakehouse.promotion_registry import (
     InMemoryPromotionRegistry,
 )
 from open_data_platform.lakehouse.run_log import InMemoryRunLog
-from open_data_platform.lakehouse.table_lineage import STEPS_WITH_EVENTS, TableLineage
+from open_data_platform.lakehouse.table_lineage import TableLineage
 
 RUN_ID = "scheduled__2026-12-07T03:00:00+00:00"
 CPF, EMAIL, PASSWORD = "111.444.777-35", "ana.souza@example.com", "s3cr3t-Pa55-word"
@@ -306,11 +306,10 @@ def test_a_run_from_raw_to_the_silver_checks_and_one_with_nothing_new(
 
 
 @pytest.mark.parametrize("step", medallion_build.STEPS)
-def test_which_steps_have_events(platform: Platform, monkeypatch, step: str) -> None:
+def test_every_step_has_events(platform: Platform, monkeypatch, step: str) -> None:
     monkeypatch.setattr(medallion_build, "_run_step", lambda *_a, **_k: True)
     assert platform.step(step)[0] == 0
-    ends = {"": ("COMPLETE", set(), set())} if step in STEPS_WITH_EVENTS else {}
-    assert platform.ends() == ends
+    assert platform.ends() == {"": ("COMPLETE", set(), set())}
 
 
 # --- What a step that fails says ----------------------------------------------------
@@ -382,7 +381,7 @@ def test_a_delivery_bronze_cannot_read(platform: Platform) -> None:
     assert platform.ends()[""] == ("FAIL", *names)
 
 
-@pytest.mark.parametrize("step", sorted(STEPS_WITH_EVENTS))
+@pytest.mark.parametrize("step", medallion_build.STEPS)
 def test_a_failure_before_any_table_names_none(platform, monkeypatch, step) -> None:
     monkeypatch.setattr(medallion_build, "_run_step", _refuse)
     status, _, line = platform.step(step)

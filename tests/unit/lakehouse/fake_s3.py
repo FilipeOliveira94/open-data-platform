@@ -104,7 +104,7 @@ class FakeS3:
         self.calls.append(("list_objects_v2", Bucket, Prefix))
         keys = sorted(
             key
-            for bucket, key in self.objects
+            for bucket, key in list(self.objects)  # the lineage thread adds keys
             if bucket == Bucket and key.startswith(Prefix)
         )
         contents = []

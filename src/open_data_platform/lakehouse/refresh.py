@@ -303,7 +303,7 @@ def refresh_silver(
     held = sorted(f"{s}.{d} ({unchecked[s, d].status})" for s, d in blocking)
     if held:
         if lineage:
-            lineage.reads(BRONZE, blocking)
+            lineage.reads({BRONZE: blocking})
         msg = f"silver blocked: bronze check not passed for {', '.join(held)}"
         raise RefreshError(msg, failure_type="blocked_by_check")
     sql_dir = work / "silver-sql"
@@ -499,10 +499,16 @@ def open_checks_summary(registry: PromotionRegistry) -> tuple[str, ...]:
     )
 
 
-def require_gold_inputs_checked(registry: PromotionRegistry) -> None:
+def require_gold_inputs_checked(
+    registry: PromotionRegistry, lineage: TableLineage | None = None
+) -> None:
     """Raise when Gold would build on a Bronze or Silver check that is open."""
     held = open_checks_summary(registry)
     if held:
+        if lineage:
+            lineage.reads(
+                {layer: registry.open_checks(layer) for layer in CHECK_LAYERS}
+            )
         msg = f"gold blocked: check not passed for {', '.join(held)}"
         raise RefreshError(msg, failure_type="blocked_by_check")
 
