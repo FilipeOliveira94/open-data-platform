@@ -99,7 +99,8 @@ A Type 2 table is built from the Bronze table of its dataset. The input of the s
 | `stage-quarantine`, later | The sidecars it was to read | The same table |
 | `stage-quarantine`, `dbt-build`, blocked by a check. Only by hand | Every Bronze and Silver table with an open check | None |
 | A dbt step, on models that failed | What those models read | Their tables |
-| A dbt step, on tests that failed | The tables that those tests read, with the inputs of any failed model | Only those of a failed model |
+| A dbt step, on data tests that failed | The tables that those tests read, with the inputs of any failed model | Only those of a failed model |
+| `dbt-unit`, on a unit test that failed. It reads made-up rows, not a table | None | None |
 | A dbt step, by SIGTERM while dbt works, or when dbt leaves no results | None, and no model has a run | None |
 | Before a drop or a table is chosen: login, S3, a setting, or while `silver` or `silver-scd2` plans its tables | None | None |
 

@@ -59,7 +59,8 @@ def read_dbt(target: Path, host: str, port: str) -> DbtTables:
     tested = [
         table
         for node, item in results.items()
-        if node.startswith(("test.", "unit_test.")) and item["status"] in _FAILED
+        # A unit test reads made-up rows, not the table of its model.
+        if node.startswith("test.") and item["status"] in _FAILED
         for table in project.parents(node)
     ]
     namespace = f"trino://{host}:{port}"

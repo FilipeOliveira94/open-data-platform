@@ -11,6 +11,8 @@ from pathlib import Path
 from odp_235_events import LANDING, LINEAGE, body, folder, listed
 from odp_241_events import Names, facet, names, people, read, step
 
+LATEST = "0"  # the attempt: ``folder`` subtracts 1, so the last of the list
+
 
 def steps(run: str) -> str:
     """Each step of a run and how it ended, as in ``step_runs``."""
@@ -22,7 +24,7 @@ def steps(run: str) -> str:
 
 def wrote(run: str, name: str, expected: str, every: str) -> bool:
     """A START and a COMPLETE for each expected table, and names Trino has."""
-    events = read(run, name, "1")
+    events = read(run, name, LATEST)
     kinds = [event["eventType"] for event in events]
     ends = [e for e in events if e["eventType"] == "COMPLETE" and facet(e)["dataset"]]
     outputs = [item["name"] for event in ends for item in event["outputs"]]
@@ -33,7 +35,7 @@ def wrote(run: str, name: str, expected: str, every: str) -> bool:
         if item["namespace"].startswith("trino:")
     }
     tables, known = (Path(p).read_text("utf-8").split() for p in (expected, every))
-    keys = listed(LINEAGE, f"^{re.escape(folder(run, name, '1'))}/")
+    keys = listed(LINEAGE, f"^{re.escape(folder(run, name, LATEST))}/")
     times = sorted(value.rpartition('"')[2] for value in keys.values())
     print(f"{len(events)} events, {len(set(outputs))} of {len(tables)} tables")
     absent = {name for name in inputs - set(known)}
@@ -51,7 +53,7 @@ def wrote(run: str, name: str, expected: str, every: str) -> bool:
     )
 
 
-def walk(table: str, report: str) -> bool:
+def walk(table: str, through: str, report: str) -> bool:
     """From a Gold table back to the landing files, by name and delivery."""
     writers: dict[tuple[str, str], Names] = {}
     for key in listed(LINEAGE, r"/(refresh|landed-ops|landed-finance)/"):
@@ -64,23 +66,25 @@ def walk(table: str, report: str) -> bool:
         new = writers.get(waiting.pop(), set()) - found
         found |= new
         waiting += new
-    ends = {name for name, _ in found if not any(name == w for w, _ in writers)}
+    ends = {" ".join(item).strip() for item in found - writers.keys()}
     files = ends & set(listed(LANDING))
     zones = sorted({re.split(r"[/.]", n.removeprefix("iceberg."))[0] for n, _ in found})
     Path(report).write_text("\n".join(sorted(map(" ".join, found))), "utf-8")
     print(f"{len(found)} names in {zones}; {len(files)} landing files")
     print(f"written by no step with events: {sorted(ends - files)}")
+    # The models write their record of applied files in a hook, and only the
+    # landings of BioGuardia have events.
+    known = r"iceberg\.gold_audit\.gold_applied_changes|quarantine/(?!bioguardia_).*"
     return (
         bool(files)
-        and {"raw", "bronze", "silver"} <= set(zones)
-        # The model writes its own record of applied files in a hook.
-        and ends - files <= {"iceberg.gold_audit.gold_applied_changes"}
+        and (through, "") in found
+        and all(re.fullmatch(known, name) for name in ends - files)
     )
 
 
 def broken(run: str, name: str, error: str, count: str, line: str) -> bool:
     """The step has the names of its failed tables, and the ids of the line."""
-    events = read(run, name, "1")
+    events = read(run, name, LATEST)
     *tables, whole = [event for event in events if event["eventType"] == "FAIL"]
     fields = dict(word.split("=", 1) for word in shlex.split(line))
     done = sum(event["eventType"] == "COMPLETE" for event in events)
@@ -107,7 +111,7 @@ def broken(run: str, name: str, error: str, count: str, line: str) -> bool:
 
 
 def stopped(run: str, name: str) -> bool:
-    events = read(run, name, "1")
+    events = read(run, name, LATEST)
     done = sum(event["eventType"] == "COMPLETE" for event in events)
     print(f"{len(events)} events, {done} tables complete")
     last = events[-1]

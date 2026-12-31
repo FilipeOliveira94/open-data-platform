@@ -95,7 +95,7 @@ assert {v("openlineage-" + n) for n in ("python", "sql", "integration-common")} 
 }
 
 refresh() {
-  local table
+  local mart=iceberg.bioguardia_biodiversity
   trigger "${TRANSFORM}" refresh
   wait_run "${TRANSFORM}" refresh 3600
   need "refresh: the run ended well" test "$(last_state)" = success
@@ -108,10 +108,10 @@ refresh() {
   check "Type 2 tables" events wrote refresh silver-scd2 "${OUT}/scd2.txt" "${OUT}/every.txt"
   check "quarantine staging" events wrote refresh stage-quarantine "${OUT}/staging.txt" "${OUT}/every.txt"
   check "Gold" events wrote refresh dbt-build "${OUT}/gold.txt" "${OUT}/every.txt"
-  # Through a Type 2 table, and through the quarantine staging.
-  for table in mart_bioguardia_species_activity fct_bioguardia_biodiversity_quality_findings; do
-    check "from ${table} to the landing files" events walk "iceberg.bioguardia_biodiversity.${table}" "${OUT}/walk-${table}.txt"
-  done
+  check "from species activity, through a Type 2 table, to the landing files" events walk \
+    "${mart}.mart_bioguardia_species_activity" iceberg.silver.bioguardia_ops__devices_scd2 "${OUT}/walk-type2.txt"
+  check "from the findings, through the quarantine, to the landing files" events walk \
+    "${mart}.fct_bioguardia_biodiversity_quality_findings" iceberg.gold_staging.quarantine_findings "${OUT}/walk-quarantine.txt"
 }
 
 full() {
@@ -126,9 +126,9 @@ full() {
   tables watershed "table_name IN ('mart_bioguardia_river_gauge_hours', 'mart_bioguardia_soil_drought')"
   check "the two hourly marts" events wrote full gold-watershed "${OUT}/watershed.txt" "${OUT}/every.txt"
   by_hand 0 full dbt-unit
-  check "dbt unit tests" events step full dbt-unit 1 ran
+  check "dbt unit tests" events step full dbt-unit 0 ran
   by_hand 0 full dbt-reconcile
-  check "dbt reconciliation" events step full dbt-reconcile 1 ran
+  check "dbt reconciliation" events step full dbt-reconcile 0 ran
 }
 
 fails() {  # fails <run id> <step> <error type> <tables that failed> [flags of the step...]
@@ -138,7 +138,6 @@ fails() {  # fails <run id> <step> <error type> <tables that failed> [flags of t
 failed() {
   local products=iceberg.silver.dummyjson_products__products
   DOCKER=(-e ODP_SPARK_DRIVER_MEMORY=440m)  # 450 MB is the least that Spark starts with
-  fails no-type2 silver-scd2 spark_error 5 --full-rebuild
   fails no-staging stage-quarantine spark_error 1 --full-rebuild
   DOCKER=()
   pgq "${CATALOG_DB}" "INSERT INTO lakehouse_state.pending_layers VALUES ('gold', 'dummyjson_products', 'products', 'odp-57', now()) ON CONFLICT DO NOTHING" > /dev/null
@@ -151,8 +150,11 @@ failed() {
     docker kill -s TERM odp-57-stopped > /dev/null) &
   by_hand 143 stopped dbt-build --full-rebuild
   wait
-  DOCKER=()
   check "stopped: the last event is the FAIL of the step" events stopped stopped dbt-build
+  # Last: it leaves the Type 2 checks open, and they block Gold.
+  DOCKER=(-e ODP_SPARK_DRIVER_MEMORY=440m)
+  fails no-type2 silver-scd2 spark_error 5 --full-rebuild
+  DOCKER=()
 }
 
 values() { check "no secret and no value of a person in an event" events people; }
@@ -161,6 +163,8 @@ values() { check "no secret and no value of a person in an event" events people;
 for step in "$@"; do
   SCENARIO="${step}"
   log "== ${step}"
+  # The host port of MinIO could be another project's.
+  [[ "${step}" == setup ]] || need "this project's MinIO runs" test "$(docker inspect -f '{{.State.Running}}' odp-57-minio 2> /dev/null)" = true
   case "${step}" in
     setup | refresh | full | failed | values) "${step}" ;;
     *) echo "unknown step: ${step}" >&2; exit 2 ;;

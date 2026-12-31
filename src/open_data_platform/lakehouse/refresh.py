@@ -40,7 +40,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from open_data_platform.lakehouse.bronze import (
     PARTITION_COLUMN,
@@ -490,11 +490,15 @@ def silver_pending(registry: PromotionRegistry) -> dict[tuple[str, str], datetim
 
 def open_checks_summary(registry: PromotionRegistry) -> tuple[str, ...]:
     """``layer source.dataset (status)`` for every open check, sorted."""
+    return _summary({layer: registry.open_checks(layer) for layer in CHECK_LAYERS})
+
+
+def _summary(unchecked: Mapping[str, Mapping[tuple[str, str], Any]]) -> tuple[str, ...]:
     return tuple(
         sorted(
             f"{layer} {source}.{dataset} ({check.status})"
-            for layer in CHECK_LAYERS
-            for (source, dataset), check in registry.open_checks(layer).items()
+            for layer, checks in unchecked.items()
+            for (source, dataset), check in checks.items()
         )
     )
 
@@ -503,12 +507,11 @@ def require_gold_inputs_checked(
     registry: PromotionRegistry, lineage: TableLineage | None = None
 ) -> None:
     """Raise when Gold would build on a Bronze or Silver check that is open."""
-    held = open_checks_summary(registry)
+    unchecked = {layer: registry.open_checks(layer) for layer in CHECK_LAYERS}
+    held = _summary(unchecked)
     if held:
         if lineage:
-            lineage.reads(
-                {layer: registry.open_checks(layer) for layer in CHECK_LAYERS}
-            )
+            lineage.reads(unchecked)
         msg = f"gold blocked: check not passed for {', '.join(held)}"
         raise RefreshError(msg, failure_type="blocked_by_check")
 

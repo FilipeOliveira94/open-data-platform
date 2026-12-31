@@ -270,7 +270,7 @@ MANIFEST = {
         "source.odp.silver.zones": _source("silver", f"{OPS}__zones"),
         "source.odp.silver_audit.changed_days": _source("silver_audit", "changed_days"),
     },
-    "unit_tests": {"unit_test.odp.int_records.keeps_nulls": {}},
+    "unit_tests": {"unit_test.odp.dim_zones.keeps_nulls": {}},
     "parent_map": {
         "model.odp.dim_zones": ["source.odp.silver.zones"],
         "model.odp.int_records": [
@@ -284,7 +284,7 @@ MANIFEST = {
             "model.odp.int_records",
         ],
         "test.odp.control": [],
-        "unit_test.odp.int_records.keeps_nulls": ["model.odp.int_records"],
+        "unit_test.odp.dim_zones.keeps_nulls": ["model.odp.dim_zones"],
     },
 }
 BRONZE_ZONES, SILVER_ZONES = (_table(x, (OPS, "zones")) for x in ("bronze", "silver"))
@@ -372,7 +372,7 @@ def test_a_model_that_dbt_skipped_has_no_event(platform, dbt) -> None:
         ("dbt-build", "test.odp.not_null_dim_zones.1a", {DIM}),
         ("gold-watershed", "test.odp.not_null_dim_zones.1a", {DIM}),
         ("dbt-reconcile", "test.odp.reconcile_records", {MART, BRONZE_ZONES}),
-        ("dbt-unit", "unit_test.odp.int_records.keeps_nulls", {BRONZE_ZONES}),
+        ("dbt-unit", "unit_test.odp.dim_zones.keeps_nulls", set()),
         ("dbt-unit", "test.odp.control", set()),
     ],
 )
