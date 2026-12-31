@@ -1,9 +1,9 @@
 # Rendered from the generator spec by
 # `python -m open_data_platform.simulators.bioguardia contracts` (ODP-94).
-contract_version: 4
+contract_version: 5
 source_id: bioguardia_ops
 dataset: deforestation_alerts
-description: "Optical and radar deforestation alerts and their field validation. A confirmed alert opens an incident. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at); hard deletes arrive in deleted_records."
+description: "Optical and radar deforestation alerts and their field validation. A confirmed alert opens an incident. Each drop holds the rows whose updated_at falls in the export date (incremental_window on updated_at). This table has no hard deletes."
 payload_format: csv
 compression: gzip
 grain: "One satellite deforestation alert in its state at the end of the export date; listed when detected and when validated."
@@ -116,3 +116,5 @@ changelog:
     note: "References on zone_id (in zones): an id absent from that table's file in the same drop is a missing_reference finding (ODP-189)."
   - version: 4
     note: "Valid days (minimum, maximum, inclusive) on detected_on, validated_at, updated_at: a value outside is an out_of_range finding. export_date is the date of the drop; a timestamp counts on its day at -03:00 (ODP-196)."
+  - version: 5
+    note: "Clarify that the table has no hard deletes (ODP-243)."

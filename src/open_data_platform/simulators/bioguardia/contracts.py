@@ -36,7 +36,13 @@ UPDATE_PATTERNS = {
 SNAPSHOT_MIN_ROW_RATIO = 0.95
 SOURCE_FAMILY = "conservation_analysis"
 
-_NO_HARD_DELETES = {"planting_lots", "soil_lab_results", "infraction_notices"}
+# Change tables that deleted_records never names, with the issue that said so.
+_NO_HARD_DELETES = {
+    "planting_lots": "ODP-162",
+    "soil_lab_results": "ODP-162",
+    "infraction_notices": "ODP-162",
+    "deforestation_alerts": "ODP-243",
+}
 _WINDOW_NOTE = (
     "Each drop holds the rows whose updated_at falls in the export date "
     "(incremental_window on updated_at)"
@@ -132,7 +138,8 @@ def _changelog_notes(spec: TableSpec) -> list[str]:
             "timestamp counts on its day at -03:00 (ODP-196)."
         )
     if spec.source == OPS_SOURCE and spec.name in _NO_HARD_DELETES:
-        notes.append("Clarify that the table has no hard deletes (ODP-162).")
+        issue = _NO_HARD_DELETES[spec.name]
+        notes.append(f"Clarify that the table has no hard deletes ({issue}).")
     return notes
 
 

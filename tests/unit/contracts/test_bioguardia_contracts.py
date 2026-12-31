@@ -109,8 +109,14 @@ def test_each_contract_change_is_one_version_with_its_note() -> None:
         changes += ["(ODP-188)"] * bool(spec.valid_ranges)
         changes += ["(ODP-189)"] * bool(spec.references)
         changes += ["(ODP-196)"] * bool(spec.day_ranges)
-        if spec.name in {"planting_lots", "soil_lab_results", "infraction_notices"}:
-            changes.append("(ODP-162)")
+        no_hard_deletes = {
+            "planting_lots": "(ODP-162)",
+            "soil_lab_results": "(ODP-162)",
+            "infraction_notices": "(ODP-162)",
+            "deforestation_alerts": "(ODP-243)",
+        }
+        if spec.name in no_hard_deletes:
+            changes.append(no_hard_deletes[spec.name])
             assert contract.description.endswith("This table has no hard deletes.")
         assert contract.contract_version == 1 + len(changes), spec.name
         assert [entry.version for entry in contract.changelog] == list(
@@ -119,8 +125,17 @@ def test_each_contract_change_is_one_version_with_its_note() -> None:
         for entry, change in zip(contract.changelog[1:], changes, strict=True):
             assert change in entry.note, spec.name
     versions = Counter(c.contract_version for c in contracts.values())
-    assert versions == {2: 8, 3: 5, 4: 8, 5: 2}
+    assert versions == {2: 8, 3: 5, 4: 7, 5: 3}
     assert contracts["devices"].contract_version == 5
+
+
+def test_only_tables_in_deleted_records_say_hard_deletes_arrive_there() -> None:
+    saying = {
+        c.dataset
+        for c in _bioguardia()
+        if "hard deletes arrive in deleted_records" in c.description
+    }
+    assert saying == {"patrols", "incidents", "citizen_reports"}
 
 
 def test_devices_contract_accepts_schema_versions_1_and_2() -> None:
