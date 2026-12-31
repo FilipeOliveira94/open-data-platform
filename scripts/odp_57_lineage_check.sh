@@ -96,6 +96,7 @@ assert {v("openlineage-" + n) for n in ("python", "sql", "integration-common")} 
 
 refresh() {
   local mart=iceberg.bioguardia_biodiversity
+  need "no earlier run has this id" test -z "$(run_state "${TRANSFORM}" refresh)"
   trigger "${TRANSFORM}" refresh
   wait_run "${TRANSFORM}" refresh 3600
   need "refresh: the run ended well" test "$(last_state)" = success
