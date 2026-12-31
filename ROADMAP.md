@@ -54,6 +54,7 @@ Unscheduled work, no milestone, by type.
 | [ODP-181](https://github.com/FilipeOliveira94/open-data-platform/issues/181) | Work-root prune keeps streaming checkpoints | cdc-streaming | fix | - | Med/- | Sm/- | Planned |
 | [ODP-182](https://github.com/FilipeOliveira94/open-data-platform/issues/182) | Manual runs of the CDC DAGs fail to render | cdc-streaming | fix | - | Med/- | Sm/- | Planned |
 | [ODP-162](https://github.com/FilipeOliveira94/open-data-platform/issues/162) | Contracts: state that lots, soil results and notices have no hard deletes | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
+| [ODP-243](https://github.com/FilipeOliveira94/open-data-platform/issues/243) | Contracts: state that deforestation alerts have no hard deletes | bioguardia-ingest | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-191](https://github.com/FilipeOliveira94/open-data-platform/issues/191) | Telemetry Silver accepts a clock 2 hours ahead during a gateway replay | bioguardia-ingest | fix | - | Med/- | Sm/- | Planned |
 | [ODP-193](https://github.com/FilipeOliveira94/open-data-platform/issues/193) | Live metric check times out on naive occupancy | metrics-access | fix | - | Lo/- | Sm/- | Planned |
 | [ODP-214](https://github.com/FilipeOliveira94/open-data-platform/issues/214) | Gold: telemetry marts build over more than 100 days | bioguardia-gold | fix | - | Hi/- | Sm/- | Planned |

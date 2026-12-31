@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from open_data_platform.simulators.bioguardia import OPS_SOURCE
 from open_data_platform.simulators.bioguardia.catalog import CATALOGS
 from open_data_platform.simulators.bioguardia.spec import (
     Column,
@@ -35,13 +36,14 @@ UPDATE_PATTERNS = {
 SNAPSHOT_MIN_ROW_RATIO = 0.95
 SOURCE_FAMILY = "conservation_analysis"
 
+_NO_HARD_DELETES = {"planting_lots", "soil_lab_results", "infraction_notices"}
+_WINDOW_NOTE = (
+    "Each drop holds the rows whose updated_at falls in the export date "
+    "(incremental_window on updated_at)"
+)
 _CHANGE_NOTES = {
     "snapshot": "Each drop holds the full table; a row absent from a drop left it.",
-    "change": (
-        "Each drop holds the rows whose updated_at falls in the export date "
-        "(incremental_window on updated_at); hard deletes arrive in "
-        "deleted_records."
-    ),
+    "change": f"{_WINDOW_NOTE}; hard deletes arrive in deleted_records.",
     "append": "Each drop holds only the new records of the export date.",
 }
 
@@ -129,6 +131,8 @@ def _changelog_notes(spec: TableSpec) -> list[str]:
             "is an out_of_range finding. export_date is the date of the drop; a "
             "timestamp counts on its day at -03:00 (ODP-196)."
         )
+    if spec.source == OPS_SOURCE and spec.name in _NO_HARD_DELETES:
+        notes.append("Clarify that the table has no hard deletes (ODP-162).")
     return notes
 
 
@@ -156,6 +160,8 @@ def write_contracts(root: Path, *, check: bool) -> list[Path]:
 
 
 def _description(spec: TableSpec) -> str:
+    if spec.source == OPS_SOURCE and spec.name in _NO_HARD_DELETES:
+        return f"{spec.description} {_WINDOW_NOTE}. This table has no hard deletes."
     return f"{spec.description} {_CHANGE_NOTES[spec.change_type]}"
 
 
