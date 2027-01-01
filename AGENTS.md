@@ -40,7 +40,7 @@ For each task:
 - Every issue carries a Size (Sm, Md, Lg) and a Risk (Lo, Med, Hi) on the scale in `~/.agents/claude/workflow.md`, as `risk:` and `size:` labels and in the roadmap's "Expected/Seen Risk" and "Expected/Seen Size" columns; until an issue has one, Claude rates it in the plan.
 - The roadmap changes at milestone start and end ("Roadmap and ratings" in `~/.agents/claude/frameworks/epics.md`). Other issue PRs leave `ROADMAP.md` alone, except a new issue's row and a row whose scope Filipe changed; their ratings go to the ledger through `change-ledger finish`.
 - **Lo or Med risk at Sm or Md size:** Claude plans and implements straight through to the PR (§13), keeping the review gates ("Plan stops" in "Agent workflow" below).
-- **Hi risk or Lg size:** Claude plans and STOPS: it runs `po-reviewer` on the plan, presents the plan with its verdict in the thread and waits for Filipe's approval before touching code. Approval arrives in the same thread, sometimes with adjustments. The thread runs at Opus high effort, set when it starts; Claude never switches its model or effort by itself; a switch happens only when Filipe decides it. A Hi-risk plan names what could go silently wrong and the tests written first; an Lg plan proposes a split ("Size cap" in "Agent workflow" below).
+- **Hi risk or Lg size:** Claude plans and STOPS: it runs `po-reviewer` on the plan, presents the plan with its verdict in the thread and waits for Filipe's approval before touching code. Approval arrives in the same thread, sometimes with adjustments. The thread runs at Opus high effort, set when it starts; Claude never switches its model or effort by itself; a switch happens only when Filipe decides it, except the weekly-limit handoff to Codex (§13). A Hi-risk plan names what could go silently wrong and the tests written first; an Lg plan proposes a split ("Size cap" in "Agent workflow" below).
 - Claude may raise a rating while planning and says why; it never lowers one without Filipe.
 
 ### Agent workflow
@@ -60,6 +60,7 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Extra reviewers:** none
 - **Skip review:** none
 - **Model exceptions:** none
+- **OpenAI project access:** approved
 - **CI docs list:** default. The `docs-checks` job still runs on every PR: unit tests marked `docs` read Markdown, so a docs-only PR can break them (ODP-109). A new test that reads Markdown carries `pytest.mark.docs`; `tests/unit/infrastructure/test_ci_docs_skip.py` fails otherwise.
 - **Shared resources:** the Docker Compose stack. Its containers have fixed names (`odp-postgres`, `odp-minio`, `odp-kafka`) and fixed host ports from `.env` (PostgreSQL 5432, MinIO 9000/9001, Trino 8443 (HTTPS), Airflow 8081, Kafka 9094), so only one checkout runs it at a time; `make stack-names`, a prerequisite of every stack target, removes another checkout's stopped containers (volumes kept) and stops on a running one, naming its Compose project. That is why work runs in one lane (the "One lane" line above) until ODP-168. Its volumes (warehouse bucket, PostgreSQL, Airflow logs, Kafka) are named after the Compose project, which defaults to the checkout folder, so a worktree that starts the stack gets empty volumes of its own and never touches another checkout's data. Unit tests, `make lint` and the site build need no stack and run in any number of worktrees. Only the lane's thread starts the stack; before its live check, it stops any stack a previous thread left running (ask Filipe if one is running) and seeds the worktree's own volumes.
 
@@ -188,7 +189,7 @@ Prompts for planning, implementing and closing an issue are in `docs/agent-workf
 
 Roles (flow in force since 2026-11-24):
 
-- **Filipe** picks the issue, approves plans, reviews the PR, merges it (GitHub deletes the merged branch automatically), and makes final decisions. He decides any switch of a thread's model or effort.
+- **Filipe** picks the issue, approves plans, reviews the PR, merges it (GitHub deletes the merged branch automatically), and makes final decisions. He decides any switch of a thread's model or effort, with one standing exception (Filipe, 2027-01-01): at a confirmed weekly Claude limit, the work and its required reviews move to Codex without asking him, as "Model policy" and "Reviewers" in `workflow.md` say. A 5-hour limit never switches. Codex then takes the two roles below under the same plan approvals, gates and data limits: a separate Codex reviewer gives each required review, never the thread that wrote the change. The PR is ready to merge only after Claude's required reviewers pass its latest commit, and Filipe merges it.
 - **Claude in T3 Code** (Claude Opus) implements each issue: rating, plan, implement, run checks, tests and the review gates, commit. The agent never merges.
 - **Review subagents** (Sonnet): `po-reviewer` checks the plan of every issue rated Hi risk or Lg size, and the finished branch of every issue rated above Sm + Lo, against the acceptance criteria; `code-reviewer` checks the branch for bugs, security issues and regressions. They report; they never edit, merge or push.
 
