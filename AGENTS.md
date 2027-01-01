@@ -40,7 +40,7 @@ For each task:
 - Every issue carries a Size (Sm, Md, Lg) and a Risk (Lo, Med, Hi) on the scale in `~/.agents/claude/workflow.md`, as `risk:` and `size:` labels and in the roadmap's "Expected/Seen Risk" and "Expected/Seen Size" columns; until an issue has one, Claude rates it in the plan.
 - The roadmap changes at milestone start and end ("Roadmap and ratings" in `~/.agents/claude/frameworks/epics.md`). Other issue PRs leave `ROADMAP.md` alone, except a new issue's row and a row whose scope Filipe changed; their ratings go to the ledger through `change-ledger finish`.
 - **Lo or Med risk at Sm or Md size:** Claude plans and implements straight through to the PR (§13), keeping the review gates ("Plan stops" in "Agent workflow" below).
-- **Hi risk or Lg size:** Claude plans and STOPS: it runs `po-reviewer` on the plan, presents the plan with its verdict in the thread and waits for Filipe's approval before touching code. Approval arrives in the same thread, sometimes with adjustments. The thread runs at Opus high effort, set when it starts; Claude never switches its model or effort by itself; a switch happens only when Filipe decides it. A Hi-risk plan names what could go silently wrong and the tests written first; an Lg plan proposes a split ("Size cap" in "Agent workflow" below).
+- **Hi risk or Lg size:** Claude plans and STOPS: it runs `po-reviewer` on the plan, presents the plan with its verdict in the thread and waits for Filipe's approval before touching code. Approval arrives in the same thread, sometimes with adjustments. The thread runs at Opus high effort, set when it starts; Claude never switches its model or effort by itself; a switch happens only when Filipe decides it, except the weekly-limit handoff to Codex (§13). A Hi-risk plan names what could go silently wrong and the tests written first; an Lg plan proposes a split ("Size cap" in "Agent workflow" below).
 - Claude may raise a rating while planning and says why; it never lowers one without Filipe.
 
 ### Agent workflow
@@ -189,7 +189,7 @@ Prompts for planning, implementing and closing an issue are in `docs/agent-workf
 
 Roles (flow in force since 2026-11-24):
 
-- **Filipe** picks the issue, approves plans, reviews the PR, merges it (GitHub deletes the merged branch automatically), and makes final decisions. He decides any switch of a thread's model or effort.
+- **Filipe** picks the issue, approves plans, reviews the PR, merges it (GitHub deletes the merged branch automatically), and makes final decisions. He decides any switch of a thread's model or effort, with one standing exception (Filipe, 2027-01-01): at a confirmed weekly Claude limit, the work and its required reviews move to Codex without asking him, as "Model policy" and "Reviewers" in `workflow.md` say. A 5-hour limit never switches. Codex then fills the two roles below under the same gates and limits, and never merges.
 - **Claude in T3 Code** (Claude Opus) implements each issue: rating, plan, implement, run checks, tests and the review gates, commit. The agent never merges.
 - **Review subagents** (Sonnet): `po-reviewer` checks the plan of every issue rated Hi risk or Lg size, and the finished branch of every issue rated above Sm + Lo, against the acceptance criteria; `code-reviewer` checks the branch for bugs, security issues and regressions. They report; they never edit, merge or push.
 
