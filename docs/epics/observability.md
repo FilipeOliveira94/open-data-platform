@@ -42,6 +42,9 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
 - 2026-12-28 (Filipe, review of ODP-241, PR #242), two accepted limits of the lineage events:
   1. The audit tables that the Silver scripts write (`silver_audit.quality_counts`, `silver_audit.changed_days`) stay out of the events. They are bookkeeping, and `lakehouse_state.table_io` has them.
   2. A stopped step may end up to 9 ms after the 5 seconds of item 3 above when MinIO hangs: its process ended up to 5.009 s after SIGTERM. The 5 s wait stays. Airflow's wrapper kills the step after 10 s.
+- 2027-01-01 (Filipe, review of ODP-57, PR #250), for the lineage events:
+  1. A dbt step that is stopped while dbt works may have a `FAIL` without table names, even when dbt had built some tables. This is one more accepted exception of ODP-57.
+  2. ODP-57 may close without a live `dbt-unit` that passes. [ODP-249](https://github.com/FilipeOliveira94/open-data-platform/issues/249) brings that evidence.
 - 2026-12-27 (Filipe, follow-up of ODP-220): the `INFO` lines of Spark's `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask` are left out of that log and counted too. The cost is that it no longer shows when a task started and ended. A task that failed is still there ([ODP-236](../architecture/service-log.md#what-a-reader-can-rely-on)).
 
 ## Reports

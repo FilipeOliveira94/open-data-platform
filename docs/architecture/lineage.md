@@ -106,6 +106,8 @@ A Type 2 table is built from the Bronze table of its dataset. The input of the s
 
 When no version of a drop is complete, the manifest's key is that of version 1. In `land-drop`, a rejected file or manifest also has a run of its own that fails, with the same names. So has each table on which a step from Bronze to Gold fails. A failed dbt test has no run: only the step's `FAIL` names its tables.
 
+A dbt step that is stopped while dbt works names no table, even when dbt had built some: dbt writes its results only when it ends. Filipe accepted this on 2027-01-01.
+
 One Spark job writes all the Type 2 tables, and it does not say which one it was writing. Each table that was waiting therefore has a `FAIL`, also one that the job had already written; the retry finds it written and does not write it again. A table counts as waiting, too, when Trino could not say whether it was.
 
 A landing can succeed and reject a corrected version of an earlier day. The step's run is then `COMPLETE`, and the run of the rejected dataset is `FAIL`.
@@ -193,7 +195,7 @@ Silver out of memory was not reproduced: with 480 MB it wrote every table of thi
 | From two Gold tables back to the landing files, with nothing but the events | The events of that run and of the two landings | `mart_bioguardia_species_activity`, through `devices_scd2`: 39 names, 8 of them landing files. `fct_bioguardia_biodiversity_quality_findings`, through `quarantine_findings`: 52 names, 13 of them landing files. Only `gold_applied_changes` is written by no event |
 | Every Gold model at once, with a day of telemetry | Hand | 90 tables and all 182 events, uploaded in 1.9 s after dbt ended (2.4 s in the Airflow run). The 122 input tables are all in Trino |
 | `gold-watershed`, then `dbt-reconcile` | Hand | 2 tables from 7, in 6 events. `dbt-reconcile` passes, with the step only |
-| `dbt-unit` | Hand | It **failed**, on a unit test that lacks an input ([ODP-249](https://github.com/FilipeOliveira94/open-data-platform/issues/249)): `FAIL` with `dbt_compile` and no table. A `dbt-unit` that passes was not seen live |
+| `dbt-unit` | Hand | It **failed**, on a unit test that lacks an input ([ODP-249](https://github.com/FilipeOliveira94/open-data-platform/issues/249)): `FAIL` with `dbt_compile` and no table. A `dbt-unit` that passes was not seen live. Filipe accepted that for ODP-57 on 2027-01-01, and ODP-249 brings it |
 | Quarantine staging with too little memory for Spark | Hand | `FAIL` with `spark_error`, the 9 sidecars and `quarantine_findings` |
 | The Type 2 job with too little memory for Spark | Hand | `FAIL` with `spark_error`, the 5 Bronze tables and the 5 `*_scd2` tables |
 | A failed dbt test | Hand | `FAIL` with `dbt_test_failed` and the table it read. The 4 tables that dbt built are `COMPLETE` |
