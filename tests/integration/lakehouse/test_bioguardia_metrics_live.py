@@ -537,8 +537,15 @@ def compiled_sql(
     return mapped
 
 
-def _differences(check: Check, sql: str) -> tuple[int, int, str]:
-    """(rows that differ, reference rows, reference total) for one check."""
+def comparison_query(check: Check, sql: str) -> str:
+    """One row, ``differing|reference rows|reference total``, for one check.
+
+    Both sides are tagged, unioned and grouped by the keys: GROUP BY treats
+    NULL keys as equal, and a join on ``is not distinct from`` is a nested loop
+    in Trino. A group differs unless each side has exactly one row for it and
+    the values match. Without keys there is no GROUP BY, so the one group
+    exists even when a side is empty.
+    """
     keys = [f"k{i}" for i in range(len(check.group_by))]
     mf_cols = ", ".join(
         [
@@ -546,31 +553,43 @@ def _differences(check: Check, sql: str) -> tuple[int, int, str]:
             f'"{check.metric}" as v',
         ]
     )
-    ref_cols = ", ".join([*keys, "v"])
-    on = " and ".join(f"m.{k} is not distinct from r.{k}" for k in keys) or "true"
+    cols = ", ".join([*keys, "v"])
+    group_by = f"group by {', '.join(keys)}" if keys else ""
     if check.exact:
-        same = "m.v is not distinct from r.v"
+        same = "mf_v is not distinct from ref_v"
     else:
         same = (
-            "(m.v is null and r.v is null) or abs(m.v - r.v) <= "
-            f"{DOUBLE_TOLERANCE} * greatest(abs(m.v), abs(r.v), 1e-12)"
+            "(mf_v is null and ref_v is null) or abs(mf_v - ref_v) <= "
+            f"{DOUBLE_TOLERANCE} * greatest(abs(mf_v), abs(ref_v), 1e-12)"
         )
-    # A group on one side only counts as a difference, even with a NULL value.
-    query = f"""
-        with mf as (select {mf_cols}, 1 as present from ({sql})),
-        ref_raw ({ref_cols}) as ({check.reference}),
-        ref as (select *, 1 as present from ref_raw),
-        joined as (
-          select m.present as in_mf, r.present as in_ref,
-                 coalesce({same}, false) as same
-          from mf as m full outer join ref as r on {on}
+    return f"""
+        with mf as (select {mf_cols} from ({sql})),
+        ref ({cols}) as ({check.reference}),
+        tagged as (
+          select {cols}, true as from_mf from mf
+          union all
+          select {cols}, false as from_mf from ref
+        ),
+        paired as (
+          select count(*) filter (where from_mf) as mf_n,
+                 count(*) filter (where not from_mf) as ref_n,
+                 max(v) filter (where from_mf) as mf_v,
+                 max(v) filter (where not from_mf) as ref_v
+          from tagged
+          {group_by}
         )
-        select cast(count_if(in_mf is null or in_ref is null or not same) as varchar)
+        select cast(count(*) filter (
+                 where mf_n <> 1 or ref_n <> 1 or not coalesce({same}, false)
+               ) as varchar)
                || '|' || cast((select count(v) from ref) as varchar)
                || '|' || coalesce(cast((select sum(v) from ref) as varchar), 'null')
-        from joined
+        from paired
     """
-    differing, rows, total = _mcp(query).split("|")
+
+
+def _differences(check: Check, sql: str) -> tuple[int, int, str]:
+    """(groups that differ, reference rows, reference total) for one check."""
+    differing, rows, total = _mcp(comparison_query(check, sql)).split("|")
     return int(differing), int(rows), total
 
 
