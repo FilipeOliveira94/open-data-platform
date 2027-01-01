@@ -149,7 +149,7 @@ Lost events are not written later. Both cases were accepted by Filipe on 2026-12
 
 ## Checks
 
-`tests/unit/infrastructure/test_lineage.py` covers the content of an event, the planted values and each way to lose one. `tests/unit/ingestion/test_bioguardia_landing_lineage.py` covers each row of "What a `FAIL` names" through the landing's command line, and that a lineage bucket that refuses, is down or hangs changes neither the result nor the files of a landing. `tests/unit/lakehouse/test_table_lineage.py` does the same for Bronze and Silver through the step's command line, on raw objects that the real landing wrote.
+`tests/unit/infrastructure/test_lineage.py` covers the content of an event, the planted values and each way to lose one. `tests/unit/ingestion/test_bioguardia_landing_lineage.py` covers each row of "What a `FAIL` names" through the landing's command line, and that a lineage bucket that refuses, is down or hangs changes neither the result nor the files of a landing. `tests/unit/lakehouse/test_table_lineage.py` does the same for Bronze and Silver through the step's command line, on raw objects that the real landing wrote, and `test_type2_and_gold_lineage.py` for the Type 2 tables, the quarantine staging and dbt, on files like those that dbt leaves.
 
 `scripts/odp_235_lineage_check.sh` does it with real landings, and compares the names in the events with the objects in MinIO. On 2026-12-27 and 28, on fresh volumes with BioGuardia drops at scale 0.1:
 
@@ -174,7 +174,7 @@ The last case is not in the script; it was run by hand, beside another day that 
 | --- | --- | --- |
 | Nothing in raw | Airflow | `bronze` and `silver` are `skipped`. Airflow never ran their check tasks, and they have no event |
 | Bronze cleared while it runs | Airflow | First try: 3 tables `COMPLETE`, and `FAIL` with `terminated` for the table in work. Second try, in its own folder: the other 19 |
-| The rest of that run, to the Silver checks | Airflow | Bronze read the 29 deliveries that the landing wrote, 7 of them sidecars. It wrote 22 tables and Silver 22, with the names in Trino. The five `*_scd2` tables are in no event |
+| The rest of that run, to the Silver checks | Airflow | Bronze read the 29 deliveries that the landing wrote, 7 of them sidecars. It wrote 22 tables and Silver 22, with the names in Trino. The five `*_scd2` tables had no events before ODP-57 |
 | Silver before the Bronze checks | Hand | `FAIL` with `blocked_by_check` and the 22 Bronze tables with an open check |
 | Bronze checks with the lineage bucket refused | Hand | They pass, and the log counts 2 of 2 events |
 | Silver with too little memory for Spark to start | Hand | `FAIL` with `spark_error`, the Bronze table and the Silver table |
@@ -184,3 +184,20 @@ The last case is not in the script; it was run by hand, beside another day that 
 In each failure by hand but the last, a script compared the failure line with the events: the same ids and type, and the same table where the line names one. The line of a step blocked by checks names none. The last case is not in the script. Its 5.4 s run from `docker kill` to the end of `docker run`, removal of the container included. Without containers, the process of a stopped step ended 5.01 s after SIGTERM when MinIO hangs (four runs), against 0.003 s when no upload can start: the 5 s wait and a few milliseconds of work. Filipe accepted those milliseconds on 2026-12-28.
 
 Silver out of memory was not reproduced: with 480 MB it wrote every table of this small drop. `test_step_failure.py` covers how that error is recognised in Spark's output, and `test_table_lineage.py` what the events name when Spark fails before its first statement or after its commit. The 307 events held no secret and none of the 48,432 names, CPFs, e-mails and phones in the drops.
+
+`scripts/odp_57_lineage_check.sh` does it from the landing files to Gold, with one delivery of every batch source and the BioGuardia drops of one day at scale 0.1. On 2027-01-01, on fresh volumes:
+
+| Case | Started by | Result |
+| --- | --- | --- |
+| From the raw objects to Gold in one run | Airflow | The same nine steps in `step_runs` and in the events. All 5 Type 2 tables, the staged findings and all 90 Gold tables have events, with the names in Trino. The Gold models name 122 tables as inputs; 9 of them are telemetry tables that did not exist yet |
+| From two Gold tables back to the landing files, with nothing but the events | The events of that run and of the two landings | `mart_bioguardia_species_activity`, through `devices_scd2`: 39 names, 8 of them landing files. `fct_bioguardia_biodiversity_quality_findings`, through `quarantine_findings`: 52 names, 13 of them landing files. Only `gold_applied_changes` is written by no event |
+| Every Gold model at once, with a day of telemetry | Hand | 90 tables and all 182 events, uploaded in 1.9 s after dbt ended (2.4 s in the Airflow run). The 122 input tables are all in Trino |
+| `gold-watershed`, then `dbt-reconcile` | Hand | 2 tables from 7, in 6 events. `dbt-reconcile` passes, with the step only |
+| `dbt-unit` | Hand | It **failed**, on a unit test that lacks an input ([ODP-249](https://github.com/FilipeOliveira94/open-data-platform/issues/249)): `FAIL` with `dbt_compile` and no table. A `dbt-unit` that passes was not seen live |
+| Quarantine staging with too little memory for Spark | Hand | `FAIL` with `spark_error`, the 9 sidecars and `quarantine_findings` |
+| The Type 2 job with too little memory for Spark | Hand | `FAIL` with `spark_error`, the 5 Bronze tables and the 5 `*_scd2` tables |
+| A failed dbt test | Hand | `FAIL` with `dbt_test_failed` and the table it read. The 4 tables that dbt built are `COMPLETE` |
+| A model that Trino refuses | Hand | `FAIL` with `trino_user_error`, the model's Silver table and its Gold table. The 3 tables built before it are `COMPLETE` |
+| `dbt-build` stopped while dbt works | Hand | `FAIL` with `terminated` and no table, although dbt had built 3 models |
+
+In each failure but the stop, a script compared the failure line with the events. The 666 events held no secret and none of the 48,466 names, CPFs, e-mails and phones in the drops.
