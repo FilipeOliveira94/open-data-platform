@@ -2,7 +2,7 @@
 
 [ODP-220](https://github.com/FilipeOliveira94/open-data-platform/issues/220), epic [`observability`](../epics/observability.md). Code: `src/open_data_platform/streaming/service_log.py`.
 
-The log of the Compose service [`telemetry-bronze`](telemetry-bronze.md) is kept in MinIO for 30 days, so it can be read when the container is gone. `pipeline-oncall-agent` reads it, with the read-only account of ODP-218.
+The log of the Compose service [`telemetry-bronze`](telemetry-bronze.md) is kept in MinIO for 30 days, so it can be read when the container is gone. `pipeline-oncall-agent` reads it, with its [read-only account](oncall-access.md) (ODP-218).
 
 ## Where
 

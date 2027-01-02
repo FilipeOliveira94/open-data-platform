@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 PYTEST ?= $(UV) run pytest
 RUFF ?= $(UV) run ruff
 
-.PHONY: help setup sync stack-names trino-auth lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild telemetry-bronze-up telemetry-bronze-stop telemetry-bronze telemetry-bronze-drill telemetry-silver telemetry-silver-check telemetry-backfill runtime-build up airflow-up down ps logs clean
+.PHONY: help setup sync stack-names trino-auth oncall-access lint format test test-unit test-minio spark-ivy-warm live-bronze live-silver live-scd2 live-refresh live-rebuild live-prune-work coverage-report stage-quarantine dbt-parse dbt-build dbt-test-reconciliation dbt-unit live-gold kafka-spark-probe kafka-spark-probe-drill kafka-spark-probe-trino cdc-up cdc-status cdc-stop cdc-drop cdc-demo cdc-stream cdc-stream-stop cdc-stream-rebuild telemetry-bronze-up telemetry-bronze-stop telemetry-bronze telemetry-bronze-drill telemetry-silver telemetry-silver-check telemetry-backfill runtime-build up airflow-up down ps logs clean
 
 # One run label per make invocation (ADR-0024). The work directory and the
 # staging keys carry it, so a make run and an Airflow run never share staging.
@@ -78,6 +78,16 @@ trino-auth: stack-names ## Create missing Trino secrets in ODP_TRINO_SECRETS_DIR
 	[ -f .env ] && . ./.env; \
 	set +a; \
 	$(UV) run python -m open_data_platform.trino_auth setup $(TRINO_AUTH_ARGS)
+
+# No prerequisite, on purpose: stack-names and trino-auth remove stopped
+# containers of other projects, and this only asks the running services.
+oncall-access: ## Read-only accounts of pipeline-oncall-agent on the running stack; ONCALL_ARGS="--rotate minio" or "--remove postgres" (ODP-218)
+	@set -e; \
+	set -a; \
+	[ -f .env.example ] && . ./.env.example; \
+	[ -f .env ] && . ./.env; \
+	set +a; \
+	$(UV) run python -m open_data_platform.oncall_access $(ONCALL_ARGS)
 
 spark-ivy-warm: trino-auth ## Download pinned Spark lakehouse jars into .local/spark-ivy (P2-08)
 	@set -a; \
