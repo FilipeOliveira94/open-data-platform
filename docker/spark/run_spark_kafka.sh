@@ -71,6 +71,16 @@ packages="${packages},org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.8"
 
 cd "${TMPDIR:-/tmp}"
 
+# ODP-255: the batch jobs log at WARN. The other jobs keep Spark's INFO lines:
+# the service log of telemetry-bronze and its counts come from them.
+log_opts=()
+case "${job}" in
+  scd2_job.py | telemetry_silver.py)
+    log_opts=(--driver-java-options
+      "-Dlog4j.configurationFile=${spark_dir}/log4j2-console.properties")
+    ;;
+esac
+
 # No exec: under `compose run` the exec'd JVM would be PID 1, and the kernel
 # ignores a SIGKILL sent to PID 1 from inside its namespace. As a child of
 # this shell the driver JVM can be killed by `run --kill-in-flight`.
@@ -79,6 +89,7 @@ cd "${TMPDIR:-/tmp}"
   --driver-memory "${ODP_SPARK_DRIVER_MEMORY}" \
   --packages "${packages}" \
   --properties-file "${SECRET_PROPS}" \
+  "${log_opts[@]}" \
   --conf "spark.redaction.regex=(?i)secret|password|token|access[.]key" \
   --conf "spark.ui.enabled=false" \
   --conf "spark.eventLog.enabled=false" \
