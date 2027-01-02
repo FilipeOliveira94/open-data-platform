@@ -20,6 +20,13 @@ Tools outside the platform read governed Gold metrics and build metadata without
 
 - 2026-12-22 (Filipe, ODP-190): the carbon stock metrics take each zone's latest measured month in the period, not its latest month, and a measurement has no age limit, because whoever asks chooses the period. This replaces the carbon rule of 2026-12-15 above. The rule lives in the semantic layer; the mart still carries nothing from another month. Details: [Carbon stock at the latest measured month](../architecture/semantic-layer.md#carbon-stock-at-the-latest-measured-month).
 
+- 2027-01-02 (Filipe, ODP-218 plan): `pipeline-oncall-agent` gets one read-only account per service, in two parts: MinIO and PostgreSQL in ODP-218, Trino and Airflow in ODP-252.
+  1. Trino: the eight finding tables, each granted by name.
+  2. Airflow: the standard Viewer role.
+  3. PostgreSQL: the rights that every login has through `PUBLIC` are closed. Before any change the command names each login that would lose access, and stops. The one accepted loss, which it prints: the source logins (`ODP_SOURCE_READER_USER`, `ODP_CDC_USER`) lose the databases `postgres` and `template1`, which they do not use.
+
+  Accounts, rotation and removal: [`docs/architecture/oncall-access.md`](../architecture/oncall-access.md).
+
 ## Reports
 
 None yet.
@@ -31,13 +38,14 @@ None recorded yet.
 ## Contributing factors
 
 - Before ODP-141, Compose Trino had no authentication and published port 8080 to the host, so any client could claim any user name; a read-only user needed authentication first.
-- The `pipeline-oncall-agent` interfaces (structured logs, OpenLineage, runbooks) are ODP-54, ODP-219, ODP-220, ODP-57 and ODP-217 in the `observability` epic. Its read-only accounts are ODP-218 in this one.
+- The `pipeline-oncall-agent` interfaces (structured logs, OpenLineage, runbooks) are ODP-54, ODP-219, ODP-220, ODP-57 and ODP-217 in the `observability` epic. Its read-only accounts are ODP-218 and ODP-252 in this one.
 
 ## Limitations
 
 - No metrics server or query API: the tools read the published files and query Trino themselves.
 - The semantic manifest names catalog `iceberg`; `governed-metrics-mcp` reads `iceberg_readonly` and must map the catalog when it compiles a metric (ODP-140). MetricFlow cannot stop a reader from summing a metric over a dimension its description says to group by (method, species, check_day, and species for the occupancy camera-day counts).
-- The manifest sanitizer removes known value-bearing parts and the secret scan skips values under 8 characters ([limits](../architecture/dbt-artifacts.md#what-is-removed-before-publishing)). Readers of `odp-dbt-artifacts` use the MinIO credentials of `.env`; there is no read-only MinIO user yet.
+- The manifest sanitizer removes known value-bearing parts and the secret scan skips values under 8 characters ([limits](../architecture/dbt-artifacts.md#what-is-removed-before-publishing)). `pipeline-oncall-agent` has a read-only MinIO account (ODP-218); any other reader of `odp-dbt-artifacts` uses the MinIO credentials of `.env`.
+- A PostgreSQL database made after the last `make oncall-access` is open to every login, the on-call role included, until its `PUBLIC` rights are closed (ODP-218, [how](../architecture/oncall-access.md#rights-that-every-postgresql-login-had)).
 - The Trino certificate is self-signed (clients trust `trino-cert.pem`), and whoever can read `~/.config/odp/trino/odp/` can log in as `odp`; those files are as private as `.env`. Superset and JupyterLab need their own Trino users later (ODP-141).
 
 ## Risks

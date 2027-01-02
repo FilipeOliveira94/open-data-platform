@@ -87,4 +87,4 @@ The publish keeps the `ODP_DBT_ARTIFACT_KEEP_RUNS` newest `runs/` prefixes (by k
 
 ## Access
 
-The bucket is in the Compose MinIO, reached with the MinIO credentials of `.env`. A read-only reader credential is not part of ODP-139.
+The bucket is in the Compose MinIO, reached with the MinIO credentials of `.env`. `pipeline-oncall-agent` reads it with an account of its own, which cannot write ([on-call access](oncall-access.md), ODP-218).

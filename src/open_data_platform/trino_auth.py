@@ -112,7 +112,7 @@ def verify_entry(entry: str, password: str) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
-def _ensure_private_dir(path: Path) -> None:
+def ensure_private_dir(path: Path) -> None:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.stat()
     if info.st_uid != os.getuid():
@@ -123,7 +123,7 @@ def _ensure_private_dir(path: Path) -> None:
         raise TrinoAuthError(msg)
 
 
-def _write(path: Path, data: bytes, mode: int = 0o600) -> None:
+def write_private(path: Path, data: bytes, mode: int = 0o600) -> None:
     """Write ``data`` atomically; the file never exists with a wider mode."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
@@ -147,7 +147,7 @@ def _sync(path: Path, data: bytes, mode: int) -> bool:
     """Make ``path`` hold ``data`` with ``mode``; return whether it changed."""
     if _read(path) == data and (path.stat().st_mode & 0o777) == mode:
         return False
-    _write(path, data, mode)
+    write_private(path, data, mode)
     return True
 
 
@@ -228,7 +228,7 @@ def setup(
         raise TrinoAuthError(msg)
     changes: list[str] = []
     for directory in (root, root / SERVER, root / ADMIN_CLIENT, root / MCP_CLIENT):
-        _ensure_private_dir(directory)
+        ensure_private_dir(directory)
     server = root / SERVER
 
     passwords: dict[str, str] = {}
@@ -236,7 +236,7 @@ def setup(
         path = password_path(root, user)
         stored = _read(path)
         if stored is None or not stored.strip() or user in rotate:
-            _write(path, (secrets.token_urlsafe(32) + "\n").encode("ascii"))
+            write_private(path, (secrets.token_urlsafe(32) + "\n").encode("ascii"))
             changes.append(f"password of {user}")
         path.chmod(0o600)
         passwords[user] = path.read_text(encoding="ascii").strip()
@@ -244,7 +244,7 @@ def setup(
     shared = server / "shared-secret"
     stored = _read(shared)
     if stored is None or not stored.strip() or "shared-secret" in rotate:
-        _write(shared, (secrets.token_urlsafe(48) + "\n").encode("ascii"))
+        write_private(shared, (secrets.token_urlsafe(48) + "\n").encode("ascii"))
         changes.append("shared-secret")
     shared.chmod(0o600)
 
@@ -252,8 +252,8 @@ def setup(
     cert_path = server / "trino-cert.pem"
     if _read(keystore) is None or _read(cert_path) is None or "tls" in rotate:
         key, cert = _new_tls(server, run)
-        _write(keystore, key + cert)
-        _write(cert_path, cert, 0o644)
+        write_private(keystore, key + cert)
+        write_private(cert_path, cert, 0o644)
         changes.append("TLS key and certificate")
     keystore.chmod(0o600)
     cert = cert_path.read_bytes()
@@ -267,7 +267,7 @@ def setup(
 
     database, rebuilt = _password_db(root, passwords)
     if rebuilt:
-        _write(server / "password.db", database)
+        write_private(server / "password.db", database)
         changes.append("password.db")
     (server / "password.db").chmod(0o600)
     return changes
