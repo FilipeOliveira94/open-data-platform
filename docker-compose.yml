@@ -15,6 +15,7 @@
 # It does not run a SQL script. Pass a script or a medallion_build step to `docker compose run`.
 # `make airflow-up` creates the log bucket and starts Airflow.
 # LocalExecutor only: no Redis, Celery worker, Flower, or triggerer (D-006).
+# Prometheus and Grafana are opt-in via the "monitoring" profile (ODP-55).
 
 x-runtime-image: &runtime-image odp-runtime:airflow3.4.0-spark3.5.8
 
@@ -690,6 +691,89 @@ services:
       retries: 3
       start_period: 600s
 
+  # Monitoring (ODP-55, docs/architecture/monitoring.md): its own profile, off
+  # unless `make monitoring-up`. No fixed container names, and both ports
+  # listen on this PC only.
+  grafana-auth-init:
+    image: grafana/grafana:13.4.1
+    profiles: [monitoring]
+    restart: "no"
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/bin/sh", "/opt/odp/grafana-auth-init.sh"]
+    volumes:
+      - ./docker/grafana/auth-init.sh:/opt/odp/grafana-auth-init.sh:ro
+      - type: bind
+        source: ${ODP_GRAFANA_SECRETS_DIR:-${HOME}/.config/odp/grafana}
+        target: /odp-auth
+        read_only: true
+        bind:
+          create_host_path: false
+      - odp_grafana_auth:/out
+
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=1GB
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - odp_prometheus_data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Operations dashboards, never business BI. The admin password and the key
+  # that encrypts data source secrets are files only Grafana reads. Nothing is
+  # sent out: usage reports, update checks, news, Gravatar, external snapshots
+  # and plugin downloads are off.
+  grafana:
+    image: grafana/grafana:13.4.1
+    profiles: [monitoring]
+    depends_on:
+      grafana-auth-init:
+        condition: service_completed_successfully
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/odp-grafana/admin.password
+      GF_SECURITY_SECRET_KEY__FILE: /run/odp-grafana/secret.key
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_PUBLIC_DASHBOARDS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "false"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - odp_grafana_auth:/run/odp-grafana:ro
+      - odp_grafana_data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 30s
+
 volumes:
   odp_postgres_data:
   odp_minio_data:
@@ -707,3 +791,8 @@ volumes:
   # Structured Streaming checkpoints and progress of the telemetry stream to
   # Bronze (ODP-98). Not under the work root, which prune-work clears.
   odp_stream_checkpoints:
+  # Monitoring profile (ODP-55): metrics, Grafana's database, and the copy of
+  # its secrets.
+  odp_prometheus_data:
+  odp_grafana_data:
+  odp_grafana_auth:
