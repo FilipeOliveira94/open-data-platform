@@ -2,7 +2,7 @@
 
 [ODP-235](https://github.com/FilipeOliveira94/open-data-platform/issues/235), [ODP-241](https://github.com/FilipeOliveira94/open-data-platform/issues/241) and [ODP-57](https://github.com/FilipeOliveira94/open-data-platform/issues/57), epic [`observability`](../epics/observability.md), [ADR-0010](../decisions/0010-lineage.md). Code: `src/open_data_platform/lineage.py`; for the landing, `src/open_data_platform/ingestion/bioguardia/landing_lineage.py`; for the steps from Bronze to Gold, `src/open_data_platform/lakehouse/table_lineage.py`, with `dbt_lineage.py` beside it for the files of dbt.
 
-A step writes [OpenLineage](https://openlineage.io) events that say which files and tables it read and wrote, and which one failed. They are JSON objects in MinIO, so a reader needs no lineage server. `pipeline-oncall-agent` reads them, with the read-only account of ODP-218.
+A step writes [OpenLineage](https://openlineage.io) events that say which files and tables it read and wrote, and which one failed. They are JSON objects in MinIO, so a reader needs no lineage server. `pipeline-oncall-agent` reads them, with its [read-only account](oncall-access.md) (ODP-218).
 
 ## Which steps write events
 
