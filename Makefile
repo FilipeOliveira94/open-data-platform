@@ -81,7 +81,7 @@ trino-auth: stack-names ## Create missing Trino secrets in ODP_TRINO_SECRETS_DIR
 
 # No prerequisite, on purpose: stack-names and trino-auth remove stopped
 # containers of other projects, and this only asks the running services.
-oncall-access: ## Read-only accounts of pipeline-oncall-agent on the running stack; ONCALL_ARGS="--rotate minio" or "--remove postgres" (ODP-218)
+oncall-access: ## Read-only accounts of pipeline-oncall-agent on the running stack; ONCALL_ARGS="--rotate trino" or "--remove airflow" (ODP-218, ODP-252)
 	@set -e; \
 	set -a; \
 	[ -f .env.example ] && . ./.env.example; \

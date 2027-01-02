@@ -17,12 +17,15 @@ Every Trino client authenticates with a password over HTTPS ([ADR-0030](../decis
 | --- | --- | --- | --- |
 | `odp` | dbt, the medallion checks, Airflow tasks, `odp-trino` in the Trino container | `iceberg` (and every other) | everything |
 | `governed-metrics-mcp` | the `governed-metrics-mcp` server on the host | `iceberg_readonly` only | `SELECT` on schemas matching `bioguardia_.*`; nothing else |
+| `pipeline-oncall-agent` | the on-call agent on the host ([on-call access](oncall-access.md), ODP-252) | `iceberg_readonly` only | `SELECT` on eight finding tables, each named in its own rule; nothing else |
 
 `docker/trino/rules.json` is Trino's file-based system access control: for each section the first rule that matches wins, names must match whole, and a user with no rule gets nothing. For `governed-metrics-mcp`:
 
 - Catalogs: `iceberg_readonly` read-only; `iceberg`, `system` and any other catalog denied. `SHOW CATALOGS` lists `iceberg_readonly` only.
 - Tables: `SELECT` on `iceberg_readonly.bioguardia_*.*`. The grant is per schema, so a new mart in a `bioguardia_` schema needs no edit. `information_schema` lists only those schemas. Bronze, Silver, `silver_audit`, `gold_audit`, `gold_staging`, `gold_shared` and the Olist Gold schemas are refused.
 - No schema ownership, procedures, catalog functions (only `system.builtin`), session properties, impersonation, or view of other users' queries.
+
+`pipeline-oncall-agent` gets the same refusals. Its rules name whole tables, so a metadata table such as `"<table>$partitions"`, which shows column bounds, is refused too. A new `fct_*findings` model fails `test_trino_access_rules.py` until it has a rule or is listed there as not for the agent.
 
 `iceberg_readonly` (`docker/trino/catalog/iceberg_readonly.properties`) is `iceberg.properties` plus `iceberg.security=read_only`: the same tables, but the connector refuses every write, DDL and `ALTER TABLE ... EXECUTE`. The file rules alone let table procedures such as `optimize` and `expire_snapshots` run for a user with only `SELECT` (first live run of ODP-141); the read-only connector stops them. A unit test keeps the two catalog files identical apart from that line.
 
@@ -37,12 +40,13 @@ Two rules keep the schema grant safe:
 
 | Path | Holds | Reaches |
 | --- | --- | --- |
-| `server/password.db` | PBKDF2 entries (HMAC-SHA1, 100,000 iterations) for both users | Trino |
+| `server/password.db` | PBKDF2 entries (HMAC-SHA1, 100,000 iterations) for every user | Trino |
 | `server/shared-secret` | `internal-communication.shared-secret` | Trino, as an environment variable its entrypoint reads from the file |
 | `server/trino.pem`, `server/trino-cert.pem` | TLS key and self-signed certificate (`trino`, `localhost`, `127.0.0.1`; 825 days) | Trino |
 | `server/odp.password` | `odp` password for `odp-trino` | Trino container |
 | `odp/odp.password`, `odp/trino-cert.pem` | `odp` password and certificate | `spark` and the Airflow services at `/run/odp-trino` |
 | `governed-metrics-mcp/password`, `governed-metrics-mcp/trino-cert.pem` | the MCP password and certificate | never mounted; the host client reads them |
+| `pipeline-oncall-agent/password`, `pipeline-oncall-agent/trino-cert.pem` | the on-call agent's password and certificate | never mounted; the agent reads them on the host |
 
 The `trino-auth-init` service (profiles `lakehouse` and `orchestration`) runs as root once per `up`, copies `server/` into the `odp_trino_server_auth` volume (owner uid 1000, Trino) and `odp/` into `odp_trino_client_auth` (owner `AIRFLOW_UID`), mode 600. It binds the host directories with `create_host_path: false` and stops with the missing file's name when `make trino-auth` has not run. `trino`, `spark` and `airflow-scheduler` wait for it.
 
@@ -55,7 +59,7 @@ How each client passes the password without putting it in argv, Compose or SQL:
 
 ### Rotation
 
-`make trino-auth TRINO_AUTH_ARGS="--rotate governed-metrics-mcp"` replaces that password and rebuilds `password.db`; `odp`, `shared-secret` and `tls` work the same way. Trino reloads `password.db` within 5 seconds, but the copy in its volume changes only when `trino-auth-init` runs again: `docker compose --profile lakehouse up -d trino-auth-init trino`. A new shared secret or certificate needs a Trino restart (`--force-recreate trino`).
+`make trino-auth TRINO_AUTH_ARGS="--rotate governed-metrics-mcp"` replaces that password and rebuilds `password.db`; `odp`, `shared-secret` and `tls` work the same way. Trino reloads `password.db` within 5 seconds, but the copy in its volume changes only when `trino-auth-init` runs again: `docker compose --profile lakehouse up -d trino-auth-init trino`. For `pipeline-oncall-agent`, `make oncall-access ONCALL_ARGS="--rotate trino"` does both steps and tries the old and the new password. A new shared secret or certificate needs a Trino restart (`--force-recreate trino`).
 
 ## Connecting governed-metrics-mcp
 

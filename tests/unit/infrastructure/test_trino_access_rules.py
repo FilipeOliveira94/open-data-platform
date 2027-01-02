@@ -1,4 +1,7 @@
-"""The Trino rules give governed-metrics-mcp SELECT on BioGuardia Gold only (ODP-141).
+"""The Trino rules give each reader the tables it needs, and only those.
+
+governed-metrics-mcp reads BioGuardia Gold (ODP-141), and pipeline-oncall-agent
+eight finding tables (ODP-252).
 
 Trino's file-based access control takes the first rule whose patterns all
 match, and a pattern must match the whole name (Java ``matches``). These tests
@@ -7,6 +10,7 @@ evaluate ``docker/trino/rules.json`` the same way.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -18,11 +22,14 @@ ROOT = Path(__file__).resolve().parents[3]
 RULES = json.loads((ROOT / "docker/trino/rules.json").read_text(encoding="utf-8"))
 MCP = "governed-metrics-mcp"
 ADMIN = "odp"
+ONCALL = "pipeline-oncall-agent"
 ALL_TABLE_PRIVILEGES = {"SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP"}
 
 
-def _first(section: str, **names: str) -> dict[str, Any] | None:
-    for rule in RULES[section]:
+def _first(
+    section: str, rules: dict[str, Any] = RULES, **names: str
+) -> dict[str, Any] | None:
+    for rule in rules[section]:
         if all(
             re.fullmatch(rule.get(key, ".*"), value) for key, value in names.items()
         ):
@@ -55,19 +62,23 @@ def _gold_schemas() -> set[str]:
     }
 
 
-def _schemas_named_in_code() -> set[str]:
-    pattern = re.compile(r"\b(?:iceberg|local)\.([a-z_][a-z0-9_]*)\.[a-z_]")
-    found: set[str] = set()
+def _tables_named_in_code() -> set[tuple[str, str]]:
+    name = "([a-z_][a-z0-9_]*)"
+    pattern = re.compile(rf"\b(?:iceberg|local)\.{name}\.{name}")
+    found: set[tuple[str, str]] = set()
     for folder in ("src", "docker/spark", "scripts"):
         for path in (ROOT / folder).rglob("*"):
             if path.suffix in {".py", ".sql", ".sh"} and path.is_file():
                 found.update(pattern.findall(path.read_text(encoding="utf-8")))
-    return found - {"information_schema", "jdbc", "spark"}
+    system = {"information_schema", "jdbc", "spark"}
+    return {(schema, table) for schema, table in found if schema not in system}
 
 
 BIOGUARDIA_GOLD = {s for s in _gold_schemas() if s.startswith("bioguardia_")}
 OTHER_SCHEMAS = (
-    _gold_schemas() | _schemas_named_in_code() | {"bronze", "silver", "silver_audit"}
+    _gold_schemas()
+    | {schema for schema, _ in _tables_named_in_code()}
+    | {"bronze", "silver", "silver_audit"}
 ) - BIOGUARDIA_GOLD
 
 
@@ -191,7 +202,7 @@ def test_only_known_users_are_named() -> None:
         for key in ("user", "original_user")
         if key in rule and rule[key] != ".*"
     }
-    assert named == {ADMIN, MCP}
+    assert named == {ADMIN, MCP, ONCALL}
 
 
 def test_bioguardia_gold_has_no_view() -> None:
@@ -203,3 +214,94 @@ def test_bioguardia_gold_has_no_view() -> None:
             if path.suffix in {".sql", ".yml"}:
                 text = path.read_text(encoding="utf-8")
                 assert not re.search(r"materialized\s*[=:]\s*['\"]?view", text), path
+
+
+# --- pipeline-oncall-agent (ODP-252) ---------------------------------------
+
+ONCALL_TABLES = {
+    ("bioguardia_biodiversity", "fct_bioguardia_biodiversity_quality_findings"),
+    ("bioguardia_operations", "fct_bioguardia_operations_quality_findings"),
+    ("bioguardia_reconciliation", "fct_bioguardia_reconciliation_findings"),
+    ("bioguardia_reconciliation", "fct_bioguardia_stream_findings"),
+    ("bioguardia_restoration", "fct_bioguardia_restoration_quality_findings"),
+    ("bioguardia_shared", "fct_bioguardia_shared_quality_findings"),
+    ("bioguardia_watershed", "fct_bioguardia_watershed_findings"),
+    ("bioguardia_wildfire", "fct_bioguardia_wildfire_quality_findings"),
+}
+# Finding tables the agent does not read (Filipe, 2027-01-02).
+NOT_FOR_ONCALL = {
+    "fct_acquisition_quality_findings",
+    "fct_catalog_quality_findings",
+    "fct_crm_quality_findings",
+    "fct_geography_quality_findings",
+    "fct_olist_synth_quality_findings",
+    "fct_operations_quality_findings",
+    "fct_storefront_quality_findings",
+}
+
+
+def _tables_of_the_project() -> set[tuple[str, str]]:
+    """Each dbt model in its schema, and each table that the code names."""
+    project = yaml.safe_load((ROOT / "dbt/dbt_project.yml").read_text(encoding="utf-8"))
+    folders = project["models"]["open_data_platform"]
+    found = {
+        (folders.get(path.parent.name, {}).get("+schema", path.parent.name), path.stem)
+        for path in (ROOT / "dbt/models").rglob("*.sql")
+    }
+    return found | _tables_named_in_code()
+
+
+PROJECT_TABLES = _tables_of_the_project()
+
+
+def _answers(user: str, rules: dict[str, Any] = RULES) -> list[object]:
+    """What ``rules`` say about ``user`` for everything the project names."""
+    found: list[object] = []
+    for catalog in (READONLY, "iceberg", "system"):
+        found.append(_first("catalogs", rules, user=user, catalog=catalog))
+        for schema, table in sorted(PROJECT_TABLES):
+            names = {"user": user, "catalog": catalog, "schema": schema}
+            found.append(_first("tables", rules, **names, table=table))
+    return found
+
+
+def test_oncall_selects_eight_tables_and_nothing_else() -> None:
+    assert ONCALL_TABLES <= PROJECT_TABLES
+    assert {s for s, _ in PROJECT_TABLES} >= {"bronze", "silver", "gold_audit"}
+    schemas = {s for s, _ in PROJECT_TABLES} | {"information_schema", "other"}
+    tables = {t for _, t in PROJECT_TABLES}
+    # A metadata table such as "x$partitions" shows the bounds of columns.
+    tables |= {f"{t}{suffix}" for _, t in ONCALL_TABLES for suffix in ("$files", "_2")}
+    granted = {}
+    for names in itertools.product((READONLY, "iceberg", "system"), schemas, tables):
+        keys = dict(zip(("catalog", "schema", "table"), names, strict=True))
+        if privileges := _first("tables", user=ONCALL, **keys)["privileges"]:
+            granted[names] = privileges
+    assert granted == {(READONLY, *names): ["SELECT"] for names in ONCALL_TABLES}
+
+
+def test_a_new_finding_table_needs_a_decision() -> None:
+    """Grant it in rules.json and ONCALL_TABLES, or add it to NOT_FOR_ONCALL."""
+    findings = {t for _, t in PROJECT_TABLES if re.fullmatch("fct_.*findings", t)}
+    assert findings == {t for _, t in ONCALL_TABLES} | NOT_FOR_ONCALL
+
+
+def test_oncall_has_no_other_right() -> None:
+    for catalog in ("iceberg", "system", "postgresql", "anything"):
+        assert _catalog_access(ONCALL, catalog) == "none", catalog
+    assert _catalog_access(ONCALL, READONLY) == "read-only"
+    for section in RULES.keys() - {"catalogs", "tables"}:
+        key = "original_user" if section == "impersonation" else "user"
+        named = [rule.get(key) for rule in RULES[section]]
+        assert ONCALL not in named, section  # So it gets what the MCP user gets.
+
+
+def test_the_other_users_keep_their_rights() -> None:
+    without = {
+        section: [rule for rule in rules if rule.get("user") != ONCALL]
+        for section, rules in RULES.items()
+    }
+    assert without != RULES
+    for user in (ADMIN, MCP, "superset"):
+        assert _answers(user) == _answers(user, without), user
+    assert _answers(ONCALL) != _answers(ONCALL, without)  # The comparison sees it.

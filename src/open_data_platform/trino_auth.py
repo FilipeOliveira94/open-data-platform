@@ -16,6 +16,9 @@ secrets live outside the repository, in ``ODP_TRINO_SECRETS_DIR`` (default
     governed-metrics-mcp/      never mounted: the host MCP client reads it
       password
       trino-cert.pem
+    pipeline-oncall-agent/     never mounted: the host agent reads it (ODP-252)
+      password
+      trino-cert.pem
 
 ``python -m open_data_platform.trino_auth setup`` (``make trino-auth``) creates
 the missing files and leaves existing ones alone; ``--rotate NAME`` replaces one
@@ -39,7 +42,8 @@ from pathlib import Path
 
 ADMIN_USER = "odp"
 MCP_USER = "governed-metrics-mcp"
-USERS = (ADMIN_USER, MCP_USER)
+ONCALL_USER = "pipeline-oncall-agent"
+USERS = (ADMIN_USER, MCP_USER, ONCALL_USER)
 ROTATABLE = (*USERS, "shared-secret", "tls")
 
 DEFAULT_SECRETS_DIR = "~/.config/odp/trino"
@@ -56,6 +60,7 @@ CERT_SAN = "DNS:trino,DNS:localhost,IP:127.0.0.1"
 SERVER = "server"
 ADMIN_CLIENT = "odp"
 MCP_CLIENT = MCP_USER
+CLIENTS = (ADMIN_CLIENT, MCP_CLIENT, ONCALL_USER)
 
 Runner = Callable[..., subprocess.CompletedProcess[bytes]]
 
@@ -74,8 +79,8 @@ def password_path(root: Path, user: str) -> Path:
     """The plaintext password file a client of ``user`` reads."""
     if user == ADMIN_USER:
         return root / ADMIN_CLIENT / "odp.password"
-    if user == MCP_USER:
-        return root / MCP_CLIENT / "password"
+    if user in (MCP_USER, ONCALL_USER):
+        return root / user / "password"
     msg = f"unknown Trino user {user!r}"
     raise TrinoAuthError(msg)
 
@@ -227,7 +232,7 @@ def setup(
         msg = f"cannot rotate {', '.join(unknown)}; choose from {', '.join(ROTATABLE)}"
         raise TrinoAuthError(msg)
     changes: list[str] = []
-    for directory in (root, root / SERVER, root / ADMIN_CLIENT, root / MCP_CLIENT):
+    for directory in (root, root / SERVER, *(root / client for client in CLIENTS)):
         ensure_private_dir(directory)
     server = root / SERVER
 
@@ -257,7 +262,7 @@ def setup(
         changes.append("TLS key and certificate")
     keystore.chmod(0o600)
     cert = cert_path.read_bytes()
-    for client in (ADMIN_CLIENT, MCP_CLIENT):
+    for client in CLIENTS:
         if _sync(root / client / "trino-cert.pem", cert, 0o644):
             changes.append(f"certificate copy for {client}")
 
