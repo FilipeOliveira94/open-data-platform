@@ -40,6 +40,7 @@ Each run checks the result and fails when an account has more than this page say
 - **Removing the account is final only after a PR that takes the user out of the repository** (`rules.json` and `trino_auth.py`). `--remove trino` replaces the password in Trino and deletes the file, so nobody has a working password. The next `make trino-auth`, and every Make target that runs it, makes a new password and its file again.
 - **When a rotation or a removal fails halfway**, the file already has the new password and the running Trino may still accept the old one. The command says so. Any later run finishes a rotation. After a failed removal, run the same `--remove trino` again: a plain run would keep the account.
 - **When a secret of the Trino server or the password file of `odp` or `governed-metrics-mcp` is missing or empty**, the command stops and changes nothing, because a new one would lock that user out of the running Trino. `make trino-auth` makes a missing one, and that user then has a new password.
+- **Run it with the `ODP_TRINO_SECRETS_DIR` that started Trino.** The command copies that folder into the running Trino, as every Make target with `trino-auth` does. It does not notice another complete folder, whose passwords then replace the ones of all three users.
 - **A checkout from before ODP-252 takes the user out of `password.db`**, because its Make targets rebuild that file with the two users they know. Run `make oncall-access` from an updated checkout to bring it back. The other users keep their passwords.
 
 ### Airflow
