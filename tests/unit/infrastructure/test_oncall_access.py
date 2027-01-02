@@ -118,6 +118,10 @@ def env(tmp_path: Path) -> dict[str, str]:
     server.parent.chmod(0o700)
     for name in ("shared-secret", "trino.pem", "trino-cert.pem"):
         (server / name).write_text("planted-server-secret\n")
+    for user in (trino_auth.ADMIN_USER, trino_auth.MCP_USER):
+        path = trino_auth.password_path(server.parent, user)
+        path.parent.mkdir(mode=0o700)
+        path.write_text(f"planted-password-of-{user}\n")
     return {
         "ODP_ONCALL_SECRETS_DIR": str(tmp_path / "oncall"),
         "ODP_TRINO_SECRETS_DIR": str(tmp_path / "trino"),
@@ -611,16 +615,42 @@ def test_old_rules_in_trino_fail_it_with_the_command_to_run(
     assert _run(docker, env) == 1
     assert "--force-recreate trino" in capsys.readouterr().err
 
+    assert _run(docker, env, "--rotate", "trino") == 1
+    shown = capsys.readouterr().err
+    assert "its password is saved" in shown
+    assert "--rotate trino again" not in shown  # The old password has ended.
 
-@pytest.mark.parametrize("name", ["shared-secret", "trino.pem", "trino-cert.pem"])
-def test_it_never_makes_a_secret_of_the_trino_server(docker, env, capsys, name) -> None:
-    missing = Path(env["ODP_TRINO_SECRETS_DIR"]) / "server" / name
-    missing.unlink()
 
-    assert _run(docker, env) == 1
-    assert f"has no {name}" in capsys.readouterr().err
-    assert not missing.exists()
-    assert not [argv for argv, _ in docker.calls if "run" in argv]
+@pytest.mark.parametrize("left", [None, "\n"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "server/shared-secret",
+        "server/trino.pem",
+        "server/trino-cert.pem",
+        "odp/odp.password",
+        "governed-metrics-mcp/password",
+    ],
+)
+def test_it_never_makes_a_secret_of_another(docker, env, capsys, name, left) -> None:
+    """The running Trino has the real one: a new one would lock its user out."""
+    assert _run(docker, env) == 0
+    root, entries = Path(env["ODP_TRINO_SECRETS_DIR"]), list(docker.trino_entries)
+    (root / name).unlink()
+    if left is not None:
+        (root / name).write_text(left)
+
+    def files() -> dict[Path, bytes]:
+        return {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    before = files()
+    for args in ((), ("--rotate", "trino"), ("--remove", "trino")):
+        docker.calls.clear()
+        assert _run(docker, env, *args) == 1
+        assert f"{name} is missing or empty" in capsys.readouterr().err
+        assert files() == before
+        assert docker.trino_entries == entries
+        assert not [argv for argv, _ in docker.calls if "run" in argv]
 
 
 # --- Airflow --------------------------------------------------------------
@@ -643,6 +673,25 @@ def test_an_airflow_user_with_more_than_viewer_fails(
 
     assert _run(docker, env) == 1
     assert shown in capsys.readouterr().err
+
+
+def test_a_wider_viewer_role_fails_it_and_keeps_the_password(
+    docker, env, capsys
+) -> None:
+    """The user is made before its rights are read, so its password must be known."""
+    docker.airflow["rights"] = [*VIEWER, ["can_edit", "DAGs"]]
+    path, given = _password(env, "airflow"), []
+    for args in ((), ("--rotate", "airflow"), ()):
+        docker.calls.clear()
+        assert _run(docker, env, *args) == 1
+
+        given += [text for argv, text in docker.calls if "airflow-apiserver" in argv]
+        assert path.read_text() == given[-1]
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        shown = capsys.readouterr().err
+        assert "its password is saved" in shown
+        assert "--rotate airflow again" not in shown  # It would change nothing.
+    assert given[0] != given[1] == given[2]
 
 
 def test_the_airflow_admin_is_never_changed(docker, env, capsys) -> None:

@@ -18,6 +18,10 @@ class OncallAccessError(Exception):
     """An account could not be made or removed. Never carries a value."""
 
 
+class AccountStaysError(OncallAccessError):
+    """The account works with its new password; what it may read is wrong."""
+
+
 class Compose:
     def __init__(self, run: Runner = subprocess.run) -> None:
         self._run = run

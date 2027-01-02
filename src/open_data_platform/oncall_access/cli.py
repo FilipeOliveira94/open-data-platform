@@ -13,6 +13,7 @@ from pathlib import Path
 from open_data_platform import trino_auth
 from open_data_platform.oncall_access import airflow, minio, postgres, trino
 from open_data_platform.oncall_access.compose import (
+    AccountStaysError,
     Compose,
     OncallAccessError,
     Runner,
@@ -39,13 +40,19 @@ def _setup(
     path = password_path(root, name)
     stored = path.read_text(encoding="ascii").strip() if path.exists() else ""
     password = stored if stored and not rotate else secrets.token_urlsafe(32)
-    lines = SERVICES[name].setup(compose, env, password, rotate=rotate)
+    stays = None
+    try:
+        lines = SERVICES[name].setup(compose, env, password, rotate=rotate)
+    except AccountStaysError as exc:
+        lines, stays = [], exc
     # Written only once the service has it. After a failure, the next run sets
     # the service back to the password in the file.
     if password != stored:
         trino_auth.write_private(path, f"{password}\n".encode("ascii"))
         lines.append(f"{name}: wrote a new password to {path}")
     path.chmod(0o600)
+    if stays is not None:
+        raise stays
     return lines
 
 
@@ -100,7 +107,10 @@ def main(
         except OncallAccessError as exc:
             failed = True
             print(f"oncall-access: {exc}", file=sys.stderr)
-            if args.rotate:  # A plain run would bring back the old password.
+            if isinstance(exc, AccountStaysError):
+                stays = f"the {name} account stays and its password is saved"
+                print(f"oncall-access: {stays}", file=sys.stderr)
+            elif args.rotate:  # A plain run would bring back the old password.
                 again = f"run --rotate {name} again to end the old password"
                 print(f"oncall-access: {again}", file=sys.stderr)
             if args.remove:

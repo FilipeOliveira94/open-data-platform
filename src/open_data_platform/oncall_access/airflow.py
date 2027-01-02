@@ -13,7 +13,11 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 
-from open_data_platform.oncall_access.compose import Compose, OncallAccessError
+from open_data_platform.oncall_access.compose import (
+    AccountStaysError,
+    Compose,
+    OncallAccessError,
+)
 
 SERVICE = "airflow-apiserver"
 USER = "pipeline-oncall-agent"
@@ -118,7 +122,7 @@ def setup(
     if more:
         found = ", ".join(f"{action} on {name}" for action, name in more)
         msg = f"airflow: the role {ROLE} has more rights than planned: {found}"
-        raise OncallAccessError(msg)
+        raise AccountStaysError(msg)
     return [f"airflow: {USER} has the role {ROLE}"]
 
 

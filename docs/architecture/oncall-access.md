@@ -32,13 +32,14 @@ The stack has to be running. The command asks only the running `minio`, `postgre
 
 The accounts belong to one stack, and the password folder is shared by every checkout of this user. Another stack takes the password in the file when the command runs there. After a rotation, run plain `make oncall-access` on each other stack that has the account: until then, the old password works there, and a second `--rotate` would make another one. After a removal, run the same `--remove` on each of them.
 
-Each run checks the result and fails when an account has more than this page says: another policy, a group or an access key in MinIO; another membership, database, schema, table or sequence right in PostgreSQL; another role or a group in Airflow, or a Viewer role with more rights than the list in `oncall_access/airflow.py`, which an upgrade can cause. In Trino it compares the rules of the running container with the ones of the checkout.
+Each run checks the result and fails when an account has more than this page says: another policy, a group or an access key in MinIO; another membership, database, schema, table or sequence right in PostgreSQL; another role or a group in Airflow, or a Viewer role with more rights than the list in `oncall_access/airflow.py`, which an upgrade can cause. In Trino it compares the rules of the running container with the ones of the checkout. After a Viewer role that is too wide or old rules in Trino, the account stays and its password is saved: the command says so, and a rotation that got that far has ended the old password.
 
 ### Trino
 
 - **After a `git pull` that changes `rules.json`**, Trino still runs with the old rules, because the file is mounted on its own. The command then fails and prints the command that recreates Trino.
 - **Removing the account is final only after a PR that takes the user out of the repository** (`rules.json` and `trino_auth.py`). `--remove trino` replaces the password in Trino and deletes the file, so nobody has a working password. The next `make trino-auth`, and every Make target that runs it, makes a new password and its file again.
 - **When a rotation or a removal fails halfway**, the file already has the new password and the running Trino may still accept the old one. The command says so. Any later run finishes a rotation. After a failed removal, run the same `--remove trino` again: a plain run would keep the account.
+- **When a secret of the Trino server or the password file of `odp` or `governed-metrics-mcp` is missing or empty**, the command stops and changes nothing, because a new one would lock that user out of the running Trino. `make trino-auth` makes a missing one, and that user then has a new password.
 - **A checkout from before ODP-252 takes the user out of `password.db`**, because its Make targets rebuild that file with the two users they know. Run `make oncall-access` from an updated checkout to bring it back. The other users keep their passwords.
 
 ### Airflow

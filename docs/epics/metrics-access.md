@@ -25,7 +25,7 @@ Tools outside the platform read governed Gold metrics and build metadata without
   2. Airflow: the standard Viewer role.
   3. PostgreSQL: the rights that every login has through `PUBLIC` are closed. Before any change the command names each login that would lose access, and stops. The one accepted loss, which it prints: the source logins (`ODP_SOURCE_READER_USER`, `ODP_CDC_USER`) lose the databases `postgres` and `template1`, which they do not use.
 
-  4. ODP-252 plan, same day: up to 1,150 added lines; `--rotate airflow` and `--remove airflow` wait 30 seconds, until Airflow has forgotten the old user; the command fails when the Viewer role has more rights than planned; after `--remove trino`, `make trino-auth` makes a password again until a PR takes the user out of the repository; a failed copy into Trino is said, with the command to run again.
+  4. ODP-252 plan, same day: up to 1,250 added lines; `--rotate airflow` and `--remove airflow` wait 30 seconds, until Airflow has forgotten the old user; the command fails when the Viewer role has more rights than planned; after `--remove trino`, `make trino-auth` makes a password again until a PR takes the user out of the repository; a failed copy into Trino is said, with the command to run again.
 
   Accounts, rotation and removal: [`docs/architecture/oncall-access.md`](../architecture/oncall-access.md).
 
