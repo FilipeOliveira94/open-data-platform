@@ -42,4 +42,4 @@ Whoever operates the platform needs to find out why a run failed ([observability
 - A reader never sees a partial table ([lakehouse](epics/lakehouse.md#definition)).
 - What was not verified or not covered is written down.
 
-Not all of this holds today: the gaps are under "Known limits" in [PROJECT_STATUS.md](../PROJECT_STATUS.md#known-limits) and in the open issues of the [roadmap](../ROADMAP.md), such as lineage (ODP-57) and wrong causes in failure lines (ODP-227).
+Not all of this holds today: the gaps are under "Known limits" in [PROJECT_STATUS.md](../PROJECT_STATUS.md#known-limits) and in the open issues of the [roadmap](../ROADMAP.md), such as the steps that write no lineage events yet (ODP-237) and wrong causes in failure lines (ODP-227).

@@ -826,7 +826,7 @@ def _record_checks(
 ) -> bool:
     """Run and record each open check. ``snapshots``: Silver snapshots read."""
     if lineage:
-        lineage.reads(layer, open_checks)
+        lineage.reads({layer: open_checks})
     failed: list[tuple[str, str]] = []
     first: MedallionBuildError | None = None
     passed = 0
@@ -861,7 +861,7 @@ def _record_checks(
         print(f"{layer} check passed: {name} ({count} checks)", flush=True)
     if failed:
         if lineage:
-            lineage.reads(layer, failed)
+            lineage.reads({layer: failed})
         msg = f"{layer} checks failed for {', '.join(map('.'.join, failed))}"
         raise MedallionBuildError(msg) from first
     print(f"{layer} checks passed: {passed}")
@@ -876,6 +876,7 @@ def _silver_scd2(
     *,
     full_rebuild: bool,
     allow_volume_drop: frozenset[tuple[str, str]],
+    lineage: TableLineage | None = None,
 ) -> bool:
     """Write the SCD Type 2 tables (ODP-174): plan file, then the Spark job.
 
@@ -901,12 +902,15 @@ def _silver_scd2(
     from open_data_platform.lakehouse.silver.scd2_spark import build_plan
 
     unchecked = registry.open_checks(BRONZE)
-    held = sorted(
-        f"{SOURCE_ID}.{dataset} ({unchecked[(SOURCE_ID, dataset)].status})"
+    blocking = [
+        identity
         for dataset in (MANIFEST_DATASET, *SPECS)
-        if (SOURCE_ID, dataset) in unchecked
-    )
+        if (identity := (SOURCE_ID, dataset)) in unchecked
+    ]
+    held = sorted(f"{s}.{d} ({unchecked[s, d].status})" for s, d in blocking)
     if held:
+        if lineage:
+            lineage.reads({BRONZE: blocking})
         msg = f"silver-scd2 blocked: bronze check not passed for {', '.join(held)}"
         raise RefreshError(msg, failure_type="blocked_by_check")
     ensure_catalog_database(env)
@@ -938,6 +942,8 @@ def _silver_scd2(
         )
         return bool(silver_open) or bool(reopen)
     print(f"silver-scd2: executions to apply for {', '.join(waiting)}", flush=True)
+    if lineage:
+        lineage.versioning(SOURCE_ID, {check_dataset(d): d for d in waiting})
     # Opened before the job: a job killed after some commits leaves them open.
     for dataset in SPECS:
         registry.mark_check(
@@ -956,6 +962,8 @@ def _silver_scd2(
         # One job writes the five tables, so the line names the source only.
         with working_on(SOURCE_ID):
             raise MedallionBuildError(msg, failure_type=kind, failure_detail=detail)
+    if lineage:
+        lineage.recorded()
     return True
 
 
@@ -1096,24 +1104,24 @@ def _run_step(
             registry or _registry(env),
             full_rebuild=full_rebuild,
             allow_volume_drop=allow_volume_drop,
+            lineage=lineage,
         )
     if step == "stage-quarantine":
         registry = registry or _registry(env)
         if not full_rebuild and not refresh.gold_marks(registry):
             print("stage-quarantine: Gold is not pending; no table written")
             return False
-        refresh.require_gold_inputs_checked(registry)
+        refresh.require_gold_inputs_checked(registry, lineage)
         ensure_catalog_database(env)
-        return _stage_quarantine(
-            work, env, run_command, full_rebuild, quarantine_io or _quarantine_io(env)
-        )
+        io = quarantine_io or _quarantine_io(env)
+        return _stage_quarantine(work, env, run_command, full_rebuild, io, lineage)
     if step == "dbt-build":
         registry = registry or _registry(env)
         marks = refresh.gold_marks(registry)
         if not full_rebuild and not marks:
             print("dbt-build: Gold is not pending; no model built")
             return False
-        refresh.require_gold_inputs_checked(registry)
+        refresh.require_gold_inputs_checked(registry, lineage)
         select = _gold_select(marks, env, full_rebuild=full_rebuild)
         if select == ():
             # Only datasets no Gold model reads are pending: nothing to build.
@@ -1143,6 +1151,7 @@ def _run_step(
                 select,
                 telemetry_checked=checked,
                 telemetry_tables=tables,
+                lineage=lineage,
             )
         finally:
             if run_log is not None:
@@ -1157,14 +1166,15 @@ def _run_step(
         _prune_dbt_artifacts(client, env)
         return True
     if step in {"dbt-parse", "dbt-reconcile", "dbt-unit"}:
-        _run_dbt(step, work, env, run_command)
+        _run_dbt(step, work, env, run_command, lineage=lineage)
         return True
     if step == "gold-watershed":
         if full_rebuild:
             msg = "gold-watershed takes no --full-rebuild; use dbt-build"
             raise MedallionBuildError(msg)
+        registry = registry or _registry(env)
         return _gold_watershed(
-            work, env, run_command, registry or _registry(env), run_log, run_id
+            work, env, run_command, registry, run_log, run_id, lineage
         )
     if step == "prune-work":
         return _prune_work(work, env)
@@ -1230,6 +1240,7 @@ def _stage_quarantine(
     run_command: ProcessRunner,
     full_rebuild: bool,
     io: StageIO,
+    lineage: TableLineage | None = None,
 ) -> bool:
     """Stage new, replaced and removed sidecars in one commit (ODP-148).
 
@@ -1240,6 +1251,12 @@ def _stage_quarantine(
     from open_data_platform.lakehouse import quarantine_stage
 
     sql_dir = work / "quarantine-sql"
+
+    def planned(sidecars: Sequence[str] = ()) -> None:
+        if lineage:
+            lineage.staging(quarantine_stage.SCHEMA, quarantine_stage.TABLE, sidecars)
+
+    planned()  # the table, until the sidecars are listed
     try:
         staged = quarantine_stage.prepare_staging(
             io,
@@ -1247,6 +1264,7 @@ def _stage_quarantine(
             warehouse_bucket=env.get("ODP_WAREHOUSE_BUCKET", "odp-warehouse"),
             run_label=work.name,
             full_rebuild=full_rebuild,
+            planned=planned,
         )
         quarantine_stage.write_sql(sql_dir, staged.sql)
     except quarantine_stage.QuarantineStageError as exc:
@@ -1263,6 +1281,8 @@ def _stage_quarantine(
         run_label=work.name,
         replace_all=staged.plan.full,
     )
+    if lineage:
+        lineage.recorded()
     return True
 
 
@@ -1498,6 +1518,7 @@ def _gold_watershed(
     registry: PromotionRegistry,
     run_log: RunLog | None,
     run_id: str,
+    lineage: TableLineage | None = None,
 ) -> bool:
     """Build the two watershed marts between ops drops (ODP-205).
 
@@ -1520,7 +1541,8 @@ def _gold_watershed(
         return False
     command = dbt_command("build", work, env, WATERSHED_MARTS)
     try:
-        _call_dbt("gold-watershed: dbt build", command, work, env, run_command)
+        name = "gold-watershed: dbt build"
+        _call_dbt(name, command, work, env, run_command, lineage)
     finally:
         if run_log is not None:
             run_log.record_datasets(
@@ -1598,6 +1620,7 @@ def _run_dbt(
     *,
     telemetry_checked: bool = True,
     telemetry_tables: str = "ready",
+    lineage: TableLineage | None = None,
 ) -> None:
     command = dbt_command(
         step.removeprefix("dbt-"),
@@ -1607,7 +1630,7 @@ def _run_dbt(
         telemetry_checked=telemetry_checked,
         telemetry_tables=telemetry_tables,
     )
-    _call_dbt(step, command, work, env, run_command)
+    _call_dbt(step, command, work, env, run_command, lineage)
 
 
 def _call_dbt(
@@ -1616,11 +1639,14 @@ def _call_dbt(
     work: Path,
     env: Mapping[str, str],
     run_command: ProcessRunner,
+    lineage: TableLineage | None = None,
 ) -> None:
     """Run dbt; a failure names its first failed node and why (ODP-54)."""
     child_env = dbt_env(env)
     run = DbtRun(work, Path(env.get("ODP_REPO", DEFAULT_REPO)) / "dbt")
     status = run_command(command, child_env)
+    if lineage:
+        lineage.dbt_ended(run.results.parent)
     if status == 0:
         return
     failure = run.failure(status)
@@ -1772,20 +1798,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     from open_data_platform.lakehouse.run_log import BestEffortRunLog
-    from open_data_platform.lakehouse.table_lineage import (
-        STEPS_WITH_EVENTS,
-        TableLineage,
-    )
+    from open_data_platform.lakehouse.table_lineage import TableLineage
 
     run_log = BestEffortRunLog(os.environ)
-    lineage = None
-    if args.step in STEPS_WITH_EVENTS:
-        lineage = TableLineage(
-            os.environ,
-            step=args.step,
-            run_id=args.run_label,
-            layer=STEP_LAYERS.get(args.step, ""),
-        )
+    lineage = TableLineage(
+        os.environ,
+        step=args.step,
+        run_id=args.run_label,
+        layer=STEP_LAYERS.get(args.step, ""),
+    )
     try:
         started = time.monotonic()
         with _line_on_sigterm(
@@ -1796,8 +1817,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             run_log,
             lineage,
         ):
-            if lineage:
-                lineage.start()
+            lineage.start()
             wrote = run_step(
                 args.step,
                 run_dir(args.work_root, args.run_label),
@@ -1808,8 +1828,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 run_id=args.run_label,
                 lineage=lineage,
             )
-            if lineage:
-                lineage.ended(wrote=wrote)
+            lineage.ended(wrote=wrote)
         print(
             f"step {args.step}: {'ran' if wrote else 'skipped'} "
             f"in {time.monotonic() - started:.1f}s",

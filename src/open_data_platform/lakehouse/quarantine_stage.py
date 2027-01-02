@@ -496,8 +496,11 @@ def prepare_staging(
     run_label: str,
     full_rebuild: bool,
     actions: Mapping[tuple[str, str], str] | None = None,
+    planned: Callable[[Sequence[str]], None] = lambda _keys: None,
 ) -> StagingRun:
     """Plan the run, read new and replaced sidecars, write the staging JSONL.
+
+    ``planned`` gets the keys to read, before the first one is read.
 
     The registry is not written here: the caller records ``staged`` and the
     plan's ``removed`` keys after Spark has committed ``sql``.
@@ -512,6 +515,7 @@ def prepare_staging(
         silver_actions() if actions is None else actions,
         full=full_reason is not None,
     )
+    planned([item.key for item in plan.to_read])
     rows: list[QuarantineFindingRow] = []
     staged: list[StagedSidecar] = []
     for item in plan.to_read:

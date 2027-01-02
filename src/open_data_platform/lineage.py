@@ -137,14 +137,15 @@ class StepLineage:
         dataset: str,
         *,
         began: datetime,
+        ended: datetime | None = None,
         inputs: Sequence[Dataset] = (),
         outputs: Sequence[Dataset] = (),
         error_type: str = "",
     ) -> None:
         """Both events of one dataset of the step, once it has ended."""
-        job = _Job(source_id, dataset, str(began))
+        job, when = _Job(source_id, dataset, str(began)), ended or utc_now()
         self._emit("START", job, began)
-        self._emit(_kind(error_type), job, utc_now(), error_type, inputs, outputs)
+        self._emit(_kind(error_type), job, when, error_type, inputs, outputs)
 
     def end(
         self,

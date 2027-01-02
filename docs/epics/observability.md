@@ -42,6 +42,9 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
 - 2026-12-28 (Filipe, review of ODP-241, PR #242), two accepted limits of the lineage events:
   1. The audit tables that the Silver scripts write (`silver_audit.quality_counts`, `silver_audit.changed_days`) stay out of the events. They are bookkeeping, and `lakehouse_state.table_io` has them.
   2. A stopped step may end up to 9 ms after the 5 seconds of item 3 above when MinIO hangs: its process ended up to 5.009 s after SIGTERM. The 5 s wait stays. Airflow's wrapper kills the step after 10 s.
+- 2027-01-01 (Filipe, review of ODP-57, PR #250), for the lineage events:
+  1. A dbt step that is stopped while dbt works may have a `FAIL` without table names, even when dbt had built some tables. This is one more accepted exception of ODP-57.
+  2. ODP-57 may close without a live `dbt-unit` that passes. [ODP-249](https://github.com/FilipeOliveira94/open-data-platform/issues/249) brings that evidence.
 - 2026-12-27 (Filipe, follow-up of ODP-220): the `INFO` lines of Spark's `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask` are left out of that log and counted too. The cost is that it no longer shows when a task started and ended. A task that failed is still there ([ODP-236](../architecture/service-log.md#what-a-reader-can-rely-on)).
 
 ## Reports
@@ -62,7 +65,7 @@ None recorded yet.
 - Stream-specific metrics wait for `cdc-streaming`.
 - The 30 days of the stream service log count from its upload, so a log that waited on the checkpoint volume can exist for up to about 60 days, and stays there while the service never starts ([ODP-220](../architecture/service-log.md#the-30-days)). Nothing alerts on a failed upload.
 - With the telemetry simulator running, that log grows by about 1.2 to 2 MB an hour, up to about 1.4 GB in 30 days (estimated from the size of a trigger, [ODP-236](../architecture/service-log.md#size)).
-- Lineage covers only the BioGuardia landing (ODP-235), Bronze and Silver (ODP-241) until ODP-57 and ODP-237. A missing event is not written later, and nothing alerts on one: the count is only in the task log ([when an event is missing](../architecture/lineage.md#when-an-event-is-missing)).
+- Lineage covers the BioGuardia landing (ODP-235) and every step from Bronze to Gold (ODP-241, ODP-57). The other landings and the telemetry steps have none until ODP-237, so a Gold table of another source can be followed back to Bronze's raw objects and no further. In Gold the inputs are those a dbt model declares, and a dbt step that is stopped names no table ([Gold events](../architecture/lineage.md#what-is-in-an-event)). A missing event is not written later, and nothing alerts on one: the count is only in the task log ([when an event is missing](../architecture/lineage.md#when-an-event-is-missing)).
 
 ## Risks
 
