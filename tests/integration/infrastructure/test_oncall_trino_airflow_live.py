@@ -173,7 +173,10 @@ def accounts(pytestconfig) -> Iterator[None]:
     for name in (*TABLES, *CLOSED):
         sql(f"CREATE SCHEMA IF NOT EXISTS iceberg.{name.split('.')[0]}")
         sql(f"CREATE TABLE IF NOT EXISTS iceberg.{name} AS SELECT 1 AS n")
-    admin = admin_token()
+    admin, deadline = admin_token(), time.monotonic() + 180
+    while api(admin, f"/api/v2/dags/{DAG}")[0] != 200:  # Not read yet.
+        assert time.monotonic() < deadline
+        time.sleep(2)
     assert api(admin, f"/api/v2/dags/{DAG}", "PATCH", {"is_paused": False})[0] == 200
     body = {"dag_run_id": RUN, "logical_date": None}
     assert api(admin, f"/api/v2/dags/{DAG}/dagRuns", "POST", body)[0] == 200
@@ -222,6 +225,7 @@ def test_any_other_table_is_refused(source) -> None:
 
 
 def test_the_same_writes_work_for_odp() -> None:
+    sql("DROP TABLE IF EXISTS iceberg.silver.control_2")  # Of a run that stopped.
     sql("CREATE TABLE IF NOT EXISTS iceberg.silver.control (n integer)")
     for write in (*WRITES, "DROP TABLE {}_2"):
         sql(write.format("iceberg.silver.control"))

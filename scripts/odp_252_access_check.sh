@@ -45,8 +45,9 @@ up() { docker compose up -d --wait --no-build --pull never "$@" >> "${OUT}/up.tx
   || { tail -n 5 "${OUT}/up.txt" >&2; exit 1; }; }
 SECONDS=0
 trap 'docker stats --no-stream --format "{{.Name}} {{.MemUsage}}" | grep "^odp-252-" > "${OUT}/memory.txt" || true
-  docker compose --profile lakehouse --profile orchestration stop > /dev/null 2>&1
-  echo "stopped after ${SECONDS} s; memory at the end: ${OUT}/memory.txt"' EXIT
+  docker compose --profile lakehouse --profile orchestration stop > /dev/null 2>&1 \
+    || echo "STOP FAILED: run docker compose -p odp-252 stop" >&2
+  echo "ended after ${SECONDS} s; memory at the end: ${OUT}/memory.txt"' EXIT
 uv run python -m open_data_platform.trino_auth setup
 up postgres minio
 uv run python -c 'import os; from open_data_platform.lakehouse.medallion_build import ensure_catalog_database as e; e(os.environ)'
