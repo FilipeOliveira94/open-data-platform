@@ -404,14 +404,14 @@ airflow-up: trino-auth ## Create the Airflow log bucket and start the orchestrat
 
 .PHONY: monitoring-auth monitoring-up monitoring-stop
 monitoring-auth: ## Create the Grafana password and key if missing, outside the repository (ODP-55)
-	@set -e; if [ -f .env ]; then set -a; . ./.env; set +a; fi; scripts/monitoring_auth.sh
+	@set -e; if [ -z "$${ODP_GRAFANA_SECRETS_DIR+set}" ] && [ -f .env ]; then set -a; . ./.env; set +a; fi; scripts/monitoring_auth.sh
 
 # No stack-names: these services have no fixed container name. The password
 # file is applied at every start, because Grafana reads the setting only when
 # it creates its database.
 monitoring-up: monitoring-auth ## Start Prometheus and Grafana, on this PC only (docs/architecture/monitoring.md)
 	$(COMPOSE) --profile monitoring up -d --wait prometheus grafana
-	$(COMPOSE) --profile monitoring exec -T grafana sh -c 'grafana cli admin reset-admin-password --password-from-stdin < /run/odp-grafana/admin.password > /dev/null'
+	$(COMPOSE) --profile monitoring exec -T grafana sh -c 'grafana cli admin reset-admin-password --password-from-stdin < /run/odp-grafana/admin.password'
 
 monitoring-stop: ## Stop Prometheus and Grafana (keeps volumes)
 	$(COMPOSE) --profile monitoring stop prometheus grafana

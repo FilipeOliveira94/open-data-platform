@@ -8,7 +8,8 @@
 # (.local/odp-55). It reads no .env and needs no other service. Grafana gets a
 # DNS server that answers nothing, so a call to the outside would show in its
 # log. It stops the services at the end and keeps the volumes. Output is names,
-# counts, states and times.
+# counts, states and times. Wait 5 minutes before running it again: its failed
+# logins count toward Grafana's login lockout.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 [[ "${COMPOSE_PROJECT_NAME:-}" == odp-55 ]] || { echo "COMPOSE_PROJECT_NAME must be odp-55" >&2; exit 2; }
@@ -69,6 +70,8 @@ same "monitoring in the commands of make up and airflow-up" 0 \
 check "a blank password stops the profile" eval \
   '! ODP_GRAFANA_SECRETS_DIR="${PWD}/${OUT}/empty" "${COMPOSE[@]}" --profile monitoring up -d --wait grafana > "${OUT}/blank.log" 2>&1'
 same "running Grafana containers after it" 0 "$(docker ps -q --filter name=odp-55-grafana-1 | wc -l)"
+"${COMPOSE[@]}" --profile monitoring logs --no-color grafana-auth-init >> "${OUT}/blank.log" 2>&1
+check "it stopped on the blank password" grep -q 'admin.password is missing or blank' "${OUT}/blank.log"
 
 start=$(date +%s)
 check "make monitoring-up" up
@@ -136,6 +139,12 @@ check "the failed logins are in them" grep -qiE 'invalid (username or )?password
 for file in containers.log inspect.json up.log blank.log; do
   same "lines with a secret in ${file}" 0 "$(leaks "${OUT}/${file}")"
 done
+# Positive controls: Grafana's lines are found, and the DNS override does block
+# a call out. A failed line here may only quote a documentation link: read it.
+check "Grafana's log lines are found" grep -qE '^grafana-1 ' "${OUT}/containers.log"
+check "Grafana cannot look an outside name up" eval \
+  '! "${COMPOSE[@]}" --profile monitoring exec -T grafana wget -T 5 -qO /dev/null https://grafana.com > /dev/null 2>&1'
+check "Grafana is still running for that" test "$(health grafana)" = healthy
 same "log lines about an outside host" 0 \
   "$(grep -ciE 'lookup [a-z0-9.-]+\.(com|net|org|io)|grafana\.com' <(grep -E '^grafana-1 ' "${OUT}/containers.log" | grep -E 'level=(warn|error)'))"
 

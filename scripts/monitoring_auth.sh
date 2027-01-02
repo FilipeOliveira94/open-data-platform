@@ -5,7 +5,7 @@
 set -euo pipefail
 dir="${ODP_GRAFANA_SECRETS_DIR:-${HOME}/.config/odp/grafana}"
 [[ "${dir}" == /* ]] || { echo "monitoring-auth: ODP_GRAFANA_SECRETS_DIR must be an absolute path" >&2; exit 1; }
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 case "$(realpath -m "${dir}")/" in
   "${root}/.local/"*) ;;  # ignored by git; the live check uses it
   "${root}/"*) echo "monitoring-auth: ODP_GRAFANA_SECRETS_DIR must be outside the repository" >&2; exit 1 ;;
