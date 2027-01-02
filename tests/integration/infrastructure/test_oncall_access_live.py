@@ -113,8 +113,9 @@ def rights() -> set[tuple]:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def accounts() -> Iterator[None]:
+def accounts(pytestconfig) -> Iterator[None]:
     """A stack as the platform leaves it, then the two accounts."""
+    pytestconfig.option.tbstyle = "short"  # A long one prints arguments: passwords.
     assert command("--remove minio --remove postgres").returncode == 0
     root = client_from_env(os.environ)
     for bucket in (*READABLE, *CLOSED):
@@ -156,7 +157,8 @@ def accounts() -> Iterator[None]:
     again = command()
     assert again.returncode == 0, again.stderr
     assert "no existing login loses access" in again.stdout
-    assert (password("minio"), password("postgres")) == first
+    kept = (password("minio"), password("postgres")) == first
+    assert kept  # Compared above, so that a failure does not print them.
     yield
 
 
@@ -263,7 +265,7 @@ d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
 mc --config-dir "$d" alias set own http://localhost:9000 > /dev/null || exit 9
 mc --config-dir "$d" ls own/odp-lineage > /dev/null || exit 9
 for call in "accesskey create own" "user add own pipeline-oncall-agent new-secret-1"; do
-  mc --config-dir "$d" admin $call --json | grep -q "Access Denied" || exit 8
+  [[ "$(mc --config-dir "$d" admin $call --json)" == *"Access Denied"* ]] || exit 8
 done
 """
     login = f"{minio.USER}\n{password('minio')}\n"
@@ -326,5 +328,6 @@ def test_removal_leaves_no_account_and_no_password_in_a_log() -> None:
         )
         logs += shown.stdout + shown.stderr
     assert f'ALTER ROLE "{postgres.USER}"' in logs  # Statements are logged.
-    assert len(seen) == 4
+    made = len(seen)
+    assert made == 4
     assert not any(value in logs for value in seen)
