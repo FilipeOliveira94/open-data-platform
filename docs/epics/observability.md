@@ -45,6 +45,7 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
 - 2027-01-01 (Filipe, review of ODP-57, PR #250), for the lineage events:
   1. A dbt step that is stopped while dbt works may have a `FAIL` without table names, even when dbt had built some tables. This is one more accepted exception of ODP-57.
   2. ODP-57 may close without a live `dbt-unit` that passes. [ODP-249](https://github.com/FilipeOliveira94/open-data-platform/issues/249) brings that evidence.
+- 2027-01-02 (Filipe, ODP-255): `scd2_job.py` and `telemetry_silver.py` log Spark at `WARN` (`docker/spark/log4j2-console.properties`). The other jobs of `run_spark_kafka.sh` keep their `INFO` lines, which the service log of `telemetry-bronze` needs.
 - 2026-12-27 (Filipe, follow-up of ODP-220): the `INFO` lines of Spark's `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask` are left out of that log and counted too. The cost is that it no longer shows when a task started and ended. A task that failed is still there ([ODP-236](../architecture/service-log.md#what-a-reader-can-rely-on)).
 
 ## Reports

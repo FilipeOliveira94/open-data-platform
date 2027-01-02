@@ -93,6 +93,55 @@ def test_wrapper_rejects_an_unknown_job(tmp_path: Path) -> None:
     assert "usage: run_spark_kafka.sh" in completed.stderr
 
 
+@pytest.mark.parametrize(
+    ("job", "quiet"),
+    [
+        ("scd2_job.py", True),
+        ("telemetry_silver.py", True),
+        ("telemetry_bronze.py", False),
+        ("cdc_stream.py", False),
+        ("kafka_probe.py", False),
+    ],
+)
+def test_only_the_batch_jobs_get_the_warn_log_configuration(
+    job: str, quiet: bool, tmp_path: Path
+) -> None:
+    submit = tmp_path / "spark-submit"
+    submit.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n')
+    submit.chmod(0o755)
+    wrapper = tmp_path / WRAPPER.name
+    wrapper.write_text(
+        WRAPPER.read_text().replace("/opt/spark/bin/spark-submit", str(submit))
+    )
+    for name in ("credentials.sh", "log4j2-console.properties"):
+        (tmp_path / name).write_text((SPARK / name).read_text())
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "MINIO_ROOT_USER": "placeholder",
+        "MINIO_ROOT_PASSWORD": "placeholder",
+        "ODP_WAREHOUSE_BUCKET": "odp-warehouse",
+        "POSTGRES_USER": "placeholder",
+        "POSTGRES_PASSWORD": "placeholder",
+        "ICEBERG_CATALOG_DB": "iceberg",
+        "TMPDIR": str(tmp_path),
+    }
+
+    completed = subprocess.run(
+        ["bash", str(wrapper)] + [job],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    args = completed.stdout.splitlines()
+    configuration = tmp_path / "log4j2-console.properties"
+    assert args[-1] == str(tmp_path / job)
+    assert (f"-Dlog4j.configurationFile={configuration}" in args) is quiet
+    assert ("--driver-java-options" in args) is quiet
+    assert "rootLogger.level = warn" in configuration.read_text()
+
+
 def test_probe_imports_pyspark_only_inside_the_spark_modes() -> None:
     source = (SPARK / "kafka_probe.py").read_text(encoding="utf-8")
     assert not re.search(r"^(from pyspark|import pyspark)", source, re.MULTILINE)
