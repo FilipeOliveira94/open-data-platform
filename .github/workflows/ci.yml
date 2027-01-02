@@ -91,11 +91,12 @@ jobs:
           python-version: "3.12"
 
       - name: Sync dependencies
-        # The airflow group is not a default group (P3-10); the DagBag tests need it.
-        run: uv sync --frozen --group airflow
+        # Neither group is a default group: the DagBag tests need airflow (P3-10),
+        # the dbt unit-test input check needs dbt (ODP-249).
+        run: uv sync --frozen --group airflow --group dbt
 
       - name: Ruff
         run: uv run ruff check src tests airflow docker/airflow
 
       - name: Pytest (unit)
-        run: uv run --frozen --group airflow pytest tests/unit -m "not docs"
+        run: uv run --frozen --group airflow --group dbt pytest tests/unit -m "not docs"

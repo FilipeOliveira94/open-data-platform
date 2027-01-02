@@ -14,9 +14,9 @@ GitHub Actions runs the CI workflow on every push to `main` or `master` and on e
 | `docs-checks` | Sync default dependencies | `uv sync --frozen` |
 | `docs-checks` | Markdown tables | `python scripts/check_markdown_tables.py` |
 | `docs-checks` | Pytest (docs) | `uv run --frozen pytest tests/unit -m docs` |
-| `lint-and-test` | Sync dependencies | `uv sync --frozen --group airflow` |
+| `lint-and-test` | Sync dependencies | `uv sync --frozen --group airflow --group dbt` |
 | `lint-and-test` | Ruff | `uv run ruff check src tests airflow docker/airflow` |
-| `lint-and-test` | Pytest (unit) | `uv run --frozen --group airflow pytest tests/unit -m "not docs"` |
+| `lint-and-test` | Pytest (unit) | `uv run --frozen --group airflow --group dbt pytest tests/unit -m "not docs"` |
 
 The unit tests use fixtures and fakes, not public APIs. They include the DAG import checks and the [site consistency tests](https://github.com/FilipeOliveira94/open-data-platform/blob/main/tests/unit/site/test_site_content.py), which compare these pages with the repository docs. CI starts no Compose service, needs no cloud credentials, and deploys nothing. A separate workflow, [`pages.yml`](https://github.com/FilipeOliveira94/open-data-platform/blob/main/.github/workflows/pages.yml), builds this site on every pull request and push to `main`, checks its links under the GitHub Pages base, and deploys it to GitHub Pages only from `main`.
 
