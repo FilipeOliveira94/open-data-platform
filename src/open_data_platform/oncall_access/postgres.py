@@ -45,24 +45,32 @@ FACTS = f"""SELECT concat_ws('|',
   (SELECT string_agg(datname, '|' ORDER BY datname)
      FROM pg_database WHERE datallowconn));"""
 
-# Logins that connect to a database through PUBLIC and through nothing else.
-LOSES_CONNECT = f"""SELECT r.rolname, d.datname
+# Logins that have through PUBLIC, and through nothing else, a right that is closed:
+# to connect to a database, or to make temporary tables in the catalog database.
+LOSES_ON_SERVER = f"""SELECT r.rolname,
+  CASE p WHEN 'TEMPORARY' THEN 'temporary tables in ' ELSE '' END || d.datname
 FROM pg_roles r CROSS JOIN pg_database d
+  CROSS JOIN unnest(ARRAY['CONNECT', 'TEMPORARY']) p
 WHERE r.rolcanlogin AND NOT r.rolsuper AND r.rolname <> '{USER}' AND d.datallowconn
+  AND (p = 'CONNECT' OR d.datname = :'catalog'
+       AND has_database_privilege(r.oid, d.oid, 'CONNECT'))
   AND EXISTS (
     SELECT FROM aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
-    WHERE a.privilege_type = 'CONNECT' AND a.grantee = 0)
+    WHERE a.privilege_type = p AND a.grantee = 0)
   AND NOT EXISTS (
     SELECT FROM aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
-    WHERE a.privilege_type = 'CONNECT' AND a.grantee <> 0
+    WHERE a.privilege_type = p AND a.grantee <> 0
       AND pg_has_role(r.oid, a.grantee, 'USAGE'))
 ORDER BY 1, 2;"""
 
-# A large object is a write, and a lock can hold back a job of the platform.
+# A large object is a write, a lock can hold back a job of the platform, and a
+# message fills the WAL that the CDC slot may keep.
 _FUNCTIONS = r"""p.pronamespace = 'pg_catalog'::regnamespace
   AND (p.proname ~ '^pg_(try_)?advisory_'
-       OR p.proname IN ('lo_create', 'lo_creat', 'lo_from_bytea'))"""
-LOSES_FUNCTIONS = f"""SELECT DISTINCT r.rolname, 'large objects and locks'
+       OR p.proname IN ('lo_create', 'lo_creat', 'lo_from_bytea',
+                       'pg_logical_emit_message'))"""
+LOSES_FUNCTIONS = f"""SELECT DISTINCT r.rolname,
+  'large objects, locks and WAL messages'
 FROM pg_roles r CROSS JOIN pg_proc p
 WHERE r.rolcanlogin AND NOT r.rolsuper AND r.rolname <> '{USER}' AND {_FUNCTIONS}
   AND has_database_privilege(r.oid, current_database(), 'CONNECT')
@@ -88,7 +96,8 @@ UNION ALL
 SELECT 'has ' || p || ' on database', d.datname FROM pg_database d
   CROSS JOIN unnest(ARRAY['CONNECT', 'TEMPORARY', 'CREATE']) p
   WHERE d.datallowconn AND has_database_privilege('{USER}', d.oid, p)
-    AND NOT (p = 'CONNECT' AND d.datname = :'catalog')
+    AND CASE p WHEN 'CONNECT' THEN d.datname <> :'catalog'
+               WHEN 'TEMPORARY' THEN d.datname = :'catalog' ELSE true END
 UNION ALL
 SELECT 'cannot connect to', :'catalog'
   WHERE NOT has_database_privilege('{USER}', :'catalog', 'CONNECT')
@@ -178,9 +187,10 @@ def role_sql(
         f"ALTER ROLE {user} SET idle_in_transaction_session_timeout = '60s';",
     ]
     lines += [
-        f"REVOKE CONNECT, TEMPORARY ON DATABASE {_name(database)} FROM PUBLIC;"
+        f"REVOKE CONNECT ON DATABASE {_name(database)} FROM PUBLIC;"
         for database in databases
     ]
+    lines.append(f"REVOKE TEMPORARY ON DATABASE {_name(catalog)} FROM PUBLIC;")
     lines.append(f"GRANT CONNECT ON DATABASE {_name(catalog)} TO {user};")
     lines.append("COMMIT;")
     if rotate:  # After the commit, or the old password could open another one.
@@ -230,7 +240,9 @@ def setup(
     losses = _check_losses(server, env, databases)
     print(f"oncall-access: {losses}")  # Now, so that a later failure cannot hide it.
     if server.catalog not in databases:
-        server.run("postgres", f"CREATE DATABASE {_name(server.catalog)};")
+        name = _name(server.catalog)  # Closed at once, as the platform makes it.
+        closed = f"REVOKE CONNECT, TEMPORARY ON DATABASE {name} FROM PUBLIC;"
+        server.run("postgres", f"CREATE DATABASE {name};\n{closed}")
         databases.append(server.catalog)
     exists = state == "present"
     server.run(
@@ -256,7 +268,7 @@ def _check_losses(server: _Server, env: Mapping[str, str], databases: list[str])
     through ``PUBLIC`` and use neither. That loss is accepted (Filipe,
     2027-01-02); the line returned names it.
     """
-    lost = server.run("postgres", LOSES_CONNECT)
+    lost = server.run("postgres", LOSES_ON_SERVER)
     if server.catalog in databases:
         lost += server.run(server.catalog, LOSES_FUNCTIONS)
     logins = {
@@ -270,7 +282,7 @@ def _check_losses(server: _Server, env: Mapping[str, str], databases: list[str])
         msg = (
             "postgres: nothing was changed. These logins would lose access: "
             f"{_names(refused)}. "
-            "Grant it to them by name first (docs/architecture/oncall-access.md)"
+            "What to do for each: docs/architecture/oncall-access.md"
         )
         raise OncallAccessError(msg)
     if accepted:

@@ -51,7 +51,7 @@ class Docker:
             return "\n".join(json.dumps(line) for line in self.minio)
         rows = {
             postgres.FACTS: [[self.role, *self.databases]],
-            postgres.LOSES_CONNECT: self.roles_that_lose,
+            postgres.LOSES_ON_SERVER: self.roles_that_lose,
             postgres.LOSES_FUNCTIONS: self.functions_lost,
             postgres.EXCESS_ON_SERVER: self.excess,
             postgres.EXCESS_IN_CATALOG: [],
@@ -155,11 +155,11 @@ def test_a_renamed_stack_does_not_accept_the_default_names(docker, env) -> None:
 
 
 def test_a_platform_login_may_not_lose_another_right(docker, env, capsys) -> None:
-    docker.functions_lost = [["odp_cdc", "large objects and locks"]]
+    docker.functions_lost = [["odp_cdc", "large objects, locks and WAL messages"]]
 
     assert _run(docker, env) == 1
     assert docker.changes() == []
-    assert "odp_cdc (large objects and locks)" in capsys.readouterr().err
+    assert "odp_cdc (large objects, locks and WAL messages)" in capsys.readouterr().err
 
 
 def test_the_check_comes_before_the_first_change(docker, env, capsys) -> None:
@@ -167,7 +167,7 @@ def test_the_check_comes_before_the_first_change(docker, env, capsys) -> None:
 
     sql = docker.sql()
     first_change = sql.index(docker.changes()[0])
-    assert sql.index(postgres.LOSES_CONNECT) < first_change
+    assert sql.index(postgres.LOSES_ON_SERVER) < first_change
     assert sql.index(postgres.LOSES_FUNCTIONS) < first_change
     assert "no existing login loses access" in capsys.readouterr().out
 
@@ -288,9 +288,10 @@ def test_the_grants_are_select_on_two_schemas(docker, env) -> None:
     for flag in ("SUPERUSER", "CREATEDB", "CREATEROLE", "REPLICATION", "BYPASSRLS"):
         assert f"NO{flag}" in text
     for name in docker.databases:
-        assert f'REVOKE CONNECT, TEMPORARY ON DATABASE "{name}" FROM PUBLIC;' in text, (
-            name
-        )
+        assert f'REVOKE CONNECT ON DATABASE "{name}" FROM PUBLIC;' in text, name
+    # Elsewhere a login with CONNECT of its own would lose it without a word.
+    temporary = re.findall(r"REVOKE TEMPORARY ON DATABASE (\S+)", text)
+    assert temporary == ['"iceberg"']
 
 
 def test_the_platform_user_is_never_changed(docker, env, capsys) -> None:
@@ -312,8 +313,11 @@ def test_a_missing_catalog_database_is_created_first(docker, env) -> None:
     docker.databases = ["odp", "postgres", "template1"]
 
     assert _run(docker, env) == 0
-    assert docker.changes()[0] == 'CREATE DATABASE "iceberg";'
-    assert 'ON DATABASE "iceberg" FROM PUBLIC;' in "\n".join(docker.changes())
+    # Closed in the same call: a run that stops after it must not leave it open.
+    assert docker.changes()[0].splitlines() == [
+        'CREATE DATABASE "iceberg";',
+        'REVOKE CONNECT, TEMPORARY ON DATABASE "iceberg" FROM PUBLIC;',
+    ]
 
 
 # --- Passwords ------------------------------------------------------------
@@ -442,6 +446,16 @@ def test_rotation_ends_the_open_sessions(docker, env) -> None:
     assert _run(docker, env, "--rotate", "postgres") == 0
     text = docker.changes()[-2]
     assert text.index("COMMIT;") < text.index("pg_terminate_backend")
+
+
+@pytest.mark.parametrize("step", ["pg_terminate_backend", "minio"])
+def test_a_failed_rotation_asks_for_another(docker, env, capsys, step) -> None:
+    """A plain run would bring back the old password, which may have leaked."""
+    docker.fail_at = step
+
+    service = "minio" if step == "minio" else "postgres"
+    assert _run(docker, env, "--rotate", service) == 1
+    assert f"run --rotate {service} again" in capsys.readouterr().err
 
 
 def test_a_service_it_does_not_know_is_refused(docker, env) -> None:

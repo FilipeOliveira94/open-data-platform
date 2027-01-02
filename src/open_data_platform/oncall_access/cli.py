@@ -94,6 +94,9 @@ def main(
         except OncallAccessError as exc:
             failed = True
             print(f"oncall-access: {exc}", file=sys.stderr)
+            if args.rotate:  # A plain run would bring back the old password.
+                again = f"run --rotate {name} again to end the old password"
+                print(f"oncall-access: {again}", file=sys.stderr)
             continue
         for line in lines:
             print(f"oncall-access: {line}")

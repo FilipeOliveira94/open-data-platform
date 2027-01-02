@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import boto3
 import psycopg
 import pytest
 from botocore.exceptions import ClientError
@@ -22,6 +23,7 @@ from open_data_platform.ingestion.coverage import CoverageRecord, PostgresCovera
 from open_data_platform.lakehouse.run_log import PostgresRunLog, StepRun
 from open_data_platform.object_storage import client_from_env, create_s3_client
 from open_data_platform.oncall_access import minio, postgres
+from open_data_platform.oncall_access.compose import Compose
 
 pytestmark = [
     pytest.mark.integration,
@@ -98,10 +100,15 @@ def s3_error(call: Callable[..., object], **kwargs: object) -> str:
     return "allowed"
 
 
-def rights() -> list[tuple]:
-    return admin(
-        "SELECT datname, datacl::text FROM pg_database UNION ALL "
-        "SELECT rolname, rolconfig::text FROM pg_roles ORDER BY 1, 2"
+def rights() -> set[tuple]:
+    """What each other login can do with each database."""
+    return set(
+        admin(
+            "SELECT r.rolname, d.datname, p FROM pg_roles r CROSS JOIN pg_database d "
+            "CROSS JOIN unnest(ARRAY['CONNECT', 'TEMPORARY']) p WHERE r.rolcanlogin "
+            f"AND r.rolname <> '{postgres.USER}' AND d.datallowconn "
+            "AND has_database_privilege(r.oid, d.oid, p)"
+        )
     )
 
 
@@ -135,8 +142,14 @@ def accounts() -> Iterator[None]:
     finally:
         admin("DROP ROLE odp_218_other")
 
+    before = rights()
     done = command()
     assert done.returncode == 0, done.stderr
+    assert before - rights() == {
+        (login, database, "CONNECT")
+        for login in ("odp_cdc", "odp_source_reader")
+        for database in ("postgres", "template1")
+    }
     for login in ("odp_cdc", "odp_source_reader"):  # The accepted loss.
         assert f"{login} (postgres), {login} (template1)" in done.stdout
     first = password("minio"), password("postgres")
@@ -172,6 +185,7 @@ def test_it_reads_the_state_tables_and_one_made_later() -> None:
         "SELECT * FROM public.iceberg_tables",
         "SELECT lo_from_bytea(0, 'a')",
         "SELECT pg_try_advisory_lock(990099)",
+        "SELECT pg_logical_emit_message(false, 'x', 'y')",
     ],
 )
 def test_a_write_and_a_forbidden_read_are_refused(statement) -> None:
@@ -203,6 +217,25 @@ def test_the_source_logins_still_read_the_source() -> None:
             conn.execute("SELECT count(*) FROM olist_synth.orders")
 
 
+@pytest.mark.parametrize(
+    "right",
+    [
+        "INSERT ON lakehouse_state.step_runs",
+        "SELECT (a) ON public.iceberg_tables",
+        "CONNECT ON DATABASE airflow",
+        "pg_read_all_data",
+    ],
+)
+def test_a_right_beyond_the_plan_fails_the_command(right) -> None:
+    admin(f"GRANT {right} TO {postgres.USER}", "iceberg")
+    try:
+        done = command()
+        assert done.returncode != 0
+        assert "does not have exactly the planned rights" in done.stderr
+    finally:
+        admin(f"REVOKE {right} FROM {postgres.USER}", "iceberg")
+
+
 # --- MinIO ----------------------------------------------------------------
 
 
@@ -224,12 +257,44 @@ def test_any_other_bucket_is_refused(bucket) -> None:
     assert s3_error(root.get_object, Bucket=bucket, Key="a/key") == "allowed"
 
 
+def test_it_cannot_make_a_key_or_change_its_password() -> None:
+    script = """
+d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+mc --config-dir "$d" alias set own http://localhost:9000 > /dev/null || exit 9
+mc --config-dir "$d" ls own/odp-lineage > /dev/null || exit 9
+for call in "accesskey create own" "user add own pipeline-oncall-agent new-secret-1"; do
+  mc --config-dir "$d" admin $call --json | grep -q "Access Denied" || exit 8
+done
+"""
+    login = f"{minio.USER}\n{password('minio')}\n"
+    Compose().bash("minio", script, text=login)  # An exit status fails the test.
+
+
 # --- Rotation, removal and logs: last, they change the accounts -----------
 
 
 def test_rotation_ends_the_old_password_and_session() -> None:
     old = {name: password(name) for name in ("minio", "postgres")}
     session = connect()
+    sts = boto3.client(
+        "sts",
+        endpoint_url=os.environ["MINIO_ENDPOINT_URL"],
+        aws_access_key_id=minio.USER,
+        aws_secret_access_key=old["minio"],
+        region_name="us-east-1",
+    )
+    role = {"RoleArn": "arn:aws:iam::123456789012:role/x", "RoleSessionName": "odp218"}
+    made = sts.assume_role(**role)["Credentials"]
+    token = boto3.client(
+        "s3",
+        endpoint_url=os.environ["MINIO_ENDPOINT_URL"],
+        aws_access_key_id=made["AccessKeyId"],
+        aws_secret_access_key=made["SecretAccessKey"],
+        aws_session_token=made["SessionToken"],
+        region_name="us-east-1",
+    )
+    bucket = READABLE[0]
+    assert s3_error(token.list_objects_v2, Bucket=bucket) == "allowed"
     done = command("--rotate minio --rotate postgres")
     assert done.returncode == 0, done.stderr
 
@@ -238,7 +303,7 @@ def test_rotation_ends_the_old_password_and_session() -> None:
     with pytest.raises(psycopg.OperationalError, match="authentication failed"):
         connect(user=postgres.USER, password=old["postgres"])
     connect().close()
-    bucket = READABLE[0]
+    assert s3_error(token.list_objects_v2, Bucket=bucket) != "allowed"
     refused = s3_error(s3(old["minio"]).list_objects_v2, Bucket=bucket)
     assert refused == "SignatureDoesNotMatch"
     assert s3_error(s3().list_objects_v2, Bucket=bucket) == "allowed"
