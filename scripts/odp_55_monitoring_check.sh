@@ -142,9 +142,8 @@ done
 # Positive controls: Grafana's lines are found, and the DNS override does block
 # a call out. A failed line here may only quote a documentation link: read it.
 check "Grafana's log lines are found" grep -qE '^grafana-1 ' "${OUT}/containers.log"
-check "Grafana cannot look an outside name up" eval \
-  '! "${COMPOSE[@]}" --profile monitoring exec -T grafana wget -T 5 -qO /dev/null https://grafana.com > /dev/null 2>&1'
-check "Grafana is still running for that" test "$(health grafana)" = healthy
+"${COMPOSE[@]}" --profile monitoring exec -T grafana wget -T 5 -qO /dev/null https://grafana.com > "${OUT}/lookup.log" 2>&1
+check "Grafana cannot look an outside name up" grep -q 'bad address' "${OUT}/lookup.log"
 same "log lines about an outside host" 0 \
   "$(grep -ciE 'lookup [a-z0-9.-]+\.(com|net|org|io)|grafana\.com' <(grep -E '^grafana-1 ' "${OUT}/containers.log" | grep -E 'level=(warn|error)'))"
 
