@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| Status | `proposed` |
+| Status | `approved` |
 | Date opened | 2026-10-15 |
-| Date decided | — |
+| Date decided | 2027-01-02 |
 | Owner | Platform architect |
 | Index ID | D-009 |
 | Related issues | Phase 5 (`P5-01`–`P5-03`, `P5-05`–`P5-09`) |
@@ -38,7 +38,7 @@ Add **Prometheus** and **Grafana** for local metrics and ops dashboards. Measure
 
 ## Evidence / validation
 
-None yet — Phase 5.
+2027-01-02, ODP-55, `scripts/odp_55_monitoring_check.sh` on the local Compose stack (project `odp-55`), 46 checks with no failure: both services healthy, Grafana refused a missing, wrong or default login, its Prometheus data source answered with both targets up, neither port answered on the PC's other addresses, data survived removing the containers, and no log held a secret. Grafana used about 270 MiB and Prometheus about 40 MiB, idle, on a 30 GiB PC. Use: [monitoring](../architecture/monitoring.md). Structured logs and runbooks came with ODP-54 and ODP-217; the footprint and cost figures are not measured (ODP-58).
 
 ## Revisit when
 

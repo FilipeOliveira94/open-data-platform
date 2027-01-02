@@ -2,6 +2,7 @@
   "catalogs": [
     {"user": "odp", "catalog": ".*", "allow": "all"},
     {"user": "governed-metrics-mcp", "catalog": "iceberg_readonly", "allow": "read-only"},
+    {"user": "pipeline-oncall-agent", "catalog": "iceberg_readonly", "allow": "read-only"},
     {"catalog": ".*", "allow": "none"}
   ],
   "schemas": [
@@ -19,6 +20,14 @@
       "schema": "bioguardia_.*",
       "privileges": ["SELECT"]
     },
+    {"user": "pipeline-oncall-agent", "catalog": "iceberg_readonly", "schema": "bioguardia_biodiversity", "table": "fct_bioguardia_biodiversity_quality_findings", "privileges": ["SELECT"]},
+    {"user": "pipeline-oncall-agent", "catalog": "iceberg_readonly", "schema": "bioguardia_operations", "table": "fct_bioguardia_operations_quality_findings", "privileges": ["SELECT"]},
+    {"user": "pipeline-oncall-agent", "catalog": "iceberg_readonly", "schema": "bioguardia_reconciliation", "table": "fct_bioguardia_reconciliation_findings", "privileges": ["SELECT"]},
+    {"user": "pipeline-oncall-agent", "catalog": "iceberg_readonly", "schema": "bioguardia_reconciliation", "table": "fct_bioguardia_stream_findings", "privileges": ["SELECT"]},
+    {"user": "pipeline-oncall-agent", "catalog": "iceberg_readonly", "schema": "bioguardia_restoration", "table": "fct_bioguardia_restoration_quality_findings", "privileges": ["SELECT"]},
+    {"user": "pipeline-oncall-agent", "catalog": "iceberg_readonly", "schema": "bioguardia_shared", "table": "fct_bioguardia_shared_quality_findings", "privileges": ["SELECT"]},
+    {"user": "pipeline-oncall-agent", "catalog": "iceberg_readonly", "schema": "bioguardia_watershed", "table": "fct_bioguardia_watershed_findings", "privileges": ["SELECT"]},
+    {"user": "pipeline-oncall-agent", "catalog": "iceberg_readonly", "schema": "bioguardia_wildfire", "table": "fct_bioguardia_wildfire_quality_findings", "privileges": ["SELECT"]},
     {"privileges": []}
   ],
   "functions": [

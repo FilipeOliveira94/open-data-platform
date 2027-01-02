@@ -59,3 +59,13 @@ volumes:
   odp_stream_checkpoints:
     driver: local
     driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_stream_checkpoints"}
+  # The history does not run the monitoring profile; pinned like the rest.
+  odp_prometheus_data:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_prometheus_data"}
+  odp_grafana_data:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_grafana_data"}
+  odp_grafana_auth:
+    driver: local
+    driver_opts: {type: none, o: bind, device: "${ODP_HISTORY_ROOT:?}/volumes/odp_grafana_auth"}

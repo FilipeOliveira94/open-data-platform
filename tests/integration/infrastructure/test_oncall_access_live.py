@@ -61,6 +61,14 @@ def command(*args: str) -> subprocess.CompletedProcess[str]:
     return done
 
 
+def failures(done: subprocess.CompletedProcess[str]) -> list[str]:
+    """What failed, without the two services that this check does not start."""
+    lines = [x for x in done.stderr.splitlines() if x.startswith("oncall-access: ")]
+    off = [f"oncall-access: {x} is not running" for x in ("trino", "airflow-apiserver")]
+    assert [x.split(";")[0] for x in lines[-2:]] == off
+    return lines[:-2]
+
+
 def password(service: str) -> str:
     return (SECRETS / f"{service}.password").read_text().strip()
 
@@ -145,7 +153,7 @@ def accounts(pytestconfig) -> Iterator[None]:
 
     before = rights()
     done = command()
-    assert done.returncode == 0, done.stderr
+    assert failures(done) == []
     assert before - rights() == {
         (login, database, "CONNECT")
         for login in ("odp_cdc", "odp_source_reader")
@@ -155,7 +163,7 @@ def accounts(pytestconfig) -> Iterator[None]:
         assert f"{login} (postgres), {login} (template1)" in done.stdout
     first = password("minio"), password("postgres")
     again = command()
-    assert again.returncode == 0, again.stderr
+    assert failures(again) == []
     assert "no existing login loses access" in again.stdout
     kept = (password("minio"), password("postgres")) == first
     assert kept  # Compared above, so that a failure does not print them.
@@ -232,8 +240,8 @@ def test_a_right_beyond_the_plan_fails_the_command(right) -> None:
     admin(f"GRANT {right} TO {postgres.USER}", "iceberg")
     try:
         done = command()
-        assert done.returncode != 0
-        assert "does not have exactly the planned rights" in done.stderr
+        [failure] = failures(done)
+        assert "does not have exactly the planned rights" in failure
     finally:
         admin(f"REVOKE {right} FROM {postgres.USER}", "iceberg")
 

@@ -25,6 +25,8 @@ Tools outside the platform read governed Gold metrics and build metadata without
   2. Airflow: the standard Viewer role.
   3. PostgreSQL: the rights that every login has through `PUBLIC` are closed. Before any change the command names each login that would lose access, and stops. The one accepted loss, which it prints: the source logins (`ODP_SOURCE_READER_USER`, `ODP_CDC_USER`) lose the databases `postgres` and `template1`, which they do not use.
 
+  4. ODP-252 plan, same day: up to 1,250 added lines; `--rotate airflow` and `--remove airflow` wait 30 seconds, until Airflow has forgotten the old user; the command fails when the Viewer role has more rights than planned; after `--remove trino`, `make trino-auth` makes a password again until a PR takes the user out of the repository; a failed copy into Trino is said, with the command to run again.
+
   Accounts, rotation and removal: [`docs/architecture/oncall-access.md`](../architecture/oncall-access.md).
 
 ## Reports
@@ -46,6 +48,7 @@ None recorded yet.
 - The semantic manifest names catalog `iceberg`; `governed-metrics-mcp` reads `iceberg_readonly` and must map the catalog when it compiles a metric (ODP-140). MetricFlow cannot stop a reader from summing a metric over a dimension its description says to group by (method, species, check_day, and species for the occupancy camera-day counts).
 - The manifest sanitizer removes known value-bearing parts and the secret scan skips values under 8 characters ([limits](../architecture/dbt-artifacts.md#what-is-removed-before-publishing)). `pipeline-oncall-agent` has a read-only MinIO account (ODP-218); any other reader of `odp-dbt-artifacts` uses the MinIO credentials of `.env`.
 - A PostgreSQL database made after the last `make oncall-access` is open to every login, the on-call role included, until its `PUBLIC` rights are closed (ODP-218, [how](../architecture/oncall-access.md#rights-that-every-postgresql-login-had)).
+- A checkout from before ODP-252 takes the on-call user out of Trino when one of its Make targets runs, and `make oncall-access` copies whatever complete folder `ODP_TRINO_SECRETS_DIR` names into the running Trino, as `make trino-auth` does ([both](../architecture/oncall-access.md#trino)).
 - The Trino certificate is self-signed (clients trust `trino-cert.pem`), and whoever can read `~/.config/odp/trino/odp/` can log in as `odp`; those files are as private as `.env`. Superset and JupyterLab need their own Trino users later (ODP-141).
 
 ## Risks

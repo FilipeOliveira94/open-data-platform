@@ -18,6 +18,10 @@ class OncallAccessError(Exception):
     """An account could not be made or removed. Never carries a value."""
 
 
+class AccountStaysError(OncallAccessError):
+    """The account works with its new password; what it may read is wrong."""
+
+
 class Compose:
     def __init__(self, run: Runner = subprocess.run) -> None:
         self._run = run
@@ -41,6 +45,13 @@ class Compose:
             msg = f"{service}: the command failed ({', '.join(details)})"
             raise OncallAccessError(msg)
         return done.stdout
+
+    def run_once(self, service: str) -> None:
+        """Run a service that ends by itself, in a container that is then gone."""
+        done = self._call(["run", "--rm", "--no-deps", "-T", service], "")
+        if done.returncode != 0:
+            msg = f"{service}: the command failed (status {done.returncode})"
+            raise OncallAccessError(msg)
 
     def _call(self, args: list[str], text: str) -> subprocess.CompletedProcess[str]:
         return self._run(
