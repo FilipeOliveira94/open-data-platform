@@ -29,6 +29,9 @@ unit_tests:
     rows:
     - {zip_prefix: "01001", multi_state_flag: true}
     - {zip_prefix: "01002", multi_state_flag: false}
+  # A depends_on line only (ODP-147); the model reads no row of it.
+  - input: source('silver', 'ibge_localidades__municipios')
+    rows: []
   expect:
     rows:
     - {issue_class: contract_violation, reason: null_violation, source_dataset: ibge_localidades.municipios, business_key: '{"municipio-id":1}', field: municipio-nome, silver_action: flagged}

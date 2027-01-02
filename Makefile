@@ -56,8 +56,8 @@ format: ## Format with Ruff
 	$(RUFF) format src tests airflow docker/airflow
 	$(RUFF) check --fix src tests airflow docker/airflow
 
-test: ## Run unit tests (no Compose services required), DagBag checks included
-	$(UV) run --group airflow pytest tests/unit
+test: ## Run unit tests (no Compose services required), DagBag and dbt checks included
+	$(UV) run --group airflow --group dbt pytest tests/unit
 
 test-unit: test ## Alias for test
 
