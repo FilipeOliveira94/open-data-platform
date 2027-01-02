@@ -25,8 +25,9 @@ airflow = [
     "apache-airflow==3.4.0",
     "apache-airflow-providers-standard==1.21.0",
 ]
-# Installed only into the runtime image venv (docker/runtime). Not synced
-# on the host. docker/runtime/dbt-requirements.txt is exported from this lock.
+# Installed into the runtime image venv (docker/runtime); the file
+# docker/runtime/dbt-requirements.txt is exported from this lock. Not a default
+# group; `make test` and CI sync it to compile the unit tests (ODP-249).
 dbt = [
     "dbt-core==1.12.6",
     "dbt-trino==1.11.0",

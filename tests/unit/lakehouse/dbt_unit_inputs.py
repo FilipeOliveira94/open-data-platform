@@ -48,7 +48,11 @@ def main(project: str, work: str, result_file: str, *planted: str) -> None:
             return " ".join(str(error).split())
         return None
 
-    by_name = {test.name: (uid, test) for uid, test in manifest.unit_tests.items()}
+    # dbt asks for unique test names per model only, so the key has both.
+    by_name = {
+        f"{test.model}.{test.name}": (uid, test)
+        for uid, test in manifest.unit_tests.items()
+    }
     errors = {name: error_of(uid, test) for name, (uid, test) in by_name.items()}
 
     planted_errors = {}

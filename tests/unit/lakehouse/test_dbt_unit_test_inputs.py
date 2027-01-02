@@ -23,10 +23,13 @@ RUNNER = Path(__file__).with_name("dbt_unit_inputs.py")
 # Inputs removed to show that the check fires: a source behind a depends_on line
 # (the ODP-249 case), a ref, and a ref to an ephemeral model.
 PLANTED = (
+    "fct_geography_quality_findings."
     "fct_geography_quality_findings_contract_and_multi_state:"
     "source('silver', 'ibge_localidades__municipios')",
+    "fct_geography_quality_findings."
     "fct_geography_quality_findings_contract_and_multi_state:ref('dim_zip_prefix')",
-    "mart_late_orders_one_row_per_late_order:ref('int_order_primary_payment')",
+    "mart_late_orders.mart_late_orders_one_row_per_late_order:"
+    "ref('int_order_primary_payment')",
 )
 
 
@@ -67,16 +70,18 @@ def compiled(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
     return json.loads(result.read_text(encoding="utf-8"))
 
 
-def _declared_tests() -> set[str]:
-    names: set[str] = set()
+def _declared_tests() -> list[str]:
+    names: list[str] = []
     for path in (DBT / "models").rglob("*.yml"):
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        names.update(test["name"] for test in document.get("unit_tests", []))
-    return names
+        names.extend(
+            f"{test['model']}.{test['name']}" for test in document.get("unit_tests", [])
+        )
+    return sorted(names)
 
 
 def test_every_unit_test_gives_the_inputs_of_its_model(compiled: dict) -> None:
-    assert set(compiled["compiled"]) == _declared_tests()
+    assert compiled["compiled"] == _declared_tests()
     assert compiled["errors"] == {}
 
 
