@@ -42,6 +42,13 @@ class Compose:
             raise OncallAccessError(msg)
         return done.stdout
 
+    def run_once(self, service: str) -> None:
+        """Run a service that ends by itself, in a container that is then gone."""
+        done = self._call(["run", "--rm", "--no-deps", "-T", service], "")
+        if done.returncode != 0:
+            msg = f"{service}: the command failed (status {done.returncode})"
+            raise OncallAccessError(msg)
+
     def _call(self, args: list[str], text: str) -> subprocess.CompletedProcess[str]:
         return self._run(
             ["docker", "compose", *args],

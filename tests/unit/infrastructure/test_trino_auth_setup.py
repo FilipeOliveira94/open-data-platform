@@ -57,6 +57,7 @@ def test_setup_writes_private_files_and_a_matching_password_db(root: Path) -> No
         root / "server",
         root / "odp",
         root / "governed-metrics-mcp",
+        root / "pipeline-oncall-agent",
     ):
         assert _mode(directory) == 0o700, directory
     for name in (
@@ -66,16 +67,17 @@ def test_setup_writes_private_files_and_a_matching_password_db(root: Path) -> No
         "server/odp.password",
         "odp/odp.password",
         "governed-metrics-mcp/password",
+        "pipeline-oncall-agent/password",
     ):
         assert _mode(root / name) == 0o600, name
     for name in ("server/trino-cert.pem", "odp/trino-cert.pem"):
         assert (root / name).read_bytes() == FAKE_CERT
     assert (root / "server/trino.pem").read_bytes() == FAKE_KEY + FAKE_CERT
-    # The MCP password is never in a directory that is mounted anywhere.
-    assert not any(
-        "governed-metrics-mcp" in p.name for p in (root / "server").iterdir()
-    )
-    assert not any("governed-metrics-mcp" in p.name for p in (root / "odp").iterdir())
+    # A host client's password is never in a directory that is mounted anywhere.
+    mounted = [*(root / "server").iterdir(), *(root / "odp").iterdir()]
+    for user in (trino_auth.MCP_USER, trino_auth.ONCALL_USER):
+        password = trino_auth.password_path(root, user).read_bytes().strip()
+        assert not [p.name for p in mounted if password in p.read_bytes()], user
 
     entries = (root / "server/password.db").read_text().splitlines()
     assert [line.split(":", 1)[0] for line in entries] == list(trino_auth.USERS)
@@ -195,3 +197,28 @@ def test_client_helpers_name_the_variable_not_the_value(tmp_path: Path) -> None:
     with pytest.raises(TrinoAuthError, match="cannot load ODP_TRINO_CA_FILE"):
         trino_auth.ssl_context({"ODP_TRINO_CA_FILE": str(tmp_path / "missing.pem")})
     assert trino_auth.basic_auth("odp", "pw") == "Basic b2RwOnB3"
+
+
+def test_a_third_user_leaves_the_others_as_they_were(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A checkout from before ODP-252 knows two users and rebuilds password.db."""
+    first: dict[str, bytes] = {}
+    for _ in range(2):  # The second time the older checkout took the user out.
+        with monkeypatch.context() as older:
+            older.setattr(trino_auth, "USERS", trino_auth.USERS[:2])
+            older.setattr(trino_auth, "CLIENTS", trino_auth.CLIENTS[:2])
+            trino_auth.setup(root, run=FakeOpenssl())
+        assert len((root / "server/password.db").read_text().splitlines()) == 2
+        first = first or _snapshot(root)
+
+        trino_auth.setup(root, run=FakeOpenssl())
+        after = _snapshot(root)
+        changed = {name for name in first if first[name] != after[name]}
+        assert changed == {"server/password.db"}
+        entries = after["server/password.db"].decode().splitlines()
+        for user, line in zip(trino_auth.USERS, entries, strict=True):
+            password = trino_auth.password_path(root, user).read_text().strip()
+            accepted = trino_auth.verify_entry(line, password)
+            assert accepted, user
+        first = after  # From here on, the agent's own password stays too.
