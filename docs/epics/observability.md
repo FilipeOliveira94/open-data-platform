@@ -47,6 +47,8 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
   2. ODP-57 may close without a live `dbt-unit` that passes. [ODP-249](https://github.com/FilipeOliveira94/open-data-platform/issues/249) brings that evidence.
 - 2026-12-27 (Filipe, follow-up of ODP-220): the `INFO` lines of Spark's `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask` are left out of that log and counted too. The cost is that it no longer shows when a task started and ended. A task that failed is still there ([ODP-236](../architecture/service-log.md#what-a-reader-can-rely-on)).
 
+- 2027-01-02 ([monitoring](../architecture/monitoring.md), ODP-55): Prometheus has no password, so any user or program on this PC can read its metrics. This holds while the metrics carry no row values; ODP-56 keeps them so.
+
 ## Reports
 
 - The P3-08 refresh records (run duration and rows read per layer) are the first data for the pipeline dashboards; figure 11 of the site comes from the dashboard.
