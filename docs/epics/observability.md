@@ -47,8 +47,6 @@ An operator can diagnose any pipeline run from structured logs, metrics, dashboa
   2. ODP-57 may close without a live `dbt-unit` that passes. [ODP-249](https://github.com/FilipeOliveira94/open-data-platform/issues/249) brings that evidence.
 - 2026-12-27 (Filipe, follow-up of ODP-220): the `INFO` lines of Spark's `TaskSetManager`, `ShuffleBlockFetcherIterator`, `Executor` and `DataWritingSparkTask` are left out of that log and counted too. The cost is that it no longer shows when a task started and ended. A task that failed is still there ([ODP-236](../architecture/service-log.md#what-a-reader-can-rely-on)).
 
-- 2027-01-02 ([monitoring](../architecture/monitoring.md), ODP-55): Prometheus has no password, so any user or program on this PC can read its metrics. This holds while the metrics carry no row values; ODP-56 keeps them so.
-
 ## Reports
 
 - The P3-08 refresh records (run duration and rows read per layer) are the first data for the pipeline dashboards; figure 11 of the site comes from the dashboard.
@@ -65,6 +63,7 @@ None recorded yet.
 
 - The [runbooks](../runbooks/README.md) (ODP-217) are read by `pipeline-oncall-agent`, which is evaluated on finding causes by itself. What they must not mention is in `tests/unit/infrastructure/test_runbooks.py`, and they link to no page outside their folder. They do not cover the CDC consumer, which writes no failure line.
 - Stream-specific metrics wait for `cdc-streaming`.
+- Prometheus has no password, so any user or program on this PC can read its [metrics](../architecture/monitoring.md#access) (ODP-55). Metrics must carry no row values.
 - The 30 days of the stream service log count from its upload, so a log that waited on the checkpoint volume can exist for up to about 60 days, and stays there while the service never starts ([ODP-220](../architecture/service-log.md#the-30-days)). Nothing alerts on a failed upload.
 - With the telemetry simulator running, that log grows by about 1.2 to 2 MB an hour, up to about 1.4 GB in 30 days (estimated from the size of a trigger, [ODP-236](../architecture/service-log.md#size)).
 - Lineage covers the BioGuardia landing (ODP-235) and every step from Bronze to Gold (ODP-241, ODP-57). The other landings and the telemetry steps have none until ODP-237, so a Gold table of another source can be followed back to Bronze's raw objects and no further. In Gold the inputs are those a dbt model declares, and a dbt step that is stopped names no table ([Gold events](../architecture/lineage.md#what-is-in-an-event)). A missing event is not written later, and nothing alerts on one: the count is only in the task log ([when an event is missing](../architecture/lineage.md#when-an-event-is-missing)).

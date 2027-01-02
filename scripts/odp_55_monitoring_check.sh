@@ -26,8 +26,6 @@ services:
   grafana: {dns: ["127.0.0.1"]}
 YML
 COMPOSE=(docker compose -f docker-compose.yml -f "${OUT}/compose.override.yml")
-# An interrupted run leaves no container running; the exit code is unchanged.
-trap '"${COMPOSE[@]}" --profile monitoring stop > /dev/null 2>&1' EXIT
 FAILURES=0
 log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "${OUT}/check.log"; }
 check() {  # check <description> <condition...>
@@ -58,6 +56,9 @@ leaks() {  # leaks <file>: lines of it that hold a secret
 : > "${OUT}/check.log"; : > "${OUT}/up.log"; rm -f "${OUT}/old.password"
 same "running containers of odp-55" 0 "$(docker ps -q --filter label=com.docker.compose.project=odp-55 | wc -l)"
 (( FAILURES == 0 )) || exit 1
+# From here an interrupted run leaves no container running; the exit code is
+# unchanged. Set after the guard, so a refused run stops nothing.
+trap '"${COMPOSE[@]}" --profile monitoring stop > /dev/null 2>&1' EXIT
 # Containers of an earlier run would bring their old log lines. Volumes stay.
 "${COMPOSE[@]}" --profile monitoring down > /dev/null 2>&1
 
@@ -146,7 +147,7 @@ done
 # Positive controls: Grafana's lines are found, and the DNS override does block
 # a call out. A failed line here may only quote a documentation link: read it.
 check "Grafana's log lines are found" grep -qE '^grafana-1 ' "${OUT}/containers.log"
-same "provisioning errors in the log" 0 "$(grep -cE "level=error .*provisioning" "${OUT}/containers.log")"
+same "Grafana error lines in the log" 0 "$(grep -cE '^grafana-1 .*level=error' "${OUT}/containers.log")"
 "${COMPOSE[@]}" --profile monitoring exec -T grafana wget -T 5 -qO /dev/null https://grafana.com > "${OUT}/lookup.log" 2>&1
 check "Grafana cannot look an outside name up" grep -q 'bad address' "${OUT}/lookup.log"
 same "log lines about an outside host" 0 \
